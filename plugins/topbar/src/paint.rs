@@ -1167,21 +1167,25 @@ mod rail_proof {
             GdiFlush();
             assert_ne!(GetPixel(dc, midpoint(2), h / 2), m.tile);
             assert_eq!(GetPixel(dc, active.left, h / 2), m.paper, "active state must stay within the same inset");
+            let com = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+            assert!(com.is_ok(), "stock icon fixture could not initialize COM");
             let stock = [
                 windows_sys::Win32::UI::Shell::SIID_FOLDER,
                 windows_sys::Win32::UI::Shell::SIID_APPLICATION,
                 windows_sys::Win32::UI::Shell::SIID_SHIELD,
             ];
-            use windows_sys::Win32::UI::Shell::{SHGetStockIconInfo, SHSTOCKICONINFO, SHGSI_ICON, SHGSI_SMALLICON};
+            use windows_sys::Win32::UI::Shell::{SHGetStockIconInfo, SHSTOCKICONINFO, SHGSI_ICON};
             let mut icon_handles = Vec::new();
             for (i, stock) in (1..4).zip(stock) {
                 let mut info = SHSTOCKICONINFO { cbSize: size_of::<SHSTOCKICONINFO>() as u32, ..zeroed() };
-                let hr = SHGetStockIconInfo(stock, SHGSI_ICON | SHGSI_SMALLICON, &mut info);
+                let hr = SHGetStockIconInfo(stock, SHGSI_ICON, &mut info);
                 assert!(hr >= 0 && !info.hIcon.is_null(), "stock icon {stock}: {hr}");
                 task_icon(dc, info.hIcon, midpoint(i) - 12, h / 2 - 14, 24, false, &[]);
                 icon_handles.push(info.hIcon);
             }
+            GdiFlush();
             for icon in icon_handles { DestroyIcon(icon); }
+            windows::Win32::System::Com::CoUninitialize();
             fill(dc, RECT { left: midpoint(2)-5, right: midpoint(2)+5, top: h-9, bottom: h-6 }, pal().accent, sc(3));
             if let Some(x) = l.lead_pos(SEARCH) { text(dc,"\u{E721}",cell(x,l.bw),pal().text,DT_CENTER); }
             if let Some(x) = l.lead_pos(TASKVIEW) { text(dc,"\u{E7C4}",cell(x,l.bw),pal().text,DT_CENTER); }
