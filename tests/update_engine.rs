@@ -186,8 +186,29 @@ fn fake_x64_pe() -> Vec<u8> {
     data
 }
 
+const FEED: &str = "https://api.github.com/repos/swapnesia/elevenrust/releases?per_page=30&page=1";
+
+fn listed(tag: &str) -> serde_json::Value {
+    serde_json::json!({
+        "draft": false, "prerelease": true, "tag_name": tag, "name": "Just a release",
+        "assets": (["manifest.txt", "manifest.sig", "ElevenRust.exe"].map(|name| serde_json::json!({
+            "name": name, "state": "uploaded", "browser_download_url": "https://untrusted.invalid/from-json"
+        })))
+    })
+}
+
+fn feed(f: &mut FakeTransport, releases: &[serde_json::Value]) {
+    f.files.insert(FEED.into(), serde_json::to_vec(releases).unwrap());
+}
+
 fn download_fixture(version: &str, assets: &[(&str, &[u8])]) -> (FakeTransport, String) {
-    build_release(download::BASE, version, assets)
+    let (mut f, key) = build_release(download::BASE, version, assets);
+    for name in ["manifest.txt", "manifest.sig"] {
+        let body = f.files.remove(&format!("{}/latest/download/{name}", download::BASE)).unwrap();
+        f.files.insert(format!("{}/download/{version}/{name}", download::BASE), body);
+    }
+    feed(&mut f, &[listed(version)]);
+    (f, key)
 }
 
 fn read_fixture(f: &FakeTransport, url: &str, max: usize) -> Result<Vec<u8>, String> {
@@ -196,7 +217,7 @@ fn read_fixture(f: &FakeTransport, url: &str, max: usize) -> Result<Vec<u8>, Str
 
 #[test]
 fn installer_download_requires_a_pinned_key_before_any_fetch() {
-    for key in ["", "  ", "not a public key"] {
+    for key in ["", "  ", "not a public key", &"00".repeat(32)] {
         let err = download::latest("v0.8.8", key, |_, _| panic!("must not contact any endpoint")).err().unwrap();
         assert_eq!(err, download::DownloadError::Unconfigured);
     }
@@ -205,14 +226,14 @@ fn installer_download_requires_a_pinned_key_before_any_fetch() {
 #[test]
 fn installer_download_fetches_only_exact_owner_asset_then_writes_one_new_file() {
     let pe = fake_x64_pe();
-    let (f, key) = download_fixture("v0.8.9", &[("WinRust.exe", &pe), ("topbar.exe", b"not the installer")]);
+    let (f, key) = download_fixture("v0.8.9", &[("ElevenRust.exe", &pe), ("topbar.exe", b"not the installer")]);
     let mut seen = Vec::new();
     let result = download::latest("v0.8.8", &key, |url, max| {
         seen.push(url.to_owned());
         read_fixture(&f, url, max)
     }).unwrap().unwrap();
     assert_eq!(result.version(), "v0.8.9");
-    assert_eq!(seen, ["latest/download/manifest.txt", "latest/download/manifest.sig", "download/v0.8.9/WinRust.exe"].map(|s| format!("{}/{s}", download::BASE)));
+    assert_eq!(seen, [FEED.to_string(), format!("{}/download/v0.8.9/manifest.txt", download::BASE), format!("{}/download/v0.8.9/manifest.sig", download::BASE), format!("{}/download/v0.8.9/ElevenRust.exe", download::BASE)]);
     let dir = temp_root("download-exact-one");
     let saved = result.save_into(&dir, |_| Ok(())).unwrap();
     assert_eq!(saved, dir.join("ElevenRust-Desktop-x64.exe"));
@@ -231,17 +252,18 @@ fn installer_download_fetches_only_exact_owner_asset_then_writes_one_new_file() 
 #[test]
 fn installer_download_refuses_other_keys_and_ambiguous_or_alternate_asset_names() {
     let pe = fake_x64_pe();
-    let (f, _) = download_fixture("v0.8.9", &[("WinRust.exe", &pe)]);
+    let (f, _) = download_fixture("v0.8.9", &[("ElevenRust.exe", &pe)]);
     let other = hex(SigningKey::from_bytes(&[19; 32]).verifying_key().as_bytes());
     assert!(download::latest("v0.8.8", &other, |url, max| {
         assert!(!url.ends_with(".exe"));
         read_fixture(&f, url, max)
     }).is_err());
     for assets in [
-        vec![("winrust.exe", pe.as_slice())],
+        vec![("elevenrust.exe", pe.as_slice())],
+        vec![("WinRust.exe", pe.as_slice())],
         vec![("topbar.exe", pe.as_slice())],
-        vec![("WinRust.exe", pe.as_slice()), ("WINRUST.EXE", pe.as_slice())],
-        vec![("WinRust.exe", pe.as_slice()), ("WinRust.exe", pe.as_slice())],
+        vec![("ElevenRust.exe", pe.as_slice()), ("ELEVENRUST.EXE", pe.as_slice())],
+        vec![("ElevenRust.exe", pe.as_slice()), ("ElevenRust.exe", pe.as_slice())],
     ] {
         let (f, key) = download_fixture("v0.8.9", &assets);
         assert!(download::latest("v0.8.8", &key, |url, max| {
@@ -255,7 +277,7 @@ fn installer_download_refuses_other_keys_and_ambiguous_or_alternate_asset_names(
 fn installer_download_never_fetches_a_downgrade_or_an_already_current_asset() {
     let pe = fake_x64_pe();
     for version in ["v0.8.8", "v0.8.7"] {
-        let (f, key) = download_fixture(version, &[("WinRust.exe", &pe)]);
+        let (f, key) = download_fixture(version, &[("ElevenRust.exe", &pe)]);
         assert!(download::latest("v0.8.8", &key, |url, max| {
             assert!(!url.ends_with(".exe"));
             read_fixture(&f, url, max)
@@ -266,13 +288,13 @@ fn installer_download_never_fetches_a_downgrade_or_an_already_current_asset() {
 #[test]
 fn installer_download_rejects_tampered_and_non_x64_payloads() {
     let pe = fake_x64_pe();
-    let (mut f, key) = download_fixture("v0.8.9", &[("WinRust.exe", &pe)]);
-    f.files.get_mut(&format!("{}/download/v0.8.9/WinRust.exe", download::BASE)).unwrap().push(7);
+    let (mut f, key) = download_fixture("v0.8.9", &[("ElevenRust.exe", &pe)]);
+    f.files.get_mut(&format!("{}/download/v0.8.9/ElevenRust.exe", download::BASE)).unwrap().push(7);
     assert!(download::latest("v0.8.8", &key, |url, max| read_fixture(&f, url, max)).is_err());
     let mut wrong_arch = pe.clone();
     wrong_arch[68..70].copy_from_slice(&0x014cu16.to_le_bytes());
     for bad in [b"not an executable".as_slice(), wrong_arch.as_slice()] {
-        let (f, key) = download_fixture("v0.8.9", &[("WinRust.exe", bad)]);
+        let (f, key) = download_fixture("v0.8.9", &[("ElevenRust.exe", bad)]);
         assert!(download::latest("v0.8.8", &key, |url, max| read_fixture(&f, url, max)).is_err());
     }
 }
@@ -280,23 +302,24 @@ fn installer_download_rejects_tampered_and_non_x64_payloads() {
 
 #[test]
 fn installer_download_rejects_an_oversize_manifest_before_requesting_any_other_asset() {
-    let (_, key) = download_fixture("v0.8.9", &[]);
+    let (f, key) = download_fixture("v0.8.9", &[]);
     let mut count = 0;
     let result = download::latest("v0.8.8", &key, |url, limit| {
         count += 1;
+        if url == FEED { return read_fixture(&f, url, limit); }
         assert!(url.ends_with("/manifest.txt"));
         assert_eq!(limit, 64 * 1024);
         Ok(vec![0; limit + 1])
     });
     assert!(result.is_err());
-    assert_eq!(count, 1);
+    assert_eq!(count, 2);
 }
 
 
 #[test]
 fn installer_download_never_publishes_if_mark_of_the_web_fails() {
     let pe = fake_x64_pe();
-    let (f, key) = download_fixture("v0.8.9", &[("WinRust.exe", &pe)]);
+    let (f, key) = download_fixture("v0.8.9", &[("ElevenRust.exe", &pe)]);
     let package = download::latest("v0.8.8", &key, |url, max| read_fixture(&f, url, max)).unwrap().unwrap();
     let dir = temp_root("download-mark-denied");
     let result = package.save_into(&dir, |partial| {
@@ -318,7 +341,7 @@ mod download_win;
 #[test]
 fn installer_download_keeps_internet_zone_when_atomic_publish_moves_the_file() {
     let pe = fake_x64_pe();
-    let (f, key) = download_fixture("v0.8.9", &[("WinRust.exe", &pe)]);
+    let (f, key) = download_fixture("v0.8.9", &[("ElevenRust.exe", &pe)]);
     let package = download::latest("v0.8.8", &key, |url, max| read_fixture(&f, url, max)).unwrap().unwrap();
     let dir = temp_root("download-native-zone");
     let final_path = package.save_into(&dir, download_win::mark_downloaded).unwrap();
@@ -341,4 +364,120 @@ fn legacy_release_transport_only_allows_fixed_owner_routes_with_per_artifact_lim
     assert_eq!(download::legacy_limit("https://github.com/HuhDept/WinRust/releases/latest/download/manifest.txt"), None);
     assert_eq!(download::legacy_limit(&url("download/v0.8.9/../WinRust.exe")), None);
     assert_eq!(download::legacy_limit(&url("download/v0.8.9/WinRust.exe?x")), None);
+}
+
+#[test]
+fn channel_uses_highest_numeric_tag_including_previews_not_title_order_or_json_urls() {
+    let pe = fake_x64_pe();
+    let (mut f, key) = download_fixture("v0.10.0", &[("ElevenRust.exe", &pe)]);
+    let mut production = listed("v0.9.99");
+    production["prerelease"] = false.into();
+    let mut draft = listed("v40.0.0");
+    draft["draft"] = true.into();
+    let mut unsigned = listed("v30.0.0");
+    unsigned["name"] = "signed and verified".into();
+    unsigned["assets"].as_array_mut().unwrap().pop();
+    let mut unfinished = listed("v20.0.0");
+    unfinished["assets"][1]["state"] = "starter".into();
+    feed(&mut f, &[draft, unsigned, production, listed("v3.0.0-preview.1"), listed("v1.0.0/../../x"), listed("v01.12.2"), listed("v0.10.0"), unfinished]);
+    assert_eq!(download::latest("v0.8.9", &key, |url, max| read_fixture(&f, url, max)).unwrap().unwrap().version(), "v0.10.0");
+}
+
+#[test]
+fn channel_does_not_fetch_a_binary_or_fall_back_if_signed_tag_differs() {
+    let pe = fake_x64_pe();
+    let (mut f, key) = download_fixture("v0.10.0", &[("ElevenRust.exe", &pe)]);
+    for name in ["manifest.txt", "manifest.sig"] {
+        let bytes = f.files[&format!("{}/download/v0.10.0/{name}", download::BASE)].clone();
+        f.files.insert(format!("{}/download/v0.11.0/{name}", download::BASE), bytes);
+    }
+    feed(&mut f, &[listed("v0.10.0"), listed("v0.11.0")]);
+    let mut seen = Vec::new();
+    assert!(download::latest("v0.8.9", &key, |url, max| {
+        seen.push(url.to_string()); read_fixture(&f, url, max)
+    }).is_err());
+    assert_eq!(seen.len(), 3);
+    assert!(seen[1..].iter().all(|s| s.contains("/v0.11.0/manifest.")));
+}
+
+#[test]
+fn channel_bounds_and_validates_feed_before_fetching_assets() {
+    let (_, key) = download_fixture("v0.8.9", &[]);
+    for bad in [b"{".to_vec(), b"{}".to_vec(), vec![b' '; 2 * 1024 * 1024 + 1]] {
+        let mut calls = 0;
+        assert!(download::latest("v0.8.8", &key, |url, limit| {
+            assert_eq!(url, FEED); assert!(limit <= 2 * 1024 * 1024);
+            calls += 1; Ok(bad.clone())
+        }).is_err());
+        assert_eq!(calls, 1);
+    }
+}
+
+#[test]
+fn channel_checks_next_page_and_ignores_unpublished_or_unsigned_entries() {
+    let pe = fake_x64_pe();
+    let (mut f, key) = download_fixture("v3.10.0", &[("ElevenRust.exe", &pe)]);
+    feed(&mut f, &vec![listed("v0.0.0-preview.1"); 30]);
+    let mut release = listed("v3.10.0");
+    release["prerelease"] = false.into();
+    f.files.insert(FEED.replace("page=1", "page=2"), serde_json::to_vec(&[release]).unwrap());
+    assert_eq!(download::latest("v3.9.0", &key, |u, n| read_fixture(&f, u, n)).unwrap().unwrap().version(), "v3.10.0");
+}
+
+#[test]
+fn channel_reuses_only_verified_cache_and_recovers_when_cache_is_stale() {
+    let pe = fake_x64_pe();
+    let (f, key) = download_fixture("v1.10.0", &[("ElevenRust.exe", &pe)]);
+    let expected = sha256_hex(&pe);
+    for valid in [true, false] {
+        let mut asset_fetches = 0;
+        let mut cache_calls = 0;
+        let package = download::latest_cached("v1.9.9", &key, |url, n| {
+            if url.ends_with(".exe") { asset_fetches += 1; }
+            read_fixture(&f, url, n)
+        }, |version, hash| {
+            cache_calls += 1;
+            assert_eq!((version, hash), ("v1.10.0", expected.as_str()));
+            Some(if valid { pe.clone() } else { b"corrupt cache".to_vec() })
+        }).unwrap().unwrap();
+        assert_eq!(cache_calls, 1);
+        assert_eq!(asset_fetches, if valid { 0 } else { 1 });
+        assert_eq!(package.digest(), expected);
+    }
+}
+
+#[test]
+fn channel_never_uses_cache_or_downloads_an_exe_with_an_untrusted_manifest() {
+    let pe = fake_x64_pe();
+    let (mut f, key) = download_fixture("v1.10.0", &[("ElevenRust.exe", &pe)]);
+    f.files.get_mut(&format!("{}/download/v1.10.0/manifest.sig", download::BASE)).unwrap().clear();
+    assert!(download::latest_cached("v1.9.9", &key, |url, n| {
+        assert!(!url.ends_with(".exe")); read_fixture(&f, url, n)
+    }, |_, _| panic!("no cache read until verified")).is_err());
+}
+
+#[test]
+fn channel_does_not_fetch_any_unsigned_asset_even_if_a_release_claims_to_be_signed() {
+    let (mut f, key) = download_fixture("v2.0.0", &[]);
+    let mut r = listed("v2.0.0");
+    r["name"] = "Official signed ElevenRust".into();
+    r["assets"].as_array_mut().unwrap().retain(|a| a["name"] != "manifest.sig");
+    feed(&mut f, &[r]);
+    let mut calls = 0;
+    assert!(download::latest("v1.0.0", &key, |url, n| {
+        assert_eq!(url, FEED); calls += 1; read_fixture(&f, url, n)
+    }).unwrap().is_none());
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn channel_bounds_the_number_of_discovery_requests() {
+    let (_, key) = download_fixture("v2.0.0", &[]);
+    let recent = serde_json::to_vec(&vec![listed("v1.0.0"); 30]).unwrap();
+    let mut calls = 0;
+    assert!(download::latest("v2.0.0", &key, |url, _| {
+        calls += 1; assert!(calls <= 8); assert!(url.ends_with(&format!("&page={calls}")));
+        Ok(recent.clone())
+    }).unwrap().is_none());
+    assert_eq!(calls, 8);
 }

@@ -9,7 +9,7 @@ use ed25519_dalek::VerifyingKey;
 use super::manifest::{sha256_hex, unhex, ver, verify};
 
 pub(crate) const BASE: &str = "https://github.com/swapnesia/elevenrust/releases";
-const SIGNED_ASSET: &str = "WinRust.exe";
+const SIGNED_ASSET: &str = "ElevenRust.exe";
 const SAVED_NAME: &str = "ElevenRust-Desktop-x64.exe";
 const MANIFEST_LIMIT: usize = 64 * 1024;
 const SIGNATURE_LIMIT: usize = 1024;
@@ -24,11 +24,14 @@ pub(crate) enum DownloadError {
 
 pub(crate) struct VerifiedInstaller {
     version: String,
+    digest: String,
     bytes: Vec<u8>,
 }
 
 impl VerifiedInstaller {
     pub(crate) fn version(&self) -> &str { &self.version }
+
+    pub(crate) fn digest(&self) -> String { self.digest.clone() }
 
     /// The caller creates a new protected directory. Publish one name only after the complete file is flushed and marked.
     pub(crate) fn save_into(&self, dir: &Path, mark: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<PathBuf> {
@@ -69,6 +72,7 @@ pub(crate) fn usable_key(key: &str) -> bool {
 
 /// Canonical numeric release tags are also the path segment for the release asset.
 fn stable_version(tag: &str) -> Option<Vec<u64>> {
+    if tag.len() > 63 { return None; }
     let parsed = ver(tag)?;
     match parsed.as_slice() {
         [major, minor, patch] if tag == format!("v{major}.{minor}.{patch}") => Some(parsed),
@@ -84,35 +88,88 @@ fn x64_pe(data: &[u8]) -> bool {
     })
 }
 
+const RELEASES_API: &str = "https://api.github.com/repos/swapnesia/elevenrust/releases";
+const PAGE_SIZE: usize = 30;
+const PAGE_LIMIT: usize = 8;
+const METADATA_LIMIT: usize = 2 * 1024 * 1024;
+
+fn fail(message: &str) -> DownloadError { DownloadError::Failure(message.into()) }
+
+fn candidate(release: &serde_json::Value) -> Option<(&str, Vec<u64>)> {
+    // GitHub's JSON is discovery only. Never trust a display name, body, digest or URL supplied by it.
+    if release.get("draft")?.as_bool()? { return None; }
+    let tag = release.get("tag_name")?.as_str()?;
+    let version = stable_version(tag)?;
+    let assets = release.get("assets")?.as_array()?;
+    for wanted in ["manifest.txt", "manifest.sig", SIGNED_ASSET] {
+        let mut matches = assets.iter().filter(|a| a["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(wanted)));
+        let asset = matches.next()?;
+        if asset["name"] != wanted || asset["state"] != "uploaded" || matches.next().is_some() {
+            return None;
+        }
+    }
+    Some((tag, version))
+}
+
 pub(crate) fn latest(
+    current: &str, key: &str, fetch: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
+) -> Result<Option<VerifiedInstaller>, DownloadError> {
+    latest_cached(current, key, fetch, |_, _| None)
+}
+
+pub(crate) fn latest_cached(
     current: &str,
     key: &str,
     mut fetch: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
+    mut load_cached: impl FnMut(&str, &str) -> Option<Vec<u8>>,
 ) -> Result<Option<VerifiedInstaller>, DownloadError> {
     if !usable_key(key) { return Err(DownloadError::Unconfigured); }
-    let err = |text: &str| DownloadError::Failure(text.into());
-    let own = stable_version(current).ok_or_else(|| err("invalid local release version"))?;
-    let mut get = |relative: &str, limit: usize| {
-        let data = fetch(&format!("{BASE}/{relative}"), limit).map_err(DownloadError::Failure)?;
-        if data.len() > limit { return Err(err("release asset exceeds its size limit")); }
+    let own = stable_version(current).ok_or_else(|| fail("invalid local release version"))?;
+    let mut get = |url: &str, limit: usize| {
+        let data = fetch(url, limit).map_err(DownloadError::Failure)?;
+        if data.len() > limit { return Err(fail("release data exceeds its size limit")); }
         Ok(data)
     };
-    let manifest = get("latest/download/manifest.txt", MANIFEST_LIMIT)?;
-    let sig = get("latest/download/manifest.sig", SIGNATURE_LIMIT)?;
-    let sig = std::str::from_utf8(&sig).map_err(|_| err("manifest signature is not UTF-8"))?;
+
+    // This is the launcher's independent public feed (includes numeric-tag previews).
+    // Consult a bounded recent window instead of fetching an unlimited archive at every launch.
+    let mut floor = own;
+    let mut tag = None;
+    for page in 1..=PAGE_LIMIT {
+        let url = format!("{RELEASES_API}?per_page={PAGE_SIZE}&page={page}");
+        let bytes = get(&url, METADATA_LIMIT)?;
+        let entries: Vec<serde_json::Value> = serde_json::from_slice(&bytes)
+            .map_err(|_| fail("invalid GitHub releases response"))?;
+        if entries.len() > PAGE_SIZE { return Err(fail("invalid GitHub releases page size")); }
+        for (name, version) in entries.iter().filter_map(candidate) {
+            if version > floor { floor = version; tag = Some(name.to_owned()); }
+        }
+        if entries.len() < PAGE_SIZE { break; }
+    }
+    let Some(tag) = tag else { return Ok(None) };
+    let base = format!("{BASE}/download/{tag}");
+    let manifest = get(&format!("{base}/manifest.txt"), MANIFEST_LIMIT)?;
+    let sig = get(&format!("{base}/manifest.sig"), SIGNATURE_LIMIT)?;
+    let sig = std::str::from_utf8(&sig).map_err(|_| fail("manifest signature is not UTF-8"))?;
     let signed = verify(&manifest, sig, key).map_err(DownloadError::Failure)?;
-    let version = stable_version(&signed.version).ok_or_else(|| err("invalid signed release version"))?;
-    if version <= own { return Ok(None); }
+    if signed.version != tag { return Err(fail("the signed version does not match the release tag")); }
 
     let mut candidates = signed.files.iter().filter(|(_, name)| name.eq_ignore_ascii_case(SIGNED_ASSET));
     let Some((hash, _)) = candidates.next().filter(|(_, name)| name == SIGNED_ASSET) else {
-        return Err(err("the signed manifest does not name WinRust.exe"));
+        return Err(fail("the signed manifest does not name ElevenRust.exe"));
     };
-    if candidates.next().is_some() { return Err(err("the signed manifest names the installer more than once")); }
-    let bytes = get(&format!("download/{}/{SIGNED_ASSET}", signed.version), INSTALLER_LIMIT)?;
-    if &sha256_hex(&bytes) != hash { return Err(err("installer SHA-256 does not match the signed manifest")); }
-    if !x64_pe(&bytes) { return Err(err("the release asset is not a Windows x64 executable")); }
-    Ok(Some(VerifiedInstaller { version: signed.version, bytes }))
+    if candidates.next().is_some() { return Err(fail("the signed manifest names the installer more than once")); }
+    let verified = |bytes| VerifiedInstaller { version: tag.clone(), digest: hash.clone(), bytes };
+    // The cache is just a source of bytes: re-authorize it against the freshly signed manifest.
+    if let Some(bytes) = load_cached(&tag, hash) {
+        if bytes.len() <= INSTALLER_LIMIT && x64_pe(&bytes) && &sha256_hex(&bytes) == hash {
+            return Ok(Some(verified(bytes)));
+        }
+    }
+    let bytes = get(&format!("{base}/{SIGNED_ASSET}"), INSTALLER_LIMIT)?;
+    if &sha256_hex(&bytes) != hash { return Err(fail("installer SHA-256 does not match the signed manifest")); }
+    if !x64_pe(&bytes) { return Err(fail("the release asset is not a Windows x64 executable")); }
+    Ok(Some(verified(bytes)))
 }
 
 /// Only the legacy updater uses this map. Never accept a second owner, a query or an arbitrary URL there.
@@ -128,7 +185,7 @@ pub(crate) fn legacy_limit(url: &str) -> Option<usize> {
                 || !name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)) {
                 return None;
             }
-            Some(if name.eq_ignore_ascii_case(SIGNED_ASSET) { INSTALLER_LIMIT } else { PLUGIN_LIMIT })
+            Some(if name.eq_ignore_ascii_case("WinRust.exe") { INSTALLER_LIMIT } else { PLUGIN_LIMIT })
         }
     }
 }
