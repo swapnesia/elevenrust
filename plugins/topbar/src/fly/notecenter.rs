@@ -224,7 +224,8 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
     if has_tool {
         let c = test_link(w, &l);
         g(Act::NoteTest, c, p.bg, p.hover, 6);
-        text(dc, t!("Проверить баннер", "Test ElevenRust banner"), c, p.accent, DT_CENTER | DT_END_ELLIPSIS);
+        text(dc, t!("Тест уведомления", "Test notification", ja: "通知をテスト", pt: "Testar notificação", zh: "测试通知",
+            es: "Probar notificación", de: "Benachrichtigung testen", fr: "Tester la notification", tr: "Bildirimi sına", tw: "測試通知", ko: "알림 테스트"), c, p.accent, DT_CENTER | DT_END_ELLIPSIS);
     }
 }
 

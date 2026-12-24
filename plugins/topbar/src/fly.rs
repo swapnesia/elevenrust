@@ -1684,7 +1684,10 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
                 let mut cmd = Command::new(exe);
                 cmd.arg("notify");
                 if a == Act::NoteTest {
-                    cmd.arg("ElevenRust").arg(t!("Проверка доставки уведомлений ElevenRust.", "Testing ElevenRust notification delivery."));
+                    cmd.arg("ElevenRust").arg(t!("Проверка доставки уведомлений.", "Testing notification delivery.",
+                        ja: "通知の配信をテストしています。", pt: "Teste de entrega de notificações.", zh: "正在测试通知发送。",
+                        es: "Prueba de entrega de notificaciones.", de: "Test der Benachrichtigungszustellung.",
+                        fr: "Test de distribution des notifications.", tr: "Bildirim teslimi sınanıyor.", tw: "正在測試通知傳送。", ko: "알림 전송을 테스트합니다."));
                 }
                 if cmd.creation_flags(NO_WINDOW).spawn().is_ok() { close(); }
                 else { note(t!("Не удалось открыть сообщения ElevenRust", "Could not open ElevenRust messages")); }

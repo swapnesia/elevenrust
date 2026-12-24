@@ -159,6 +159,11 @@ fn geometry(body: &str, button: bool) -> Geo {
     Geo { close, title, body, button, height: bottom + px(3) }
 }
 
+fn toast_caption() -> &'static str {
+    t!("Уведомление", "Notification", ja: "通知", pt: "Notificação", zh: "通知",
+        es: "Notificación", de: "Benachrichtigung", fr: "Notification", tr: "Bildirim", tw: "通知", ko: "알림")
+}
+
 fn paint_card(dc: HDC, r: RECT, c: &Card) {
     let p = pal();
     let (tf, bf, sf) = fonts();
@@ -170,7 +175,7 @@ fn paint_card(dc: HDC, r: RECT, c: &Card) {
         draw::fill(dc, &RECT { bottom: r.top + 1, ..r }, p.line);
     }
     draw::icon(dc, px(18), px(16), px(16));
-    draw::text(dc, "ElevenRust", RECT { left: px(42), top: px(12), right: px(260), bottom: px(36) }, p.dim, &sf, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    draw::text(dc, toast_caption(), RECT { left: px(42), top: px(12), right: px(260), bottom: px(36) }, p.dim, &sf, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     if c.hover {
         if c.hot == Hot::Close {
             draw::round(dc, &c.geo.close, px(10), anim::mix(back, p.text, 0.1), None);
@@ -648,6 +653,52 @@ mod tests {
         assert_eq!(super::corner([-200,0,0,80],None,&[],size,gap),None);
     }
     use super::*;
+
+    #[test]
+    fn own_notification_uses_a_plain_caption_and_renders_content_without_a_popup() {
+        assert_eq!(toast_caption(), "Уведомление");
+        let c = Card {
+            title: "ElevenRust".into(), body: "Проверка доставки уведомлений.".into(), open: None,
+            geo: geometry("Проверка доставки уведомлений.", false),
+            phase: Phase::Shown, since: Instant::now(), last: Instant::now(), shown: 0.0,
+            hover: false, hot: Hot::None, rounded: true,
+        };
+        let size = (px(WIDTH), c.geo.height);
+        let rect = RECT { left: 0, top: 0, right: size.0, bottom: size.1 };
+        unsafe {
+            let mut info: BITMAPINFO = std::mem::zeroed();
+            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = size.0;
+            info.bmiHeader.biHeight = -size.1;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            let dc = CreateCompatibleDC(null_mut());
+            let mut bits = null_mut();
+            let bmp = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            assert!(!dc.is_null() && !bmp.is_null() && !bits.is_null());
+            let old = SelectObject(dc, bmp);
+            paint_card(dc, rect, &c);
+            GdiFlush();
+            let back = GetPixel(dc, size.0 / 2, px(5));
+            let painted = |r: RECT| (r.top..r.bottom).any(|y| (r.left..r.right).any(|x| GetPixel(dc, x, y) != back));
+            assert!(painted(RECT { left: px(42), top: px(12), right: px(260), bottom: px(36) }), "missing caption");
+            assert!(painted(c.geo.title), "missing title");
+            assert!(painted(c.geo.body), "missing body");
+            if let Some(path) = std::env::var_os("ELEVENRUST_TOAST_CAPTION_PROOF_BMP") {
+                let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), (size.0 * size.1 * 4) as usize);
+                let mut bytes = Vec::with_capacity(54 + pixels.len());
+                bytes.extend(b"BM"); bytes.extend(((54 + pixels.len()) as u32).to_le_bytes());
+                bytes.extend(0u32.to_le_bytes()); bytes.extend(54u32.to_le_bytes()); bytes.extend(40u32.to_le_bytes());
+                bytes.extend(size.0.to_le_bytes()); bytes.extend((-size.1).to_le_bytes());
+                bytes.extend(1u16.to_le_bytes()); bytes.extend(32u16.to_le_bytes());
+                bytes.resize(54, 0); bytes.extend_from_slice(pixels);
+                std::fs::write(path, bytes).unwrap();
+            }
+            SelectObject(dc, old);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+        }
+    }
 
     #[test]
     fn a_history_line_stays_one_line() {
