@@ -627,7 +627,7 @@ fn rects(k: Kind) -> Vec<(RECT, Act)> {
                 nodes_v
             };
             if store_on() {
-                v.push((r(20, 66, w - 20, 118), Act::Store));
+                v.push((start_store_rect(w), Act::Store));
             }
             if crate::mac() {
                 v.push((r(12, h - 54, (w - 16 - power_order().len() as i32 * 44 - 12).min(12 + 220), h - 10), Act::Settings("ms-settings:yourinfo"))); // who is signed in
@@ -637,7 +637,7 @@ fn rects(k: Kind) -> Vec<(RECT, Act)> {
                 v.extend(links().into_iter().enumerate().map(|(j, i)| (r(w - SIDE_W, top + LINK_H * j as i32, w - 12, top + LINK_H * (j as i32 + 1)), Act::Link(i as u8))));
             }
             v.extend(power_rects(w, h));
-            v.push((r(w - 58, 24, w - 26, 52), Act::Keyboard)); // inside the search field, at its right end
+            v.push((start_keyboard_rect(w), Act::Keyboard)); // same native rectangle as the painted glyph
             if fav_on() {
                 let tw = (w - 32) / FAV_N as i32;
                 v.extend(favorites().into_iter().enumerate().map(|(j, ai)| {

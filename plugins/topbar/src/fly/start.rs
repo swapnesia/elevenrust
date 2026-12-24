@@ -127,7 +127,24 @@ pub fn touch_keyboard() {
 /// the list's caption.
 pub(super) fn list_y() -> i32 { fav_y() + fav_h() + cap_h() }
 /// Where the favourites row would start: under the store banner, or in its place.
-pub(super) fn fav_y() -> i32 { if store_on() { 128 } else { 66 } }
+pub(super) fn start_header() -> super::viewport::StartHeader {
+    super::viewport::StartHeader::new(room_h())
+}
+
+fn start_content_top() -> i32 { if crate::mac() { 66 } else { start_header().content_top } }
+
+pub(super) fn start_keyboard_rect(w: i32) -> RECT {
+    if crate::mac() { return r(w - 58, 24, w - 26, 52); }
+    let h = start_header();
+    r(w - 58, h.search_top + 4, w - 26, h.search_bottom - 5)
+}
+
+pub(super) fn start_store_rect(w: i32) -> RECT {
+    let top = start_content_top();
+    r(20, top, w - 20, top + 52)
+}
+
+pub(super) fn fav_y() -> i32 { start_content_top() + if store_on() { 62 } else { 0 } }
 /// The mod store's row: WinRust's styles show it unless it is switched off, the macOS style only when asked to.
 pub(super) fn store_on() -> bool {
     if room_h() < 246 { return false; }

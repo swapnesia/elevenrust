@@ -945,20 +945,21 @@ pub(super) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32, f_txt: HFONT
     let g = |a: Act, rc: RECT, from: u32, to: u32, rad: i32| glow(dc, rc.top * 4096 + rc.left + 1_000_000, hot(a), rc, from, to, rad);
     let q = QUERY.with_borrow(|q| q.clone());
 
+    let header = start_header();
     SelectObject(dc, f_semi);
     text(dc, t!("Пуск и поиск", "Start and search", ja: "スタートと検索", zh: "开始和搜索", tw: "開始和搜尋"),
-        r(20, 3, w - 20, 19), pal().text, DT_LEFT | DT_END_ELLIPSIS);
+        r(20, header.title_top, w - 20, header.title_bottom), pal().text, DT_LEFT | DT_END_ELLIPSIS);
     let c = start_chrome(w);
-    panel(dc, r(c[0], 21, c[5], 57), card, edge(card), sc(7));
-    fill(dc, r(c[0] + 8, 55, c[5] - 8, 57), pal().accent, sc(2));
+    panel(dc, r(c[0], header.search_top, c[5], header.search_bottom), card, edge(card), sc(7));
+    fill(dc, r(c[0] + 8, header.search_bottom - 2, c[5] - 8, header.search_bottom), pal().accent, sc(2));
     SelectObject(dc, f_glyph);
-    text(dc, "\u{E721}", r(28, 21, 56, 55), pal().accent, DT_CENTER);
+    text(dc, "\u{E721}", r(28, header.search_top, 56, header.search_bottom - 2), pal().accent, DT_CENTER);
     SelectObject(dc, f_txt);
-    let field = r(c[1], 21, c[2], 55);
+    let field = r(c[1], header.search_top, c[2], header.search_bottom - 2);
     if !ime::paint(dc, &q, field) {
         text(dc, t!("Введите для поиска", "Type to search apps", ja: "アプリを検索", pt: "Digite para pesquisar apps", zh: "输入以搜索应用", es: "Escribe para buscar aplicaciones", de: "Zum Suchen nach Apps tippen", fr: "Saisissez du texte pour rechercher des applications", tr: "Uygulama aramak için yaz", tw: "輸入以搜尋應用程式"), field, pal().dim, DT_LEFT);
     }
-    let (kr, ka) = (r(c[3], 24, c[4], 52), Act::Keyboard);
+    let (kr, ka) = (start_keyboard_rect(w), Act::Keyboard);
     g(ka, kr, card, mix(card, pal().text, 0.1), sc(14));
     SelectObject(dc, f_glyph);
     text(dc, "\u{E765}", kr, if hot(ka) { pal().text } else { pal().dim }, DT_CENTER);
@@ -966,7 +967,7 @@ pub(super) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32, f_txt: HFONT
 
     // Optional mod store banner
     if store_on() {
-        let (sr, sa) = (r(20, 66, w - 20, 118), Act::Store);
+        let (sr, sa) = (start_store_rect(w), Act::Store);
         let tint = mix(card, pal().accent, 0.16);
         g(sa, sr, tint, mix(tint, pal().accent, 0.12), sc(12));
         fill(dc, RECT { left: sr.left, top: sr.top + sc(12), right: sr.left + sc(3), bottom: sr.bottom - sc(12) }, pal().accent, sc(3));
