@@ -681,12 +681,17 @@ pub struct MItem {
     pub danger: bool,
     pub sep: bool,
     pub close: bool, // a window's row: a × on hover (and a middle click) closes that window only (#401)
+    pub(crate) inline_opacity: Option<bool>, // only the built-in taskbar menu; Some(true) when locked by Windows policy
     pub head: bool,  // a section caption (a jump list's "Tasks"): small dim text, not clickable
 }
 
 impl MItem {
     pub fn new(label: impl Into<String>) -> Self {
-        MItem { icon: null_mut(), label: label.into(), hint: "".into(), on: false, danger: false, sep: false, close: false, head: false }
+        MItem { icon: null_mut(), label: label.into(), hint: "".into(), on: false, danger: false, sep: false, close: false, head: false, inline_opacity: None }
+    }
+    fn opacity_slider(mut self, locked: bool) -> Self {
+        self.inline_opacity = Some(locked);
+        self
     }
     pub fn head(label: impl Into<String>) -> Self {
         MItem { head: true, ..MItem::new(label) }
@@ -752,7 +757,10 @@ pub fn close() {
     }
     match FLY.replace(None) {
         Some(Kind::Start) => start_changed(),
-        Some(Kind::Menu) => { MPICK.take(); } // release a pin's shell context menu even on dismissal
+        Some(Kind::Menu) => {
+            menus::cancel_inline_drag(h);
+            MPICK.take(); // release a pin's shell context menu even on dismissal
+        }
         _ => {}
     }
     START_HW.store(0, Relaxed);
@@ -1904,12 +1912,14 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             InvalidateRect(hw, null(), 0);
         }
         WM_CAPTURECHANGED => {
+            if k == Kind::Menu && FH.get() == hw { menus::cancel_inline_drag(hw); }
             end_group_rename_drag();
             cancel_pin_drag(false);
             TILE_GRAB.set(None); // the button came up elsewhere: the tile must not stay stuck to the pointer
             InvalidateRect(hw, null(), 0);
         }
         WM_MOUSEMOVE => {
+            if k == Kind::Menu && FH.get() == hw && menus::move_inline_drag(hw, x) { return 0; }
             handle_group_rename_move(hw, wp, x);
             if let Some((t, down, _)) = TILE_GRAB.get() {
                 TILE_GRAB.set(Some((t, down, (x, y))));
@@ -1954,6 +1964,9 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         }
         WM_LBUTTONDOWN => {
             let hit = act_at(k, x, y);
+            if k == Kind::Menu && let Some((rc, Act::Menu(i))) = hit
+                && menus::start_inline_drag(hw, i, rc, x, y)
+            { return 0; }
             if CTX.with_borrow(|c| c.is_some()) && !matches!(hit, Some((_, Act::Ctx(_)))) {
                 CTX.set(None); // a click beside the open menu only closes it
             } else if let Some((rc, a)) = hit {
@@ -2038,6 +2051,7 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
         }
         WM_LBUTTONUP => {
+            if k == Kind::Menu && FH.get() == hw && menus::end_inline_drag(hw, x) { return 0; }
             end_group_rename_drag();
             if let Some(d) = PIN_DRAG.take() {
                 finish_pin_drag(hw, d, x, y);

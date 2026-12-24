@@ -77,6 +77,7 @@ pub fn menu(cx: i32, head: Option<(HICON, &'static str, String, String)>, items:
 }
 
 pub(super) fn pick_menu(i: usize) {
+    if inline_state(i).is_some() { return; } // Enter on the slider never opens the old modal dialog.
     let pick = MPICK.take();
     close();
     MCLOSE.take();
@@ -119,10 +120,18 @@ pub fn menu_keys(keys: Vec<&'static str>) {
 pub(super) fn menu_rows() -> (Vec<(i32, i32)>, i32) {
     let mut y = if MHEAD.with_borrow(|h| h.is_some()) { mhead_h() + 9 } else { 6 };
     // a long menu on a small or scaled screen gets lower rows instead of running off it
-    let row = MITEMS.with_borrow(|m| {
+    let (row, slider) = MITEMS.with_borrow(|m| {
         let (heads, seps) = (m.iter().filter(|i| i.head).count() as i32, m.iter().filter(|i| i.sep).count() as i32);
+        let sliders = m.iter().filter(|it| it.inline_opacity.is_some()).count() as i32;
         let room = (unsafe { GetSystemMetrics(SM_CYSCREEN) } - bar_h() - sc(24)) * 100 / sc(100).max(1);
-        ((room - y - 6 - MCAPTION * heads - 9 * seps) / (m.len() as i32 - heads).max(1)).clamp(22, mrow())
+        // Only the enlarged built-in menu consults the actual flyout monitor's room.
+        let room = if sliders > 0 && BAR_ROOM.get() > 0 {
+            room.min(BAR_ROOM.get() * 100 / sc(100).max(1))
+        } else { room };
+        let room = room - y - 6 - MCAPTION * heads - 9 * seps;
+        let ordinary = (m.len() as i32 - heads - sliders).max(1);
+        let slider = ((room - 28 * ordinary) / sliders.max(1)).clamp(52, 76);
+        (((room - slider * sliders) / ordinary).clamp(22, mrow()), slider)
     });
     let rows = MITEMS.with_borrow(|m| {
         m.iter()
@@ -130,7 +139,7 @@ pub(super) fn menu_rows() -> (Vec<(i32, i32)>, i32) {
                 if it.sep {
                     y += 9;
                 }
-                let h = if it.head { MCAPTION } else { row };
+                let h = if it.head { MCAPTION } else if it.inline_opacity.is_some() { slider } else { row };
                 y += h;
                 (y - h, y)
             })
@@ -243,6 +252,10 @@ fn builtin_context(x: i32, page: crate::barmenu::BuiltinPage) {
     let model = crate::barmenu::builtin_page(page, undo.is_some(), crate::winrust_settings().is_some(), available);
     let rows = model.iter().map(|&(route, sep)| {
         let row = match route {
+            Command(crate::barmenu::Item::Opacity) if page == Main => {
+                MItem::new(t!("Прозрачность фона", "Background transparency", ja: "背景の透明度", pt: "Transparência do fundo", zh: "背景透明度", es: "Transparencia del fondo", de: "Hintergrundtransparenz", fr: "Transparence du fond", tw: "背景透明度"))
+                    .opacity_slider(crate::settings::bar_settings_locked())
+            }
             Command(i) => command_row(i, opacity),
             Group(Arrange) => MItem::new(arrange_label()).hint("›"),
             Group(_) => MItem::new(more_label()).hint("›"),
@@ -273,6 +286,58 @@ fn builtin_context(x: i32, page: crate::barmenu::BuiltinPage) {
 
 thread_local! {
     static BAR_MENU_KEYS: Cell<bool> = const { Cell::new(false) };
+    static INLINE_DRAG: Cell<Option<crate::opacity_slider::MenuTrack>> = const { Cell::new(None) };
+}
+
+fn inline_state(i: usize) -> Option<bool> {
+    MITEMS.with_borrow(|m| m.get(i).and_then(|it| it.inline_opacity))
+}
+
+/// All lengths here are in physical pixels, matching the RECT from the menu hit test.
+pub(super) fn inline_track(rc: RECT) -> (crate::opacity_slider::MenuTrack, i32, bool) {
+    let full = rc.bottom - rc.top >= sc(64);
+    let inset = sc(17).min((rc.right - rc.left).max(0) / 2);
+    (crate::opacity_slider::MenuTrack::new(rc.left + inset, rc.right - inset), rc.top + sc(if full { 39 } else { 35 }), full)
+}
+
+pub(super) unsafe fn start_inline_drag(hw: HWND, i: u8, rc: RECT, x: i32, y: i32) -> bool {
+    let Some(locked) = inline_state(i as usize) else { return false; };
+    OVER.set(Some(Act::Menu(i)));
+    let (track, center, _) = inline_track(rc);
+    if !locked && !crate::opacity_dialog::active() && (y - center).abs() <= sc(12) {
+        INLINE_DRAG.set(Some(track));
+        SetCapture(hw);
+        if GetCapture() == hw {
+            crate::opacity_dialog::preview_inline(track.percent_at(x));
+        } else {
+            INLINE_DRAG.set(None);
+        }
+    }
+    InvalidateRect(hw, null(), 0);
+    true
+}
+
+pub(super) unsafe fn move_inline_drag(hw: HWND, x: i32) -> bool {
+    let Some(track) = INLINE_DRAG.get() else { return false; };
+    if crate::opacity_dialog::preview_inline(track.percent_at(x)) { InvalidateRect(hw, null(), 0); }
+    true
+}
+
+pub(super) unsafe fn end_inline_drag(hw: HWND, x: i32) -> bool {
+    let Some(track) = INLINE_DRAG.take() else { return false; };
+    if GetCapture() == hw { ReleaseCapture(); }
+    crate::opacity_dialog::finish_inline(Some(track.percent_at(x)));
+    if FH.get() == hw { InvalidateRect(hw, null(), 0); }
+    true
+}
+
+pub(super) fn cancel_inline_drag(hw: HWND) {
+    if INLINE_DRAG.take().is_some() {
+        unsafe {
+            if GetCapture() == hw { ReleaseCapture(); }
+            crate::opacity_dialog::finish_inline(None);
+        }
+    }
 }
 
 /// Navigation applies only to the taskbar context menu, not shell jump lists or Start.
@@ -290,6 +355,14 @@ pub(super) fn context_key(key: u16) -> bool {
                     (None, false) => len - 1,
                 };
                 OVER.set(Some(Act::Menu(next as u8)));
+            }
+        }
+        VK_LEFT | VK_RIGHT | VK_HOME | VK_END if current.and_then(inline_state).is_some() => {
+            if current.and_then(inline_state) == Some(false) && INLINE_DRAG.get().is_none() {
+                let level = i32::from(crate::opacity_slider::transparency(crate::opacity_dialog::opacity()));
+                let step = if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 { 10 } else { 1 };
+                let next = match key { VK_LEFT => level - step, VK_RIGHT => level + step, VK_HOME => 0, _ => 100 };
+                unsafe { crate::opacity_dialog::finish_inline(Some(next.clamp(0, 100) as u8)); }
             }
         }
         VK_RETURN => {
@@ -501,4 +574,27 @@ pub(crate) unsafe fn output_menu(back: bool) {
             toggle(Kind::Quick);
         }
     });
+}
+
+#[cfg(test)]
+mod inline_tests {
+    use super::*;
+
+    #[test]
+    fn inline_opacity_card_uses_same_track_for_hit_testing_as_paint() {
+        MHEAD.set(None);
+        MITEMS.set(vec![MItem::new("Background transparency").opacity_slider(false), MItem::new("Taskbar settings")]);
+        let bounds = rects(Kind::Menu);
+        let &(rc, _) = bounds.iter().find(|(_, action)| *action == Act::Menu(0)).unwrap();
+        let &(next, _) = bounds.iter().find(|(_, action)| *action == Act::Menu(1)).unwrap();
+        let (track, y, _) = inline_track(rc);
+        assert!(rc.bottom - rc.top > next.bottom - next.top);
+        assert_eq!(rc.bottom, next.top);
+        for percent in [0, 35, 100] {
+            assert_eq!(act_at(Kind::Menu, track.knob_at(percent), y).map(|(_, action)| action), Some(Act::Menu(0)));
+        }
+        assert_eq!(inline_state(0), Some(false));
+        assert_eq!(inline_state(1), None);
+        MITEMS.set(Vec::new());
+    }
 }

@@ -638,6 +638,33 @@ pub(super) unsafe fn paint_wifi(dc: HDC, k: Kind, w: i32, f_txt: HFONT, f_small:
         }
 }
 
+unsafe fn paint_inline_opacity(dc: HDC, rc: RECT, label: &str, selected: bool, locked: bool, [semi, small]: [HFONT; 2]) {
+    let p = pal();
+    let border = if selected { p.accent } else { mix(p.line, p.accent, 0.22) };
+    let accent = if locked { p.dim } else { p.accent };
+    let outer = RECT { left: rc.left + sc(5), right: rc.right - sc(5), ..rc };
+    panel(dc, outer, mix(p.bg, p.accent, 0.15), border, sc(9));
+    let (track, center, full) = menus::inline_track(rc);
+    let (left, right) = (track.knob_at(0), track.knob_at(100));
+    let level = crate::opacity_slider::transparency(crate::opacity_dialog::opacity());
+    let value = format!("{level}%");
+    SelectObject(dc, semi);
+    text(dc, label, RECT { left, right: (right - sc(47)).max(left), top: rc.top + sc(5), bottom: rc.top + sc(27) }, if locked { p.dim } else { p.text }, DT_LEFT);
+    text(dc, &value, RECT { left: (right - sc(43)).max(left), right, top: rc.top + sc(5), bottom: rc.top + sc(27) }, accent, DT_RIGHT);
+    let tick = track.knob_at(level);
+    let line = RECT { left, right, top: center - sc(3), bottom: center + sc(3) };
+    fill(dc, line, mix(p.bg, p.text, 0.24), sc(6));
+    if tick > left { fill(dc, RECT { right: tick, ..line }, accent, sc(6)); }
+    let rad = sc(6);
+    fill(dc, RECT { left: tick - rad, right: tick + rad, top: center - rad, bottom: center + rad }, accent, rad * 2);
+    if full {
+        let captions = RECT { left, right, top: center + sc(10), bottom: rc.bottom - sc(3) };
+        SelectObject(dc, small);
+        text(dc, t!("Сплошной", "Solid", ja: "不透明", pt: "Sólido", zh: "不透明", es: "Opaco", de: "Deckend", fr: "Opaque", tw: "不透明"), captions, p.dim, DT_LEFT);
+        text(dc, t!("Прозрачный", "Transparent", ja: "透明", pt: "Transparente", zh: "透明", es: "Transparente", de: "Transparent", fr: "Transparent", tw: "透明"), captions, p.dim, DT_RIGHT);
+    }
+}
+
 pub(super) unsafe fn paint_menu(dc: HDC, k: Kind, w: i32, f_txt: HFONT, f_small: HFONT, f_glyph: HFONT, f_title: HFONT, f_semi: HFONT, f_gs: HFONT) {
     let over = OVER.get();
     let hot = |a: Act| over == Some(a);
@@ -691,6 +718,10 @@ pub(super) unsafe fn paint_menu(dc: HDC, k: Kind, w: i32, f_txt: HFONT, f_small:
                 let it = &items[i as usize];
                 if it.sep {
                     fill(dc, RECT { left: rc.left + sc(6), top: rc.top - sc(5), right: rc.right - sc(6), bottom: rc.top - sc(5) + 1 }, pal().line, 0);
+                }
+                if let Some(locked) = it.inline_opacity {
+                    paint_inline_opacity(dc, *rc, &it.label, hot(*a), locked, [f_semi, f_small]);
+                    continue;
                 }
                 let col = if it.danger { BAD } else { pal().text };
                 // the row stays lit while the pointer is on its ×

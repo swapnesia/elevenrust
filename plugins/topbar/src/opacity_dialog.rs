@@ -65,6 +65,38 @@ pub(crate) unsafe fn open() {
     }
 }
 
+/// Update only the live background while an inline control is being dragged.
+pub(super) unsafe fn preview_inline(level: u8) -> bool {
+    let old = opacity();
+    let next = slider::opacity_at(i32::from(level));
+    if next == old { return false; }
+    PREVIEW.set(Some(next));
+    repaint((old == 100) != (next == 100));
+    true
+}
+
+/// Persist one value per completed drag or explicit keyboard adjustment, never per mouse move.
+pub(super) unsafe fn finish_inline(level: Option<u8>) {
+    let old = opacity();
+    let saved = i18n::style::bar_opacity();
+    let changed = level.and_then(|value| slider::changed_opacity(saved, i32::from(value)));
+    let parent = BAR.load(Relaxed) as HWND;
+    PREVIEW.set(None);
+    let applied = if let Some(next) = changed.filter(|_| !locked(parent)) {
+        match i18n::style::try_set_bar_opacity(next) {
+            Ok(()) => {
+                i18n::style::broadcast();
+                next
+            }
+            Err(err) => {
+                message(parent, &tf!("Не удалось сохранить прозрачность панели: {}", "Could not save taskbar transparency: {}", err));
+                saved
+            }
+        }
+    } else { saved };
+    if old != applied { repaint((old == 100) != (applied == 100)); }
+}
+
 unsafe fn repaint(layer_changed: bool) {
     let bar = BAR.load(Relaxed) as HWND;
     if !bar.is_null() && IsWindow(bar) != 0 {
