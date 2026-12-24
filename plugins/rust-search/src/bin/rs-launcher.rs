@@ -187,6 +187,9 @@ fn labels(path: &str) -> (String, String) {
     }
     let application = || t!("Приложение", "Application", ja: "アプリケーション", pt: "Aplicativo", zh: "应用", es: "Aplicación", de: "Anwendung", tr: "Uygulama", tw: "應用程式", ko: "앱").to_string();
     // an app found by its name in the Apps folder (a Store app has no file to show)
+    if let Some(name) = apps::cached_settings_name(path) {
+        return (name.into(), application());
+    }
     if let Some(id) = apps::id_of(path) {
         return (apps::name_of(path).unwrap_or_else(|| id.to_string()), application());
     }

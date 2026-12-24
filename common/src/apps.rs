@@ -12,6 +12,37 @@ pub const ROW_PREFIX: &str = r"shell:AppsFolder\";
 const START_MENU: &str = r"\start menu\programs\";
 const START_MENU_STARTUP: &str = r"\start menu\programs\startup\";
 
+pub const SETTINGS_NAME: &str = "ElevenRust Settings";
+pub const SETTINGS_LEGACY: &str = "WinRust Settings";
+pub const SETTINGS_LEGACY_LOWER: &str = "winrust settings";
+
+pub fn settings_label(name: &str) -> bool {
+    name.eq_ignore_ascii_case(SETTINGS_LEGACY) || name.eq_ignore_ascii_case(SETTINGS_NAME)
+}
+
+fn settings_identity_in(name: &str, target: &str, has_arguments: bool, program_files: &str) -> bool {
+    if has_arguments || !settings_label(name) { return false; }
+    target.eq_ignore_ascii_case(r"%ProgramFiles%\rust-settings\rust-settings.exe")
+        || (!program_files.is_empty()
+            && target.eq_ignore_ascii_case(&format!(r"{}\rust-settings\rust-settings.exe", program_files.trim_end_matches('\\'))))
+}
+
+/// Start can preserve a cached shell display name after updating a shortcut. Apply the new name
+/// only to this installed executable, not to another app or a user's custom shortcut.
+pub fn settings_identity(name: &str, target: &str, has_arguments: bool) -> bool {
+    if has_arguments || !settings_label(name) { return false; }
+    let root = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+    settings_identity_in(name, target, has_arguments, &root)
+}
+
+/// Prefer the current .lnk, then the compatible .lnk, then an AppsFolder row for the same app.
+pub fn settings_path_priority(path: &str) -> u8 {
+    let file = path.rsplit('\\').next().unwrap_or(path);
+    if file.eq_ignore_ascii_case("ElevenRust Settings.lnk") { 0 }
+    else if file.eq_ignore_ascii_case("WinRust Settings.lnk") { 1 }
+    else { 2 }
+}
+
 /// One installed app: a Start Menu shortcut or an entry of the Apps folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct App {
@@ -20,13 +51,18 @@ pub struct App {
     pub row: String,
     lower: String,
     initials: String,
+    branded_settings: bool,
 }
 
 impl App {
     fn with_row(name: String, row: String) -> Self {
         let lower = name.to_lowercase();
         let initials = initials(&lower);
-        Self { name, row, lower, initials }
+        Self { name, row, lower, initials, branded_settings: false }
+    }
+
+    fn brand_settings(self) -> Self {
+        Self { branded_settings: true, ..Self::with_row(SETTINGS_NAME.into(), self.row) }
     }
 
     /// An Apps folder entry, by its display name and app id.
@@ -172,6 +208,9 @@ fn app_rows_checked(found: &mut Vec<String>, apps: &[App], q: &str, menus: &[Str
     if terms.is_empty() {
         return vec![];
     }
+    let own = apps.iter().filter(|a| a.branded_settings).collect::<Vec<_>>();
+    let own_row = |p: &str| own.iter().any(|a| a.row.eq_ignore_ascii_case(p));
+    let own_preferred = own.iter().copied().filter(|a| keep(&a.row)).min_by_key(|a| settings_path_priority(&a.row));
     let mut rows: Vec<(u8, Reverse<u32>, u8, usize, String, String)> = vec![]; // (level, launches, score, name length, lower name, row)
     let mut i = 0;
     while i < found.len() {
@@ -180,7 +219,7 @@ fn app_rows_checked(found: &mut Vec<String>, apps: &[App], q: &str, menus: &[Str
             continue;
         }
         let p = found.remove(i);
-        if !keep(&p) { continue }
+        if own_row(&p) || !keep(&p) { continue }
         let file = p.rsplit('\\').next().unwrap_or(&p);
         let stem = file.get(..file.len().saturating_sub(4)).unwrap_or(file).to_lowercase();
         let s = score_query(&stem, &initials(&stem), &terms).unwrap_or(3); // the service matched it: at least "inside"
@@ -188,13 +227,20 @@ fn app_rows_checked(found: &mut Vec<String>, apps: &[App], q: &str, menus: &[Str
     }
     let mut extra: Vec<(u8, Reverse<u32>, u8, usize, String, String)> = apps
         .iter()
-        .filter(|a| !rows.iter().any(|r| r.4 == a.lower || r.5.eq_ignore_ascii_case(&a.row)))
+        .filter(|a| !a.branded_settings && !rows.iter().any(|r| r.4 == a.lower || r.5.eq_ignore_ascii_case(&a.row)))
         .filter_map(|a| {
             let s = score_query(&a.lower, &a.initials, &terms)?;
             if !keep(&a.row) { return None }
             Some((rank_level(s), Reverse(uses(&a.lower)), s, a.lower.chars().count(), a.lower.clone(), a.row.clone()))
         })
         .collect();
+    if let Some(app) = own_preferred {
+        let score = score_query(&app.lower, &app.initials, &terms)
+            .or_else(|| score_query(SETTINGS_LEGACY_LOWER, "ws", &terms));
+        if let Some(score) = score {
+            extra.push((rank_level(score), Reverse(uses(&app.lower)), score, app.lower.chars().count(), app.lower.clone(), app.row.clone()));
+        }
+    }
     extra.sort();
     extra.dedup_by(|a, b| a.4 == b.4); // one row per name: the Apps folder can list a name twice
     extra.truncate(MAX_APP_ROWS);
@@ -320,7 +366,7 @@ mod shell {
         on_fixed_drive(path) && std::fs::metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     }
 
-    fn raw_link_target(path: &str) -> Option<String> {
+    fn raw_link(path: &str) -> Option<(String, bool)> {
         use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, IPersistFile, STGM};
         use windows::Win32::UI::Shell::{IShellLinkW, SLGP_RAWPATH, ShellLink};
         use windows::core::Interface;
@@ -332,7 +378,10 @@ mod shell {
             let mut buffer = [0; 1024];
             link.GetPath(&mut buffer, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32).ok()?;
             let target = String::from_utf16(&buffer[..buffer.iter().position(|&c| c == 0)?]).ok()?;
-            target.as_bytes().last_chunk::<4>().is_some_and(|x| x.eq_ignore_ascii_case(b".exe")).then_some(target)
+            if !target.as_bytes().last_chunk::<4>().is_some_and(|x| x.eq_ignore_ascii_case(b".exe")) { return None; }
+            let mut args = [0; 2];
+            link.GetArguments(&mut args).ok()?;
+            Some((target, args[0] != 0))
         }
     }
 
@@ -344,7 +393,7 @@ mod shell {
             }
             return !program_path(id).is_some_and(|path| missing(&path));
         }
-        !super::is_start_menu_app(row) || (!missing(row) && (!on_fixed_drive(row) || !raw_link_target(row).is_some_and(|path| missing(&path))))
+        !super::is_start_menu_app(row) || (!missing(row) && (!on_fixed_drive(row) || !raw_link(row).is_some_and(|(path, _)| missing(&path))))
     }
 
     /// The .lnk files of the Start Menu programs folders, the machine's and the user's.
@@ -370,7 +419,26 @@ mod shell {
 
     /// The apps worth searching for: the Start Menu shortcuts and the Apps folder (Store apps).
     pub fn load() -> Vec<App> {
-        super::join(start_menu_shortcuts(), apps_folder())
+        let _com = Apartment::new();
+        // Verify before joining by display name. A same-named unowned .lnk must not suppress the real app.
+        let mut links: Vec<_> = start_menu_shortcuts().into_iter().map(App::shortcut).map(|a| {
+            if super::settings_label(&a.name)
+                && raw_link(&a.row).is_some_and(|(target, args)| super::settings_identity(&a.name, &target, args)) {
+                return a.brand_settings();
+            }
+            a
+        }).collect();
+        let mut names: std::collections::HashSet<_> = links.iter().filter(|a| !a.branded_settings).map(|a| a.lower.clone()).collect();
+        for (name, id) in apps_folder() {
+            if !super::is_app_id(&id) { continue; }
+            if super::settings_label(&name) && program_path(&id).is_some_and(|target| super::settings_identity(&name, &target, false)) {
+                links.push(App::new(name, id).brand_settings());
+            } else if names.insert(name.to_lowercase()) {
+                links.push(App::new(name, id));
+            }
+        }
+        links.retain(|a| !a.lower.contains("uninstall"));
+        links
     }
 
     static CACHE: Mutex<Option<(Instant, Arc<Vec<App>>)>> = Mutex::new(None);
@@ -407,6 +475,13 @@ mod shell {
     }
 
     /// The display name of the app search row `row`, from the apps read last.
+    /// Avoid file I/O or COM on the renderer thread; the search worker has the freshly built catalog.
+    pub fn cached_settings_name(row: &str) -> Option<&'static str> {
+        CACHE.lock().unwrap().as_ref().and_then(|(_, apps)| {
+            apps.iter().any(|a| a.branded_settings && a.row.eq_ignore_ascii_case(row)).then_some(super::SETTINGS_NAME)
+        })
+    }
+
     pub fn name_of(row: &str) -> Option<String> {
         CACHE.lock().unwrap().as_ref()?.1.iter().find(|a| a.row.eq_ignore_ascii_case(row)).map(|a| a.name.clone())
     }
@@ -422,6 +497,35 @@ mod tests {
             r"c:\programdata\microsoft\windows\start menu\programs\".to_string(),
             r"c:\users\alice\appdata\roaming\microsoft\windows\start menu\programs\".to_string(),
         ]
+    }
+
+    #[test]
+    fn installed_settings_normalizes_shell_cache_without_renaming_other_apps() {
+        let pf = r"D:\Apps";
+        let owned = r"D:\Apps\rust-settings\rust-settings.exe";
+        assert!(settings_identity_in("WinRust Settings", owned, false, pf));
+        assert!(settings_identity_in("ElevenRust Settings", owned, false, pf));
+        assert!(settings_identity_in("WINRUST SETTINGS", r"d:\apps\RUST-SETTINGS\rust-settings.exe", false, pf));
+        assert!(settings_identity_in("WinRust Settings", r"%ProgramFiles%\rust-settings\rust-settings.exe", false, pf));
+        assert!(!settings_identity_in("WinRust Settings", r"D:\Downloads\rust-settings.exe", false, pf));
+        assert!(!settings_identity_in("WinRust Settings", owned, true, pf));
+        assert!(!settings_identity_in("My Settings", owned, false, pf));
+        assert!(!settings_identity_in("WinRust Settings", "", false, pf));
+        assert!(!settings_identity_in("WinRust Settings", r"D:\Apps\rust-settings\..\rust-settings\rust-settings.exe", false, pf));
+    }
+
+    #[test]
+    fn normalized_settings_keeps_legacy_searchable_and_launch_path_unchanged() {
+        let legacy = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\WinRust Settings.lnk";
+        let native = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\ElevenRust Settings.lnk";
+        let a = App::shortcut(legacy).brand_settings();
+        assert_eq!(a.name, "ElevenRust Settings");
+        assert_eq!(a.row, legacy);
+        for query in ["winrust settings", "elevenrust settings", "ws", "settings"] {
+            assert_eq!(app_rows_in(&mut vec![legacy.to_string()], std::slice::from_ref(&a), query, &alice(), |_| 0), [legacy]);
+        }
+        let b = App::shortcut(native).brand_settings();
+        assert_eq!(app_rows_in(&mut vec![legacy.into(), native.into()], &[a, b], "settings", &alice(), |_| 0), [native]);
     }
 
     fn store_apps() -> Vec<App> {

@@ -14,6 +14,7 @@ pub(super) struct AppEntry {
     pub(super) is_store: bool,
     pub(super) is_group: bool,
     pub(super) loose: bool,
+    branded_settings: bool,
     pub(super) group: Option<String>, // the folder row it is listed under: its Start menu folder, or Windows Tools
 }
 
@@ -59,6 +60,10 @@ fn pinyin_keys(name: &str) -> Vec<(String, String)> {
 
 impl AppEntry {
     pub(super) fn new(name: String, path: Vec<u16>, loose: bool) -> Self {
+        Self::from_catalog(name, path, loose, false)
+    }
+    fn from_catalog(name: String, path: Vec<u16>, loose: bool, branded_settings: bool) -> Self {
+        let name = if branded_settings { winrust_common::apps::SETTINGS_NAME.into() } else { name };
         let lower = name.to_lowercase();
         let initials: String = lower.split(|c: char| !c.is_alphanumeric()).filter_map(|w| w.chars().next()).collect();
         let pinyin = pinyin_keys(&name);
@@ -66,7 +71,7 @@ impl AppEntry {
         let is_store = path_str.starts_with("shell:");
         let is_group = path_str.starts_with(GROUP);
         let group = group_of(&path_str).map(str::to_string);
-        Self { name, lower, initials, pinyin, path, path_str, is_store, is_group, loose, group }
+        Self { name, lower, initials, pinyin, path, path_str, is_store, is_group, loose, group, branded_settings }
     }
 }
 
@@ -276,6 +281,10 @@ fn pin_name(p: &str) -> String {
     let stem = std::path::Path::new(p).file_stem().unwrap_or_default().to_string_lossy().to_string();
     let plain: String = stem.chars().take(1).flat_map(char::to_uppercase).chain(stem.chars().skip(1)).collect();
     if !p.to_lowercase().ends_with(".exe") {
+        if winrust_common::apps::settings_label(&plain) && LNK_SEEN.lock().unwrap().as_ref().and_then(|cache| cache.get(&wide(p)))
+            .is_some_and(|(target, args)| winrust_common::apps::settings_identity(&plain, target, *args)) {
+            return winrust_common::apps::SETTINGS_NAME.to_owned();
+        }
         return winrust_common::tables::start_name(&plain).to_owned();
     }
     let exe = p.to_lowercase();
@@ -490,6 +499,13 @@ pub fn load_apps() {
         for job in jobs { links.extend(job.join().unwrap()); }
         folder
     });
+    use winrust_common::apps::{settings_identity, settings_path_priority, SETTINGS_NAME};
+    for entry in &mut v {
+        let (target, args) = &links[&entry.path];
+        if settings_identity(&entry.name, target, *args) {
+            *entry = AppEntry::from_catalog(entry.name.clone(), entry.path.clone(), entry.loose, true);
+        }
+    }
     {
         let mut exes = std::collections::HashMap::<String, (bool, String)>::new();
         for (i, AppEntry { name, path, .. }) in v.iter().enumerate() {
@@ -505,22 +521,26 @@ pub fn load_apps() {
                 exes.insert(target.clone(), (*args, name.clone()));
             }
         }
-        let ids = folder.iter().map(|(name, id, _, _)| (id.to_lowercase(), name.clone())).collect();
+        let ids = folder.iter().map(|(name, id, target, _)| {
+            let display = if target.as_deref().is_some_and(|t| settings_identity(name, t, false)) { SETTINGS_NAME } else { name };
+            (id.to_lowercase(), display.to_owned())
+        }).collect();
         *APP_NAMES.lock().unwrap() = Some((exes.into_iter().map(|(k, v)| (k, v.1)).collect(), ids));
     }
     // Store apps (Settings, Calculator, Terminal, Photos...) have no .lnk: the shell's Apps folder lists them
     let have: HashSet<String> = v.iter().map(|a| a.lower.clone()).collect();
     for (name, id, target, time) in folder {
+        let settings = target.as_deref().is_some_and(|t| settings_identity(&name, t, false));
         let ok = id.contains('!') || has_exe_suffix(&id) || id.starts_with("Microsoft.Windows."); // apps, not docs / web links
         if let Some(i) = target.and_then(|t| by_target.get(&t).copied().flatten()) {
-            if v[i].name != name {
+            if (settings || v[i].name != name) && (!v[i].branded_settings || settings) {
                 let path = v[i].path.clone();
-                v[i] = AppEntry::new(name, path, false);
+                v[i] = AppEntry::from_catalog(name, path, false, settings);
             }
             continue;
         }
         if ok {
-            let entry = AppEntry::new(name, wide(&format!(r"shell:AppsFolder\{id}")), false);
+            let entry = AppEntry::from_catalog(name, wide(&format!(r"shell:AppsFolder\{id}")), false, settings);
             if !have.contains(&entry.lower) && !entry.lower.contains("uninstall") {
                 if time > 0 { born.insert(entry.path_str.clone(), time); }
                 v.push(entry);
@@ -562,7 +582,10 @@ pub fn load_apps() {
         });
     }
     *LNK_SEEN.lock().unwrap() = Some(links);
-    v.sort_unstable_by(|a, b| a.lower.cmp(&b.lower));
+    v.sort_unstable_by(|a, b| a.lower.cmp(&b.lower).then_with(|| {
+        let priority = |app: &AppEntry| if app.branded_settings { settings_path_priority(&app.path_str) } else { 3 };
+        priority(a).cmp(&priority(b))
+    }));
     v.dedup_by(|a, b| a.lower == b.lower);
     // a row for every Start menu folder with several apps in it (#273): "group:<folder>" opens and closes it
     let mut count = std::collections::BTreeMap::<String, u32>::new();
@@ -1073,6 +1096,7 @@ fn filtered_all() -> (Vec<usize>, Seg) {
             .filter_map(|(i, a)| {
                 // a Chinese name's pinyin (full and initials) matches after its own letters
                 let s = score_pre(&a.lower, &a.initials, &q, q_chars)
+                    .or_else(|| if a.branded_settings { score_pre(winrust_common::apps::SETTINGS_LEGACY_LOWER, "ws", &q, q_chars) } else { None })
                     .or_else(|| a.pinyin.iter().filter_map(|(full, ini)| score_pre(full, ini, &q, q_chars)).min().map(|s| s + 4))
                     .or_else(|| if same_layout { None } else { score_pre(&a.lower, &a.initials, &fq, fq_chars).map(|s| s + 4) })?;
                 let u = usage_map.get(&a.lower).copied().unwrap_or(0);
@@ -1198,6 +1222,17 @@ mod pinyin_tests {
     fn names_without_han_get_no_pinyin_keys() {
         assert!(pinyin_keys("Visual Studio Code").is_empty());
         assert!(pinyin_keys("7-Zip").is_empty());
+    }
+
+    #[test]
+    fn shell_stale_settings_name_cannot_overwrite_owned_start_link() {
+        let shortcut = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\ElevenRust Settings.lnk";
+        let entry = AppEntry::from_catalog("WinRust Settings".into(), wide(shortcut), false, true);
+        assert_eq!(entry.name, winrust_common::apps::SETTINGS_NAME);
+        assert_eq!(entry.path_str, shortcut);
+        assert!(entry.branded_settings);
+        let unrelated = AppEntry::from_catalog("WinRust Settings".into(), wide(shortcut), false, false);
+        assert_eq!(unrelated.name, "WinRust Settings");
     }
 
     #[test]
