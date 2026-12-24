@@ -43,7 +43,7 @@ pub fn installed_version() -> Option<String> {
 }
 
 /// Upstream releases can overwrite this desktop edition. Require a separate, explicit opt-in.
-pub const DESKTOP_UPDATES: &str = "DesktopUpstreamUpdates";
+pub const DESKTOP_UPDATES: &str = "DesktopElevenRustUpdates";
 
 fn opted_in(value: Option<u32>) -> bool {
     value == Some(1)
