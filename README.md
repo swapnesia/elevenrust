@@ -48,9 +48,9 @@ Rendered off-screen with test data. This shows the native card, not its placemen
 
 [Build and verification details](docs/showcase/validation.md) · [Release checklist](docs/release-process.md)
 
-### Check for a new installer
+### Updating ElevenRust
 
-Download the launcher once. It checks ElevenRust Releases when opened and automatically stages newer signed versions. **Check again** (F5) retries the check. Opening an update requires an explicit click; the launcher does not install it automatically. Builds earlier than 0.8.10 need a one-time manual upgrade. The pinned release signature verifies the package but does not replace Authenticode.
+The 0.8.15 launcher checks ElevenRust Releases when opened. On an existing managed installation it can apply a newer, signed and indexed package to the components already installed, without opening a second installer. It keeps preferences and does not add components or run a background installation task. Restart any open programs that still use the previous binaries. For a first installation or an incompatible package, use the usual setup confirmation. Older launchers may need a one-time manual update. The release signature verifies the package but does not replace Authenticode.
 
 ## Feedback
 
