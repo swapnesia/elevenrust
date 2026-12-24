@@ -532,6 +532,7 @@ pub(super) fn run_winrust(args: &'static str) {
         let verb = wide("runas");
         let file = wide(&exe.to_string_lossy());
         let toggle = matches!(args, "autoupdate on" | "autoupdate off");
+        let show_launcher = args.is_empty();
         let args = wide(args);
         let mut sei: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
         sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -539,7 +540,7 @@ pub(super) fn run_winrust(args: &'static str) {
         sei.lpVerb = verb.as_ptr();
         sei.lpFile = file.as_ptr();
         sei.lpParameters = args.as_ptr();
-        sei.nShow = SW_HIDE;
+        sei.nShow = if show_launcher { SW_SHOWNORMAL } else { SW_HIDE };
         let notice = if unsafe { ShellExecuteExW(&mut sei) } == 0 || sei.hProcess.is_null() {
             Some(t!("Команда не запущена или отменена.", "The command was canceled or could not start.", tw: "已取消操作或無法啟動 ElevenRust。"))
         } else {

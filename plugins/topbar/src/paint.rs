@@ -454,7 +454,9 @@ pub(super) unsafe fn rail_app_state(dc: HDC, r: RECT, rail: crate::rail_material
     hover: f32, active: f32, press: f32, attention: bool) {
     if hover <= 0.01 && active <= 0.01 && press == 0.0 && !attention { return; }
     let p = pal();
-    let color = mix(mix(mix(rail.tile, p.text, hover * 0.11), p.accent, active * 0.19), p.accent, press * 0.32);
+    let focused = mix(p.active, p.accent, 0.12);
+    let pressed = mix(p.active, p.accent, 0.35);
+    let color = mix(mix(mix(rail.tile, p.hover, hover * 0.65), focused, active * 0.70), pressed, press * 0.85);
     rail_face(dc, r, if attention { mix(color, p.accent, 0.40) } else { color });
 }
 
