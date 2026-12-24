@@ -141,7 +141,7 @@ impl Viewport {
         let scale = scale.min(room_w as f32 / 320.0).min(room_h as f32 / (INPUT_H + PAD + PANEL_H) as f32);
         let width = ((W as f32 * scale).round() as i32).clamp(1, room_w);
         let rows = (1..=MAX_ROWS).rev().find(|&rows| search_list_height(scale, rows) <= room_h).unwrap_or(1);
-        let (top, bottom) = (t + gy, b - gy);
+        let (top, bottom) = (t + gy, t + h - gy);
         let y = (t + h / 5).min(bottom - search_list_height(scale, rows)).max(top);
         Self { x: l + (w - width) / 2, top, bottom, y, width, scale, rows }
     }
@@ -2789,6 +2789,13 @@ mod tests {
                 assert!(search_list_height(v.scale, v.rows + 1) > v.bottom - v.top);
             }
         }
+    }
+
+    #[test]
+    fn viewport_does_not_panic_for_a_transient_empty_work_area() {
+        let v = Viewport::fit([0, 0, 0, 0], 2.0);
+        assert_eq!(v.height(100), 1);
+        assert_eq!(v.origin_y(1), 0);
     }
 
     #[test]
