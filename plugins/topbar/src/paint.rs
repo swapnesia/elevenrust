@@ -390,11 +390,76 @@ unsafe fn replace_dc_bitmap(dc: HDC, old: HBITMAP, next: HBITMAP) -> HBITMAP {
     next
 }
 
+/// Only the default and modern Windows looks adopt the ElevenRust rail. Explicit custom
+/// colours still win; the alternate historic, glass, and monospace themes keep their own chrome.
+pub(super) fn native_rail() -> Option<crate::rail_material::Material> {
+    let s = style();
+    if !matches!(s, Style::Normal | Style::Win11Dark | Style::Win11Light) { return None }
+    let p = pal();
+    let colors = winrust_common::style::custom_colors();
+    let bg = colors.and_then(|c| (c[0] != u32::MAX).then_some(p.bg));
+    let mut rail = crate::rail_material::Material::new(s.light(), bg, p.accent, p.text);
+    if let Some(c) = colors {
+        if c[1] != u32::MAX { rail.edge = p.line; }
+        if c[2] != u32::MAX { rail.group = p.hover; }
+    }
+    Some(rail)
+}
+
+pub(super) unsafe fn rail_base(dc: HDC, cr: RECT, m: crate::rail_material::Material, vertical: bool, top: bool, left: bool) {
+    fill(dc, cr, m.paper, 0);
+    let edge = if vertical {
+        let x = if left { cr.right - 1 } else { 0 };
+        RECT { left:x, right:x+1, ..cr }
+    } else {
+        let y = if top { cr.bottom-1 } else { 0 };
+        RECT { top:y, bottom:y+1, ..cr }
+    };
+    fill(dc, edge, m.edge, 0);
+}
+
+pub(super) unsafe fn rail_face(dc: HDC, r: RECT, color: u32) {
+    let [left, top, right, bottom] = crate::rail_material::face([r.left, r.top, r.right, r.bottom], SCALE.get());
+    fill(dc, RECT { left, top, right, bottom }, color, sc(12));
+}
+
+/// Resting surfaces must be captured in the background alpha mask, not painted over it:
+/// at 100% transparency the controls disappear into the desktop but their icons stay readable.
+unsafe fn rail_rest(dc: HDC, cr: RECT, l: &Layout, rail: crate::rail_material::Material) {
+    let vertical = vert();
+    let cell = |at: i32, len: i32| {
+        if vertical { RECT { left: sc(6), right: cr.right - sc(6), top: at, bottom: at+len } }
+        else { RECT { left: at, right: at+len, top: sc(4), bottom: cr.bottom-sc(4) } }
+    };
+    if opt(Opt::NoGear) == 0 { rail_face(dc, cell(l.gear_x, sc(GEAR_X.1)), rail.tile); }
+    let keys = lead_keys();
+    let mut i = 0;
+    while i < keys.len() {
+        let key = keys[i];
+        let n = keys[i..].iter().take_while(|&&k| k == key).count();
+        if let Some(x) = l.lead_pos(key) { rail_face(dc, cell(x, (l.bw+l.gap)*n as i32-l.gap), rail.tile); }
+        i += n;
+    }
+    BTNS.with_borrow(|buttons| {
+        for (i,b) in buttons.iter().take(PRIMARY_N.get()).enumerate() {
+            if i == 0 || b.pin.is_some() {
+                rail_face(dc, cell(l.btn_pos(i as i32), l.btn_width(i as i32)), rail.tile);
+            }
+        }
+    });
+    let status_at = l.sys.0 + sc(lang_slot());
+    rail_face(dc, cell(status_at, l.sys.1-status_at), rail.group);
+    rail_face(dc, cell(l.power.0, l.power.1-l.power.0), rail.group);
+    rail_face(dc, cell(bell_left(l.clock.0), sc(BELL_W)), rail.tile);
+    rail_face(dc, cell(l.clock.0, l.clock.1-l.clock.0), rail.tile);
+}
+
 /// The bar's background for this size, side and style, redrawn only when one of them changes.
 pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT) -> HDC {
     let h = cr.bottom;
     let p = pal();
-    let key = key_of((cr.right, h, vert(), at_top(), i18n::style::side() == i18n::style::Side::Left, style().light(), format!("{:?}", style()), [p.bg, p.text, p.line, p.accent], SCALE.get().to_bits()));
+    let rail = native_rail();
+    let key = key_of((rail.map(|m| (m.paper, m.edge)), cr.right, h, vert(), at_top(), i18n::style::side() == i18n::style::Side::Left, style().light(), format!("{:?}", style()), [p.bg, p.text, p.line, p.accent], SCALE.get().to_bits()));
     let (mut dc, mut bmp, k) = BG.get();
     if k == key && !dc.is_null() {
         return dc;
@@ -410,6 +475,10 @@ pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT) -> HDC {
     if style().glass() {
         // clear glass: DWM shows its blur where the bar is black, and draws the rim
         fill(dc, cr, 0, 0);
+        return dc;
+    }
+    if let Some(m) = rail {
+        rail_base(dc, cr, m, vert(), at_top(), i18n::style::side() == i18n::style::Side::Left);
         return dc;
     }
     // frosted-glass look: a hairline on top, a faint light catch under it, then the panel colour fading in
@@ -593,6 +662,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         std::slice::from_raw_parts_mut(bits, (cr.right * h) as usize).fill(0);
     }
     let _frame = style().glass().then(|| liquid::frame(dc, bits, cr.right, h));
+    let rail = native_rail();
+    let rail_layout = rail.map(|_| layout(if vert() { cr.bottom } else { cr.right }));
     let bg = if style().glass() {
         let _b = liquid::Span::new("  bar-base");
         // the glass is made for where the bar stands, also while it slides in or out
@@ -603,6 +674,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     } else {
         // the background (gradient, facets, hairlines) is the same every frame: drawn once per size / style, then copied
         BitBlt(dc, 0, 0, cr.right, h, bg_layer(wdc, cr), 0, 0, SRCCOPY);
+        if let (Some(m), Some(l)) = (rail, &rail_layout) { rail_rest(dc, cr, l, m); }
         background(bits, cr.right, h)
     };
     let _pm = winrust_common::dwrite::premultiplied_scope(!style().glass() && alpha < 255);
@@ -625,7 +697,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         mac::follow_width(hwnd);
         break 'horiz;
     }
-    let l = layout(cr.right);
+    let l = rail_layout.unwrap_or_else(|| layout(cr.right));
     let fg = GetForegroundWindow();
     let (top, bot) = (sc(4), h - sc(4));
     let mid = (top + bot) / 2;
@@ -794,10 +866,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     let cb = cell(l.clock.0, l.clock.1 - l.clock.0);
     glow(dc, CLOCK, hot == CLOCK || fly::is_open(fly::Kind::Cal) && !fly::month_only(), cb, pal().bg, pal().hover, sc(8));
     let (tm, dt) = clock_texts();
-    SelectObject(dc, f_bold);
-    text(dc, &tm, RECT { left: cb.left, top: cb.top, right: cb.right, bottom: mid + sc(1) }, pal().text, DT_CENTER);
-    SelectObject(dc, f_small);
-    text(dc, &dt, RECT { left: cb.left, top: mid - sc(1), right: cb.right, bottom: cb.bottom }, mix(pal().dim, pal().text, 0.35), DT_CENTER);
+    draw_rail_clock(dc, cb, rail.is_some(), &tm, &dt, f_bold, f_small);
     }
 
     if style().glass() {
@@ -821,6 +890,19 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     EndPaint(hwnd, &ps);
 }
 
+pub(super) unsafe fn draw_rail_clock(dc:HDC, cb:RECT, modern:bool, tm:&str, dt:&str, f_bold:HFONT, f_small:HFONT) {
+    let mid = (cb.top+cb.bottom)/2;
+    let (cb, align) = rail_clock(cb, modern);
+    SelectObject(dc, f_bold);
+    text(dc, tm, RECT { left: cb.left, top: cb.top, right: cb.right, bottom: mid + sc(1) }, pal().text, align);
+    SelectObject(dc, f_small);
+    text(dc, dt, RECT { left: cb.left, top: mid - sc(1), right: cb.right, bottom: cb.bottom }, mix(pal().dim, pal().text, 0.35), align);
+}
+
+pub(super) fn rail_clock(r: RECT, modern: bool) -> (RECT,u32) {
+    if modern { (RECT { right:(r.right-sc(6)).max(r.left), ..r }, DT_RIGHT) } else { (r, DT_CENTER) }
+}
+
 /// Use the same scaled size on each bar without changing hit targets.
 pub(super) fn navigation_px(r: RECT) -> Option<i32> {
     app_icon::navigation_px(opt(Opt::NavigationIconPx), display_scale(), (r.right - r.left).min(r.bottom - r.top))
@@ -838,6 +920,10 @@ pub(super) unsafe fn start_logo(dc: HDC, r: RECT, hover: f32, press: f32) {
     // Match the ElevenRust four-pane mark without allocating paths or loading an image on repaint.
     let side = ((t + g) * 8 / 3).min((r.right - r.left).min(r.bottom - r.top));
     if side < 4 { return }
+    if let Some(m) = native_rail() {
+        draw_rail_start(dc, cx, mid, side, g, m.brand);
+        return;
+    }
     let points = elevenrust_mark(cx, mid, side);
     let brush = CreateSolidBrush(mix(pal().accent, pal().text, 0.12));
     if brush.is_null() { return }
@@ -848,6 +934,29 @@ pub(super) unsafe fn start_logo(dc: HDC, r: RECT, hover: f32, press: f32) {
     DeleteObject(brush);
 }
 
+
+unsafe fn draw_rail_start(dc: HDC, cx: i32, mid: i32, side: i32, g: i32, color: u32) {
+    // A single rounded outer silhouette and a clean cross. Each tile is constructed as
+    // a rounded square plus two interior-facing strips; no icon font or bitmap scaling.
+    let pane = ((side*19/24-g)/2).max(1);
+    let extent = 2*pane + g;
+    let x = cx - extent/2;
+    let y = mid - extent/2;
+    let d = (pane*3/4).clamp(1, pane);
+    for row in 0..2 {
+        for col in 0..2 {
+            let left = x + col*(pane+g);
+            let top = y + row*(pane+g);
+            let r = RECT { left, top, right:left+pane, bottom:top+pane };
+            fill(dc, r, color, d);
+            let cut = (d+1)/2;
+            let across = if col == 0 { RECT { left:left+cut, ..r } } else { RECT { right:r.right-cut, ..r } };
+            let down = if row == 0 { RECT { top:top+cut, ..r } } else { RECT { bottom:r.bottom-cut, ..r } };
+            fill(dc, across, color, 0);
+            fill(dc, down, color, 0);
+        }
+    }
+}
 
 /// Normalized 0..240 points sampled from assets/elevenrust-mark.svg.
 fn elevenrust_mark(cx: i32, cy: i32, side: i32) -> [[POINT; 8]; 4] {
@@ -939,6 +1048,69 @@ mod tests {
             DeleteDC(final_buf.dc);
             DeleteObject(final_buf.bmp);
             ReleaseDC(null_mut(), scr);
+        }
+    }
+}
+
+
+/// Deliberately a component fixture: no UI window, WM_PAINT dispatch, desktop capture,
+/// live app enumeration, shell hook or notification access. The production surfaces, mark,
+/// clock and shapes write directly into a compatible memory DC with a private top-down DIB.
+#[cfg(test)]
+mod rail_proof {
+    use super::*;
+    #[test]
+    #[ignore = "manual offscreen GDI proof; use isolated settings and a bitmap destination"]
+    fn native_rail_into_memory() {
+        let path = std::env::var_os("ELEVENRUST_RAIL_PROOF").expect("fixture bitmap output path");
+        let home = std::env::var_os("ELEVENRUST_RAIL_FIXTURE").map(std::path::PathBuf::from).expect("isolated data directory");
+        assert!(["ProgramData", "AppData", "LocalAppData"].iter().all(|k| {
+            std::env::var_os(k).is_some_and(|p| std::path::Path::new(&p).starts_with(&home))
+        }));
+        unsafe {
+            let (mut token, mut gdip): (usize, GdiplusStartupInput) = (0, zeroed());
+            gdip.GdiplusVersion = 1;
+            assert_eq!(GdiplusStartup(&mut token, &gdip, null_mut()), 0);
+            let (w,h) = (420,48);
+            let dc = CreateCompatibleDC(null_mut());
+            let (bitmap,bits) = back_buffer(dc,w,h,true);
+            assert!(!dc.is_null() && !bits.is_null());
+            let old = SelectObject(dc,bitmap);
+            let m = native_rail().expect("fixture requires a modern style");
+            SetBkMode(dc, TRANSPARENT as i32);
+            let [_,small,glyph,bold] = bar_fonts();
+            let of = SelectObject(dc,glyph);
+            let cell = |x,len| RECT {left:x,top:4,right:x+len,bottom:h-4};
+            rail_base(dc, RECT {left:0,top:0,right:w,bottom:h},m,false,false,false);
+            for x in [6,50,94] { rail_face(dc, cell(x,40),m.tile); }
+            start_logo(dc,cell(6,40),0.,0.);
+            text(dc,"\u{E721}",cell(50,40),pal().text,DT_CENTER);
+            text(dc,"\u{E7C4}",cell(94,40),pal().text,DT_CENTER);
+            rail_face(dc,cell(236,86),m.group);
+            chevron(dc,251,24,sc(4),0.,pal().text);
+            text(dc,"\u{E839}",cell(264,24),pal().text,DT_CENTER);
+            text(dc,"\u{E995}",cell(287,28),pal().text,DT_CENTER);
+            let clock = cell(327,87);
+            rail_face(dc, clock,m.tile);
+            draw_rail_clock(dc,clock,true,"21:06","24.12.2026",bold,small);
+            GdiFlush();
+            let data = std::slice::from_raw_parts(bits,(w*h) as usize);
+            let rgb = |c: u32| (c>>16) | (c&0xff00) | ((c&255)<<16);
+            let count = |c| data.iter().filter(|&&px| px & 0xff_ffff == rgb(c)).count();
+            assert!(count(m.paper)>2000 && count(m.tile)>150 && count(m.brand)>20);
+            let size = (data.len()*4) as u32;
+            let mut bmp = Vec::with_capacity(54+size as usize);
+            bmp.extend_from_slice(b"BM");
+            for v in [54+size,0,54,40,w as u32,(-h) as u32] { bmp.extend_from_slice(&v.to_le_bytes()); }
+            bmp.extend_from_slice(&[1,0,32,0]);
+            for v in [0,size,0,0,0,0] { bmp.extend_from_slice(&v.to_le_bytes()); }
+            for p in data { bmp.extend_from_slice(&p.to_le_bytes()); }
+            std::fs::write(path,bmp).unwrap();
+            SelectObject(dc,of);
+            SelectObject(dc,old);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            windows_sys::Win32::Graphics::GdiPlus::GdiplusShutdown(token);
         }
     }
 }

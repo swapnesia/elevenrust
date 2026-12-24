@@ -326,7 +326,8 @@ pub(super) unsafe fn paint_power(dc: HDC, l: &Layout, hot: i32, f_glyph: HFONT, 
         SelectObject(dc, f_glyph);
         return;
     }
-    fill(dc, pill, mix(pal().bg, pal().hover, 0.6), sc(8));
+    // The ElevenRust pill was painted as part of the background so it follows the opacity slider.
+    if native_rail().is_none() { fill(dc, pill, mix(pal().bg, pal().hover, 0.6), sc(8)); }
     SelectObject(dc, button_font);
     for (i, &k) in power_keys().iter().enumerate() {
         let rc = cell(l.power.0 + i as i32 * sc(32), sc(32));

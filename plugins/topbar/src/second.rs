@@ -626,10 +626,14 @@ unsafe fn paint(hwnd: HWND) {
     SetBkMode(dc, TRANSPARENT as i32);
     let [f_txt, f_small, _, f_bold] = bar_fonts();
     let of = SelectObject(dc, f_txt);
-    fill(dc, cr, pal().bg, 0);
-    let edge = if at_top() { cr.bottom - 1 } else { 0 };
-    fill(dc, RECT { left: 0, top: edge, right: cr.right, bottom: edge + 1 }, pal().line, 0);
-    let bg = background(bits, cr.right, cr.bottom);
+    let rail = native_rail();
+    if let Some(m) = rail {
+        rail_base(dc, cr, m, false, at_top(), false);
+    } else {
+        fill(dc, cr, pal().bg, 0);
+        let edge = if at_top() { cr.bottom - 1 } else { 0 };
+        fill(dc, RECT { left: 0, top: edge, right: cr.right, bottom: edge + 1 }, pal().line, 0);
+    }
 
     let (top, bot) = (sc(4), cr.bottom - sc(4));
     let mid = (top + bot) / 2;
@@ -638,6 +642,20 @@ unsafe fn paint(hwnd: HWND) {
     let list = shown(hwnd);
     let (side, kept) = right(hwnd);
     let slots = slots(cr.right, &list, side.width());
+    if let Some(m) = rail {
+        BTNS.with_borrow(|btns| {
+            for (slot, &i) in list.iter().enumerate() {
+                if i == 0 || btns.get(i).is_some_and(|b| b.pin.is_some()) {
+                    let (x,w) = slots[slot];
+                    rail_face(dc, RECT { left:x, top, right:x+w, bottom:bot }, m.tile);
+                }
+            }
+        });
+        if side.clock {
+            rail_face(dc, RECT { left:cr.right-side.clock_w, top, right:cr.right-sc(6), bottom:bot }, m.tile);
+        }
+    }
+    let bg = background(bits, cr.right, cr.bottom);
     BTNS.with_borrow(|btns| {
         for (slot, &i) in list.iter().enumerate() {
             let Some(b) = btns.get(i) else { continue };
@@ -715,10 +733,7 @@ unsafe fn paint(hwnd: HWND) {
             fill(dc, cb, pal().hover, sc(8));
         }
         let (tm, dt) = clock_texts();
-        SelectObject(dc, f_bold);
-        text(dc, &tm, RECT { bottom: mid + sc(1), ..cb }, pal().text, DT_CENTER);
-        SelectObject(dc, f_small);
-        text(dc, &dt, RECT { top: mid - sc(1), ..cb }, mix(pal().dim, pal().text, 0.35), DT_CENTER);
+        draw_rail_clock(dc, cb, rail.is_some(), &tm, &dt, f_bold, f_small);
     }
 
     present(hwnd, wdc, dc, bits, &bg, cr, alpha);

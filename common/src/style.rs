@@ -1118,7 +1118,7 @@ pub fn themes_from_text(text: &str) -> Vec<Theme> {
 pub fn reset_all() {
     set_side(Side::Bottom);
     set_bar_size(1);
-    set_icon_size(60);
+    set_icon_size(default_icon_size());
     set_autohide_mode(AutoHide::Off);
     set_floating(false);
     set_align_left(!crate::win11()); // as a fresh install on this Windows: left on 10, centered on 11
@@ -1459,9 +1459,16 @@ fn valid_icon_size(v: u8) -> Option<u8> {
     (50..=100).contains(&v).then_some(v).filter(|v| v % 10 == 0)
 }
 
-/// Icon size as a percentage of the original, 60 by default. Re-read once a second.
+/// An unset icon size on a modern rail shows the full 16px shell glyph. The legacy 60%
+/// default left network and speaker icons under 10px wide at 100% display scale.
+/// Explicit percentages and the original themes keep their old behaviour.
+pub fn default_icon_size() -> u8 {
+    if matches!(style(), Style::Normal | Style::Win11Dark | Style::Win11Light) { 100 } else { 60 }
+}
+
+/// Icon size as a percentage of the original. Re-read once a second.
 pub fn icon_size() -> u8 {
-    ICON_SIZE.get(|s| s.and_then(|s| s.trim().parse::<u8>().ok()).and_then(valid_icon_size).unwrap_or(60))
+    ICON_SIZE.get(|s| s.and_then(|s| s.trim().parse::<u8>().ok()).and_then(valid_icon_size).unwrap_or_else(default_icon_size))
 }
 
 pub fn try_set_icon_size(v: u8) -> io::Result<()> {

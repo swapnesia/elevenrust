@@ -84,6 +84,7 @@ mod power;
 mod anim;
 mod fullscreen;
 mod activate;
+mod rail_material;
 mod paint;
 mod events;
 mod clock;
