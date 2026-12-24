@@ -698,12 +698,6 @@ fn main() {
         let p = winrust_common::place::centered(940 * dpi / 96, 620 * dpi / 96);
         let hwnd = CreateWindowExW(0, class.as_ptr(), wide(t!("Параметры ElevenRust", "ElevenRust Settings", ja: "ElevenRust の設定", pt: "Configurações do ElevenRust", zh: "ElevenRust 设置", es: "Configuración de ElevenRust", de: "ElevenRust-Einstellungen", fr: "Paramètres ElevenRust", tr: "ElevenRust Ayarları", tw: "ElevenRust 設定", ko: "ElevenRust 설정")).as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, null_mut(), null_mut(), inst, null());
         if hwnd.is_null() { return; }
-        let message = instance::message();
-        if message != 0 {
-            // Lower-integrity launches can bring an elevated window forward, but only with the
-            // bounded navigation message. No command strings, pointers or settings writes are accepted.
-            ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, null_mut());
-        }
         frame(hwnd);
         winrust_common::icons::apply(hwnd, 1);
         MAIN.store(hwnd as isize, std::sync::atomic::Ordering::Relaxed);

@@ -65,7 +65,12 @@ fn claim_or_activate(lock: &[u16], class: &[u16], msg: u32, req: Request, timeou
             let hwnd = FindWindowW(class.as_ptr(), null());
             if msg != 0 && !hwnd.is_null() && GetWindowThreadProcessId(hwnd, &mut pid) != 0 {
                 AllowSetForegroundWindow(pid);
-                if PostMessageW(hwnd, msg, req.wire(), 0) != 0 { return None; }
+                if PostMessageW(hwnd, msg, req.wire(), 0) == 0 {
+                    // Respect the Windows message filter. At mixed integrity, focus may be
+                    // refused and no navigation is sent, but no second window is created.
+                    SetForegroundWindow(hwnd);
+                }
+                return None;
             }
         }
         if Instant::now() >= until { return None; }
