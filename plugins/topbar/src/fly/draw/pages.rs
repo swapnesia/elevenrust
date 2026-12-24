@@ -796,32 +796,35 @@ unsafe fn draw_stack_on_outline(dc: HDC, target_rc: RECT) {
 }
 
 unsafe fn draw_pin_tile(dc: HDC, rc: RECT, item: &crate::start_pins::StartItem, apps: &[AppEntry], card: u32, f_small: HFONT, f_txt: HFONT, px: i32) {
+    let room = (rc.right - rc.left - sc(10)).min(rc.bottom - rc.top - sc(24));
+    if room < sc(10) { return; }
+    let icon_px = px.min(room);
     match item {
         crate::start_pins::StartItem::App(path) => {
             let wpath = wide(path);
             let ic = cached_icon(&wpath, px);
             let center = (rc.left + rc.right) / 2;
-            let badge = (px + sc(8)).min((rc.right - rc.left - sc(6)).max(1));
-            if badge >= px {
+            let badge = (icon_px + sc(8)).min((rc.right - rc.left - sc(6)).max(1));
+            if badge >= icon_px {
                 let b = RECT { left: center - badge / 2, top: rc.top + sc(8), right: center - badge / 2 + badge, bottom: rc.top + sc(8) + badge };
                 surface(dc, b, mix(card, pal().accent, if style().light() { 0.11 } else { 0.18 }), sc(8));
             }
             if !ic.is_null() {
-                crate::mac::draw_icon(dc, ic, ((rc.left + rc.right - px) / 2) as f32, (rc.top + sc(12)) as f32, px as f32, 0.0);
+                crate::mac::draw_icon(dc, ic, ((rc.left + rc.right - icon_px) / 2) as f32, (rc.top + sc(12)) as f32, icon_px as f32, 0.0);
             }
             SelectObject(dc, f_small);
-            text(dc, &app_name_for_path(apps, path), RECT { left: rc.left + sc(6), top: rc.top + sc(16) + px, right: rc.right - sc(6), bottom: rc.bottom - sc(6) }, pal().text, DT_CENTER);
+            text(dc, &app_name_for_path(apps, path), RECT { left: rc.left + sc(6), top: rc.top + sc(16) + icon_px, right: rc.right - sc(6), bottom: rc.bottom - sc(6) }, pal().text, DT_CENTER);
             SelectObject(dc, f_txt);
         }
         crate::start_pins::StartItem::Group { name, apps: members } => {
-            let box_sz = (px + sc(8)).clamp(sc(36), sc(46));
+            let box_sz = (px + sc(8)).clamp(sc(36), sc(46)).min(room);
             let bx = (rc.left + rc.right - box_sz) / 2;
             let by = rc.top + sc(8);
             let box_rc = RECT { left: bx, top: by, right: bx + box_sz, bottom: by + box_sz };
             surface(dc, box_rc, mix(card, pal().text, 0.04), sc(10));
-            let pad = sc(4);
+            let pad = sc(4).min(box_sz / 8);
             let gap = sc(2).max(1);
-            let mini = ((box_sz - pad * 2 - gap) / 2).max(sc(10));
+            let mini = ((box_sz - pad * 2 - gap) / 2).max(1);
             for (m, mpath) in members.iter().take(4).enumerate() {
                 let wpath = wide(mpath);
                 let ic = cached_icon(&wpath, px);
@@ -1080,7 +1083,7 @@ pub(super) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32, f_txt: HFONT
                     fill(dc, RECT { left: rc.left, top: rc.top + sc(10), right: rc.left + sc(3), bottom: rc.bottom - sc(10) }, pal().accent, sc(3));
                 }
                 let recent = layout.horizontal_recent && *idx < layout.recent_count;
-                let icon_size = if recent { px.min(sc(28)).min((rc.right - rc.left - sc(8)).max(1)) } else { px };
+                let icon_size = if *tile { px.min(if recent { sc(28) } else { px }).min((rc.right - rc.left - sc(8)).max(1)) } else { px.min(sc(34)) };
                 let folder = app.path_str.strip_prefix(GROUP);
                 if folder.is_some() {
                     SelectObject(dc, f_glyph);

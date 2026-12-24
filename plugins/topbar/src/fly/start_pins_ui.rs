@@ -169,12 +169,23 @@ pub(super) fn letter_bucket(name: &str) -> String {
     }
 }
 
-// Keep the six columns aligned with Pinned and the optional All grid, even for one shortcut.
+// Keep columns aligned with Pinned and All, wrapping the same recent items on narrower displays.
 fn recent_column(w: i32, idx: usize) -> (i32, i32) {
     let pad = (w / 4).clamp(0, 12);
     let span = (w - 2 * pad).max(0);
     let edge = |i| pad + span * i as i32 / grid_cols_for(w) as i32;
     (edge(idx), edge(idx + 1))
+}
+
+fn recent_item(w: i32, y: i32, idx: usize, horizontal: bool) -> [i32; 4] {
+    let (left, right, top, height) = if horizontal {
+        let cols = grid_cols_for(w);
+        let (left, right) = recent_column(w, idx % cols);
+        (left, right, y + (idx / cols) as i32 * RECENT_H, RECENT_H)
+    } else {
+        (12, w - 12, y + idx as i32 * LIST_H, LIST_H)
+    };
+    [left, top, right, top + height]
 }
 
 fn recent_horizontal(cur: usize, first: usize, size: usize, right: bool) -> usize {
@@ -237,20 +248,10 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
         });
         y += START_HEADER_H;
         for idx in 0..recent_count {
-            let (left, right, height) = if horizontal_recent {
-                let (left, right) = recent_column(w, idx);
-                (left, right, RECENT_H)
-            } else {
-                (12, w - 12, LIST_H)
-            };
-            nodes.push(StartNode::AppRow { idx, left, top: y, right, bottom: y + height, tile: horizontal_recent });
-            if !horizontal_recent {
-                y += height;
-            }
+            let [left, top, right, bottom] = recent_item(w, y, idx, horizontal_recent);
+            nodes.push(StartNode::AppRow { idx, left, top, right, bottom, tile: horizontal_recent });
         }
-        if horizontal_recent {
-            y += RECENT_H;
-        }
+        y += if horizontal_recent { recent_count.div_ceil(grid_cols_for(w)) as i32 * RECENT_H } else { recent_count as i32 * LIST_H };
         y += SECTION_GAP;
     }
 
@@ -501,7 +502,7 @@ pub(super) fn group_max_scroll_row(h: i32, member_count: usize) -> usize {
 pub(super) fn group_card_rect(w: i32, h: i32, member_count: usize) -> RECT {
     let rows = group_visible_rows(h, member_count) as i32;
     let card_h = GROUP_TITLE_H + rows * GRID_H + 16;
-    let card_w = GROUP_CARD_W.min((w - 24).max(200));
+    let card_w = GROUP_CARD_W.min((w - 24).max(1));
     let left = (w - card_w) / 2;
     let top = ((h - card_h) / 2).max(16);
     r(left, top, left + card_w, (top + card_h).min(h - 16))
@@ -519,9 +520,11 @@ pub(super) fn group_member_rect(card: RECT, j: usize, scroll_row: usize, visible
     }
     let vis_row = (row - scroll_row) as i32;
     let cw = (card.right - card.left - sc(32)) / GROUP_COLS as i32;
+    if cw < 1 { return None; }
     let left = card.left + sc(16) + col as i32 * cw;
     let top = card.top + sc(GROUP_TITLE_H) + vis_row * sc(GRID_H);
-    Some(RECT { left, top, right: left + cw, bottom: top + sc(GRID_H) })
+    let bottom = (top + sc(GRID_H)).min(card.bottom - sc(4));
+    (bottom > top).then_some(RECT { left, top, right: left + cw, bottom })
 }
 
 pub(super) fn open_group_snapshot() -> Option<(OpenPinGroup, String, Vec<String>)> {
@@ -1289,6 +1292,17 @@ pub(super) unsafe fn finish_pin_drag(hw: HWND, d: PinDrag, x: i32, y: i32) {
 #[cfg(test)]
 mod recent_tiles_tests {
     use super::*;
+
+    #[test]
+    fn all_recent_items_wrap_inside_narrow_start() {
+        let w = 190;
+        let cols = grid_cols_for(w);
+        for idx in 0..9 {
+            let r = recent_item(w, 20, idx, true);
+            assert!(r[0] >= 0 && r[2] <= w && r[0] < r[2]);
+            assert_eq!(r[1], 20 + (idx / cols) as i32 * RECENT_H);
+        }
+    }
 
     #[test]
     fn six_columns_fill_one_row_without_overflow_at_normal_and_narrow_widths() {
