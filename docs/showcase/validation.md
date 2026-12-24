@@ -1,6 +1,6 @@
 # Windows x64 preview / Превью Windows x64
 
-**VM only / Только для тестовой виртуальной машины.** The executables are not included in this showcase. The UI gallery shows design concepts, not screenshots of a live installation.
+**VM only / Только для тестовой виртуальной машины.** The table below documents the earlier local design preview, not the package published on GitHub. Verify the public binary using the checksum attached to [Preview 1](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.8-preview.1). The UI gallery shows design concepts, not screenshots of a live installation.
 
 | Evidence / Проверка | Result / Результат |
 | --- | --- |
