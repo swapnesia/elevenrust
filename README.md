@@ -7,9 +7,6 @@
 English · [Русский](README.ru.md)
 [Interface](#interface) · [Preview and recovery](#preview-and-recovery) · [Source and license](#source-and-license)
 
-> [!WARNING]
-> **Windows x64 preview. Use it in a disposable virtual machine only.** Take a VM snapshot first. Setup can replace the Windows shell and taskbar if you choose that option. Live installation and recovery are not verified in this preview.
-
 ## What’s inside
 
 | Area | What you can use |
@@ -41,7 +38,7 @@ Rendered off-screen with test data. This shows the native card, not its placemen
 
 ## Preview and recovery
 
-**Source preview:** no public installer is currently available. Follow [GitHub Releases](https://github.com/swapnesia/elevenrust/releases) for published packages.
+**Source preview:** no public installer is currently available. Local builds are for a disposable Windows VM with a snapshot; live installation and recovery are not yet verified. Follow [GitHub Releases](https://github.com/swapnesia/elevenrust/releases) for published packages.
 
 - The standalone-apps option does not replace your current shell. The full desktop is a separate choice. Read the exact component plan before confirming.
 - Keep the VM snapshot and your recovery files. **Restore Windows Desktop** is separate from uninstalling all ElevenRust components. After restoration, sign in again and check Start, the taskbar and Explorer; if the result is uncertain, use the snapshot.
