@@ -173,7 +173,7 @@ pub(super) fn letter_bucket(name: &str) -> String {
 fn recent_column(w: i32, idx: usize) -> (i32, i32) {
     let pad = (w / 4).clamp(0, 12);
     let span = (w - 2 * pad).max(0);
-    let edge = |i| pad + span * i as i32 / GRID_COLS as i32;
+    let edge = |i| pad + span * i as i32 / grid_cols_for(w) as i32;
     (edge(idx), edge(idx + 1))
 }
 
@@ -213,9 +213,9 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
             bottom: y + START_HEADER_H,
         });
         y += START_HEADER_H;
-        let cw = (w - 24) / GRID_COLS as i32;
+        let cw = (w - 24) / grid_cols_for(w) as i32;
         for idx in 0..pin_count {
-            let (c, row) = ((idx % GRID_COLS) as i32, (idx / GRID_COLS) as i32);
+            let (c, row) = ((idx % grid_cols_for(w)) as i32, (idx / grid_cols_for(w)) as i32);
             nodes.push(StartNode::PinTile {
                 idx,
                 left: 12 + c * cw,
@@ -224,7 +224,7 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
                 bottom: y + (row + 1) * PIN_H,
             });
         }
-        let pin_rows = pin_count.div_ceil(GRID_COLS) as i32;
+        let pin_rows = pin_count.div_ceil(grid_cols_for(w)) as i32;
         y += pin_rows * PIN_H;
         y += SECTION_GAP;
     }
@@ -268,10 +268,10 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
     }
 
     if grid_all {
-        let cw = (w - 24) / GRID_COLS as i32;
+        let cw = (w - 24) / grid_cols_for(w) as i32;
         for idx in recent_count..app_count {
             let i = idx - recent_count;
-            let (c, row) = ((i % GRID_COLS) as i32, (i / GRID_COLS) as i32);
+            let (c, row) = ((i % grid_cols_for(w)) as i32, (i / grid_cols_for(w)) as i32);
             nodes.push(StartNode::AppRow {
                 idx,
                 left: 12 + c * cw,
@@ -281,7 +281,7 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
                 tile: true,
             });
         }
-        y += (app_count - recent_count).div_ceil(GRID_COLS) as i32 * GRID_H;
+        y += (app_count - recent_count).div_ceil(grid_cols_for(w)) as i32 * GRID_H;
     } else if query_empty {
         let apps = lock_apps();
         let open_folder = lock_open_group().clone();
@@ -372,15 +372,15 @@ pub(super) fn move_start_sel(w: i32, wp: usize) -> bool {
         match wp as u16 {
             VK_LEFT => cur.saturating_sub(1),
             VK_RIGHT => (cur + 1).min(total - 1),
-            VK_UP => cur.saturating_sub(GRID_COLS),
+            VK_UP => cur.saturating_sub(grid_cols_for(w)),
             VK_DOWN => {
-                if cur + GRID_COLS < layout.pin_count {
-                    cur + GRID_COLS
-                } else if cur / GRID_COLS < (layout.pin_count - 1) / GRID_COLS {
+                if cur + grid_cols_for(w) < layout.pin_count {
+                    cur + grid_cols_for(w)
+                } else if cur / grid_cols_for(w) < (layout.pin_count - 1) / grid_cols_for(w) {
                     layout.pin_count - 1
                 } else if layout.app_count > 0 {
                     if layout.all_grid {
-                        layout.pin_count + (cur % GRID_COLS).min(layout.app_count - 1)
+                        layout.pin_count + (cur % grid_cols_for(w)).min(layout.app_count - 1)
                     } else {
                         layout.pin_count
                     }
@@ -396,12 +396,12 @@ pub(super) fn move_start_sel(w: i32, wp: usize) -> bool {
             match wp as u16 {
                 VK_LEFT => cur.saturating_sub(1),
                 VK_RIGHT => (cur + 1).min(total - 1),
-                VK_DOWN => (cur + GRID_COLS).min(total - 1),
+                VK_DOWN => (cur + grid_cols_for(w)).min(total - 1),
                 VK_UP => {
-                    if ai >= GRID_COLS {
-                        cur - GRID_COLS
+                    if ai >= grid_cols_for(w) {
+                        cur - grid_cols_for(w)
                     } else if layout.pin_count > 0 {
-                        let last_row_start = ((layout.pin_count - 1) / GRID_COLS) * GRID_COLS;
+                        let last_row_start = ((layout.pin_count - 1) / grid_cols_for(w)) * grid_cols_for(w);
                         (last_row_start + ai).min(layout.pin_count - 1)
                     } else {
                         0
@@ -924,10 +924,10 @@ fn top_drop_hit(pin_layout: &crate::start_pins::PinLayout, w: i32, from: usize, 
     }
     let dragged_is_group = matches!(pin_layout.items.get(from), Some(crate::start_pins::StartItem::Group { .. }));
     let sy = SCROLL_Y.get();
-    let cw = (w - 24) / GRID_COLS as i32;
+    let cw = (w - 24) / grid_cols_for(w) as i32;
     let pin_top = START_HEADER_H;
     for idx in 0..pin_layout.items.len() {
-        let (c, row) = ((idx % GRID_COLS) as i32, (idx / GRID_COLS) as i32);
+        let (c, row) = ((idx % grid_cols_for(w)) as i32, (idx / grid_cols_for(w)) as i32);
         let rc = start_node_rect(12 + c * cw, pin_top + row * PIN_H, 12 + (c + 1) * cw, pin_top + (row + 1) * PIN_H, sy);
         if pt_in_rect(rc, pt.0, pt.1) {
             let action = crate::start_pins::classify_drop(dragged_is_group, from, idx, pt.0 - rc.left, rc.right - rc.left);
@@ -1042,9 +1042,9 @@ pub(super) unsafe fn live_pin_drag(d: &mut PinDrag) {
             }
             let now = std::time::Instant::now();
             let sy = SCROLL_Y.get();
-            let cw = (w - 24) / GRID_COLS as i32;
+            let cw = (w - 24) / grid_cols_for(w) as i32;
             let slot_xy = |idx: usize| -> (i32, i32) {
-                let (c, row) = ((idx % GRID_COLS) as i32, (idx / GRID_COLS) as i32);
+                let (c, row) = ((idx % grid_cols_for(w)) as i32, (idx / grid_cols_for(w)) as i32);
                 let rc = start_node_rect(12 + c * cw, START_HEADER_H + row * PIN_H, 12 + (c + 1) * cw, START_HEADER_H + (row + 1) * PIN_H, sy);
                 (rc.left, rc.top)
             };
@@ -1172,9 +1172,9 @@ pub(super) unsafe fn finish_pin_drag(hw: HWND, d: PinDrag, x: i32, y: i32) {
         PinDragSrc::Top(from) => {
             let mut layout = lock_pins();
             let sy = SCROLL_Y.get();
-            let cw = (w - 24) / GRID_COLS as i32;
+            let cw = (w - 24) / grid_cols_for(w) as i32;
             let slot_rect = |idx: usize| -> RECT {
-                let (c, row) = ((idx % GRID_COLS) as i32, (idx / GRID_COLS) as i32);
+                let (c, row) = ((idx % grid_cols_for(w)) as i32, (idx / grid_cols_for(w)) as i32);
                 start_node_rect(12 + c * cw, START_HEADER_H + row * PIN_H, 12 + (c + 1) * cw, START_HEADER_H + (row + 1) * PIN_H, sy)
             };
             let old_pos: Vec<(String, f32, f32)> = layout.items.iter().enumerate().map(|(i, item)| {
@@ -1195,7 +1195,7 @@ pub(super) unsafe fn finish_pin_drag(hw: HWND, d: PinDrag, x: i32, y: i32) {
                 Some(crate::start_pins::DropAction::Reorder(target)) => layout.reorder_top(from, target),
                 None if y >= sc(list_y()) && y < sc(start_vp_bottom()) && !layout.items.is_empty() => {
                     let pin_top = sc(list_y() + START_HEADER_H - sy);
-                    let pin_bot = sc(list_y() + START_HEADER_H + layout.items.len().div_ceil(GRID_COLS) as i32 * PIN_H - sy);
+                    let pin_bot = sc(list_y() + START_HEADER_H + layout.items.len().div_ceil(grid_cols_for(w)) as i32 * PIN_H - sy);
                     if y >= pin_top && y < pin_bot {
                         let last = layout.items.len() - 1;
                         layout.reorder_top(from, last)
@@ -1293,10 +1293,10 @@ mod recent_tiles_tests {
     #[test]
     fn six_columns_fill_one_row_without_overflow_at_normal_and_narrow_widths() {
         for w in [560, 320, 185, 80] {
-            let cols = (0..GRID_COLS).map(|i| recent_column(w, i)).collect::<Vec<_>>();
+            let cols = (0..grid_cols_for(w)).map(|i| recent_column(w, i)).collect::<Vec<_>>();
             assert!(cols.iter().all(|&(left, right)| 0 <= left && left < right && right <= w));
             assert!(cols.windows(2).all(|a| a[0].1 == a[1].0));
-            assert_eq!(cols[0].0, w - cols[GRID_COLS - 1].1);
+            assert_eq!(cols[0].0, w - cols[cols.len() - 1].1);
         }
         const { assert!(RECENT_H < 2 * LIST_H) };
     }

@@ -3,9 +3,7 @@ use super::*;
 use super::draw::panel;
 
 const WIDTH: i32 = 360;
-const TOP: i32 = 67;
-const ROW: i32 = 62;
-const LAST: i32 = TOP + ROW * crate::notif::ROWS as i32;
+use super::viewport::Notes;
 const SETTINGS: Act = Act::Settings("ms-settings:notifications");
 const PRIVACY: Act = Act::Settings("ms-settings:privacy-notifications");
 
@@ -20,6 +18,7 @@ thread_local! {
     static PAINTED_ACTIONS: Cell<[Option<Act>; 3]> = const { Cell::new([None; 3]) };
     static HAS_TOOL: Cell<bool> = const { Cell::new(false) };
     static PAGE: Cell<usize> = const { Cell::new(0) };
+    static PAINTED_PAGES: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
 }
 
 pub(super) fn reset() {
@@ -27,52 +26,70 @@ pub(super) fn reset() {
     PAINTED_ACTIONS.set([None; 3]);
     HAS_TOOL.set(own_tool().is_some()); // inspect once per opening, never on paint
     PAGE.set(0);
+    PAINTED_PAGES.set((0, 0));
 }
 
-fn last_page(total: usize) -> usize { total.saturating_sub(1) / crate::notif::ROWS }
+fn layout() -> Notes { Notes::new(room_h(), crate::notif::ROWS) }
+
+fn last_page(total: usize, rows: usize) -> usize { total.saturating_sub(1) / rows }
 
 pub(super) fn turn(forward: bool) {
-    let last = last_page(crate::notif::LIST.lock().unwrap().entries.len());
+    let last = last_page(crate::notif::LIST.lock().unwrap().entries.len(), layout().rows);
     PAGE.set(if forward { PAGE.get().saturating_add(1).min(last) } else { PAGE.get().saturating_sub(1).min(last) });
 }
 
-pub(super) fn size() -> (i32, i32) { (WIDTH, LAST + 82) }
+pub(super) fn size() -> (i32, i32) { (room_w(WIDTH), layout().height) }
 
-fn row_top(index: usize) -> i32 { TOP + ROW * index as i32 }
-fn row(w: i32, index: usize) -> RECT {
-    let top = row_top(index);
-    r(14, top, w - 14, top + ROW - 6)
+fn row_top(l: &Notes, index: usize) -> i32 { l.list_top + l.row * index as i32 }
+fn row(w: i32, l: &Notes, index: usize) -> RECT {
+    let top = row_top(l, index);
+    r(14, top, w - 14, top + (l.row - 6).max(1))
 }
-fn dismiss(w: i32, index: usize) -> RECT {
-    let top = row_top(index);
-    r(w - 46, top + 14, w - 20, top + 40)
+fn dismiss(w: i32, l: &Notes, index: usize) -> RECT {
+    let top = row_top(l, index);
+    let y = top + (l.row - 28).max(0) / 2;
+    r(w - 46, y, w - 20, y + 26.min(l.row))
 }
 fn clear(w: i32) -> RECT { r(w - 107, 14, w - 14, 43) }
-fn settings(w: i32) -> RECT { r(w - 166, LAST + 9, w - 14, LAST + 39) }
-fn recovery(w: i32) -> RECT { r(32, 186, w - 32, 222) }
-fn system_link(w: i32) -> RECT { r(12, LAST + 9, w - 172, LAST + 39) }
-fn test_link(w: i32) -> RECT { r(w - 155, LAST + 43, w - 14, LAST + 72) }
-fn page_button(w: i32, forward: bool) -> RECT {
+fn footer_line(l: &Notes, second: bool) -> (i32, i32) {
+    if second { (l.footer + l.footer_height / 2 + 2, l.height - 6) }
+    else { (l.footer + 4, l.footer + l.footer_height / 2) }
+}
+fn settings(w: i32, l: &Notes) -> RECT {
+    let (t, b) = footer_line(l, false);
+    r(w / 2 + 4, t, w - 12, b)
+}
+fn recovery(w: i32, l: &Notes) -> RECT { r(23, l.recovery.0, w - 23, l.recovery.1) }
+fn system_link(w: i32, l: &Notes) -> RECT {
+    let (t, b) = footer_line(l, false);
+    r(12, t, w / 2 - 4, b)
+}
+fn test_link(w: i32, l: &Notes) -> RECT {
+    let (t, b) = footer_line(l, true);
+    r(w / 2 + 4, t, w - 12, b)
+}
+fn page_button(w: i32, l: &Notes, forward: bool) -> RECT {
     let right = if forward { w - 14 } else { w - 60 };
-    r(right-42, 44, right, 66)
+    r(right - 42, 44, right, l.list_top - 1)
 }
 
 pub(super) fn rects(w: i32) -> Vec<(RECT, Act)> {
-    let mut v = vec![(settings(w), SETTINGS)];
+    let l = layout();
+    let mut v = vec![(settings(w, &l), SETTINGS)];
     let [body, footer, test] = PAINTED_ACTIONS.get();
-    if let Some(a) = body { v.push((recovery(w), a)); }
-    if let Some(a) = footer { v.push((system_link(w), a)); }
-    if let Some(a) = test { v.push((test_link(w), a)); }
-    let last = last_page(crate::notif::LIST.lock().unwrap().entries.len());
-    if PAGE.get() > 0 { v.push((page_button(w,false), Act::NotePage(false))); }
-    if PAGE.get() < last { v.push((page_button(w,true), Act::NotePage(true))); }
+    if let Some(a) = body { v.push((recovery(w, &l), a)); }
+    if let Some(a) = footer { v.push((system_link(w, &l), a)); }
+    if let Some(a) = test { v.push((test_link(w, &l), a)); }
+    let (page, last) = PAINTED_PAGES.get();
+    if page > 0 { v.push((page_button(w, &l, false), Act::NotePage(false))); }
+    if page < last { v.push((page_button(w, &l, true), Act::NotePage(true))); }
     PAINTED_IDS.with_borrow(|ids| {
         if !ids.is_empty() {
             v.push((clear(w), Act::NoteClear));
         }
         for (index, &id) in ids.iter().enumerate() {
-            v.push((row(w, index), Act::NoteOpen(id)));
-            v.push((dismiss(w, index), Act::Note(id)));
+            v.push((row(w, &l, index), Act::NoteOpen(id)));
+            v.push((dismiss(w, &l, index), Act::Note(id)));
         }
     });
     v
@@ -80,13 +97,16 @@ pub(super) fn rects(w: i32) -> Vec<(RECT, Act)> {
 
 pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HFONT; 5]) {
     let p = pal();
+    let l = layout();
     let g = |a, rc: RECT, from, to, rad| glow(dc, rc.top * 4096 + rc.left + 1_000_000, OVER.get() == Some(a), rc, from, to, sc(rad));
     use crate::notif::Access;
     let (access, total, entries) = {
         let list = crate::notif::LIST.lock().unwrap();
-        PAGE.set(PAGE.get().min(last_page(list.entries.len())));
+        let last = last_page(list.entries.len(), l.rows);
+        PAGE.set(PAGE.get().min(last));
+        PAINTED_PAGES.set(if list.access == Access::Allowed { (PAGE.get(), last) } else { (0, 0) });
         (list.access, (list.access == Access::Allowed).then_some(list.entries.len()),
-            list.entries.iter().skip(PAGE.get()*crate::notif::ROWS).take(crate::notif::ROWS).cloned().collect::<Vec<_>>())
+            list.entries.iter().skip(PAGE.get()*l.rows).take(l.rows).cloned().collect::<Vec<_>>())
     };
     let has_tool = HAS_TOOL.get();
     let system = if system_switcher() { Some(Act::NoteNative) } else { has_tool.then_some(Act::NoteOwned) };
@@ -102,15 +122,15 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
     SelectObject(dc, small);
     if let Some(count) = total.filter(|&c| c > 0) {
         let status = if count > entries.len() {
-            let first = PAGE.get()*crate::notif::ROWS+1;
+            let first = PAGE.get()*l.rows+1;
             tf!("{}–{} из {}", "{}–{} of {}", first, first+entries.len()-1, count)
         } else {
             tf!("Всего: {}", "Total: {}", ja: "合計: {}", pt: "Total: {}", zh: "共 {} 条", tw: "共 {} 則", count)
         };
         text(dc, &status, r(17, 38, w - 17, 59), p.dim, DT_LEFT);
         for forward in [false,true] {
-            if (!forward && PAGE.get() == 0) || (forward && PAGE.get() >= last_page(count)) { continue }
-            let rc = page_button(w, forward);
+            if (!forward && PAGE.get() == 0) || (forward && PAGE.get() >= last_page(count, l.rows)) { continue }
+            let rc = page_button(w, &l, forward);
             g(Act::NotePage(forward), rc, p.bg, p.hover, 5);
             crate::status::chevron(dc, (rc.left+rc.right)/2, (rc.top+rc.bottom)/2, sc(4),
                 if forward { 90.0 } else { 270.0 }, p.accent);
@@ -138,46 +158,58 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
                     else { t!("Эта сборка не может прочитать историю Windows.", "This build cannot read the Windows notification history.") }),
             }
         };
-        crate::notif::bell(dc, r(0, 101, w, 128), sc(25), p.accent);
-        SelectObject(dc, semi);
-        text(dc, title, r(14, 131, w - 14, 154), p.text, DT_CENTER | DT_END_ELLIPSIS);
-        SelectObject(dc, small);
-        text(dc, detail, r(14, 157, w - 14, 180), p.dim, DT_CENTER | DT_END_ELLIPSIS);
+        let end = if recovery_action.is_some() { l.recovery.0 } else { l.footer - 4 };
+        let span = (end - l.list_top).max(0);
+        let title_top = if span >= 100 {
+            let b = l.list_top + (span - 76) / 2;
+            crate::notif::bell(dc, r(0, b, w, b + 26), sc(25), p.accent);
+            b + 29
+        } else { l.list_top + (span - 42).max(0) / 2 };
+        if span >= 16 {
+            SelectObject(dc, semi);
+            text(dc, title, r(14, title_top, w - 14, (title_top + 20).min(end)), p.text, DT_CENTER | DT_END_ELLIPSIS);
+        }
+        if end - title_top >= 41 {
+            SelectObject(dc, small);
+            text(dc, detail, r(14, title_top + 22, w - 14, (title_top + 42).min(end)), p.dim, DT_CENTER | DT_END_ELLIPSIS);
+        }
         if let Some(a) = recovery_action {
-            let c = recovery(w);
+            let c = recovery(w, &l);
             let base = mix(p.bg, p.accent, 0.12);
             panel(dc, c, base, p.line, sc(6));
             g(a, c, base, p.hover, 6);
+            SelectObject(dc, small);
             let label = if a == Act::NoteRequest { t!("Разрешить доступ", "Allow access") }
                 else { t!("Открыть настройки доступа", "Open privacy settings") };
             text(dc, label, c, p.text, DT_CENTER | DT_END_ELLIPSIS);
         }
     }
     for (index, n) in entries.iter().enumerate() {
-        let top = row_top(index);
-        let box_ = row(w, index);
+        let top = row_top(&l, index);
+        let box_ = row(w, &l, index);
         let base = mix(p.bg, p.text, 0.045);
         panel(dc, box_, base, p.line, sc(6));
         g(Act::NoteOpen(n.id), box_, base, p.hover, 6);
-        let badge = r(21, top + 12, 49, top + 42);
+        let badge_top = top + (l.row - 33).max(0) / 2;
+        let badge = r(21, badge_top, 49, badge_top + 27.min(l.row));
         fill(dc, badge, mix(base, p.accent, 0.14), sc(6));
         crate::notif::bell(dc, badge, sc(16), p.accent);
         SelectObject(dc, semi);
         let app = if n.app.is_empty() { t!("Приложение", "App", ja: "アプリ", pt: "Aplicativo", zh: "应用", tw: "應用程式") } else { &n.app };
-        text(dc, app, r(57, top + 5, w - 50, top + 26), p.text, DT_LEFT | DT_END_ELLIPSIS);
+        text(dc, app, r(57, top + 4, w - 50, top + if l.row >= 48 { 25 } else { (l.row - 5).max(5) }), p.text, DT_LEFT | DT_END_ELLIPSIS);
         SelectObject(dc, small);
-        text(dc, &n.text, r(57, top + 28, w - 50, top + 48), p.dim, DT_LEFT | DT_END_ELLIPSIS);
-        let x = dismiss(w, index);
+        if l.row >= 48 { text(dc, &n.text, r(57, top + 25, w - 50, top + l.row - 10), p.dim, DT_LEFT | DT_END_ELLIPSIS); }
+        let x = dismiss(w, &l, index);
         g(Act::Note(n.id), x, base, mix(base, p.text, 0.12), 6);
         SelectObject(dc, gs);
         text(dc, "\u{E711}", x, p.dim, DT_CENTER);
     }
-    fill(dc, r(14, LAST + 2, w - 14, LAST + 3), p.line, 0);
-    let footer = settings(w);
+    fill(dc, r(14, l.footer, w - 14, l.footer + 1), p.line, 0);
+    let footer = settings(w, &l);
     g(SETTINGS, footer, p.bg, p.hover, 6);
     SelectObject(dc, small);
     if let Some(a) = system {
-        let c = system_link(w);
+        let c = system_link(w, &l);
         g(a, c, p.bg, p.hover, 6);
         let label = if a == Act::NoteNative { t!("Центр Windows", "Windows Center") }
             else { t!("Сообщения ElevenRust", "ElevenRust messages") };
@@ -187,9 +219,10 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
         footer, p.accent, DT_CENTER | DT_END_ELLIPSIS);
     let label = if system_switcher() { t!("Баннеры приложений: Windows", "App banners: Windows") }
         else { t!("Без оболочки Windows", "No Windows shell") };
-    text(dc, label, r(17, LAST + 43, w - 156, LAST + 72), p.dim, DT_LEFT | DT_END_ELLIPSIS);
+    let (t, b) = footer_line(&l, true);
+    text(dc, label, r(16, t, w / 2 - 4, b), p.dim, DT_LEFT | DT_END_ELLIPSIS);
     if has_tool {
-        let c = test_link(w);
+        let c = test_link(w, &l);
         g(Act::NoteTest, c, p.bg, p.hover, 6);
         text(dc, t!("Проверить баннер", "Test ElevenRust banner"), c, p.accent, DT_CENTER | DT_END_ELLIPSIS);
     }
@@ -198,20 +231,32 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn all_49_entries_are_reachable_and_empty_is_still_page_zero() {
-        for (total,last) in [(0,0), (1,0), (3,0), (4,1), (48,15), (49,16)] {
-            assert_eq!(last_page(total),last);
+    fn notifications_keep_all_49_entries_reachable() {
+        for rows in 1..=3 {
+            for total in [0, 1, 3, 4, 48, 49] {
+                let last = last_page(total, rows);
+                assert!(total == 0 || (last * rows..(last + 1) * rows).contains(&(total - 1)));
+            }
         }
     }
 
     #[test]
-    fn notification_header_rows_and_footer_are_disjoint() {
-        assert!(row_top(0) > 43);
-        for index in 0..crate::notif::ROWS {
-            assert!(row_top(index) + ROW - 6 < row_top(index + 1));
+    fn notification_footer_and_buttons_do_not_cover_rows_at_small_heights() {
+        SCALE.set(1.0);
+        for (w, h) in [(360, 335), (341, 295), (245, 220), (200, 175)] {
+            let l = Notes::new(h, 3);
+            assert!(row_top(&l, 0) > 43);
+            for index in 0..l.rows {
+                assert!(row(w, &l, index).bottom < row_top(&l, index + 1));
+                assert!(dismiss(w, &l, index).bottom <= row_top(&l, index + 1));
+            }
+            for a in [settings(w, &l), system_link(w, &l), test_link(w, &l)] {
+                assert!(a.left >= 0 && a.right <= w && a.top >= l.footer && a.bottom < l.height);
+                assert!(a.left < a.right && a.top < a.bottom);
+            }
+            assert!(recovery(w, &l).bottom < l.footer);
         }
-        assert_eq!(row_top(crate::notif::ROWS), LAST);
-        assert!(LAST < size().1 - 39);
     }
 }

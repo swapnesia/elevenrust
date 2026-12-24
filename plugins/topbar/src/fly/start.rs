@@ -130,6 +130,7 @@ pub(super) fn list_y() -> i32 { fav_y() + fav_h() + cap_h() }
 pub(super) fn fav_y() -> i32 { if store_on() { 128 } else { 66 } }
 /// The mod store's row: WinRust's styles show it unless it is switched off, the macOS style only when asked to.
 pub(super) fn store_on() -> bool {
+    if room_h() < 246 { return false; }
     if crate::mac() { i18n::style::glass_cfg().store } else { crate::opt(crate::Opt::NoStore) == 0 }
 }
 /// Height of Start's favourites row in the macOS style (0 when it is off, a search is typed, or nothing qualifies).
@@ -140,11 +141,11 @@ fn fav_full() -> i32 { if fav_show() { FAV_H + FAV_ROW * (fav_rows() - 1) } else
 // The macOS style's Start: narrower, rows a little lower, the list led by the recent apps under a caption, and a
 // column of places and tools at its right while nothing is typed.
 /// Start's width in logical px.
-pub(super) fn start_w() -> i32 { if crate::mac() { 500 } else { 560 } }
+pub(super) fn start_w() -> i32 { room_w(if crate::mac() { 500 } else { 560 }) }
 /// One row of the list.
 pub(super) fn row_h() -> i32 { if crate::mac() { 36 } else { 40 } }
 /// Start's height below its app list.
-pub(super) fn foot() -> i32 { if crate::mac() { 72 } else { START_FOOT } }
+pub(super) fn foot() -> i32 { if crate::mac() || room_h() <= 360 { 64 } else { START_FOOT } }
 /// The caption over the list ("Recent", "All apps").
 pub(super) fn cap_h() -> i32 { if crate::mac() && QUERY.with_borrow(|q| q.is_empty()) { CAP_H } else { 0 } }
 const CAP_H: i32 = 26;
@@ -162,7 +163,7 @@ pub(super) fn links() -> Vec<usize> {
 }
 /// The column is there in the macOS style while nothing is typed (results take the whole width) and Start is a list.
 pub(super) fn links_on() -> bool {
-    crate::mac() && i18n::style::glass_cfg().links != 0 && QUERY.with_borrow(|q| q.is_empty()) && !grid()
+    start_w() >= 404 && crate::mac() && i18n::style::glass_cfg().links != 0 && QUERY.with_borrow(|q| q.is_empty()) && !grid()
 }
 /// Where the app list ends at the right.
 fn list_right(w: i32) -> i32 { if links_on() { w - SIDE_W - 8 } else { w - 12 } }
@@ -246,7 +247,7 @@ pub(super) fn fav_on() -> bool {
 }
 /// The favourites are part of this Start, whether a search hides them right now or not.
 fn fav_show() -> bool {
-    crate::mac() && i18n::style::glass_cfg().favorites && !favorites().is_empty()
+    crate::mac() && room_h() >= 320 && start_w() >= 380 && i18n::style::glass_cfg().favorites && !favorites().is_empty()
 }
 
 /// Whether favourites lead: the query is empty and no list row was explicitly chosen.
@@ -342,32 +343,30 @@ fn favorites_now() -> Vec<usize> {
     });
     // the rows the settings ask for, more when the pins need them; the most opened apps fill up what the pins leave.
     // Never so many that the list under them has no room for three apps.
-    let px = match BAR_ROOM.get() { 0 => unsafe { pop_room() }, other => other };
-    let room = (px as f32 / SCALE.get()) as i32;
+    let room = room_h();
     let fit = ((room - fav_y() - FAV_H - CAP_H - row_h() * 3 - foot()) / FAV_ROW + 1).max(1) as usize;
     let want = (i18n::style::glass_cfg().rows as usize).max(kept_pins.div_ceil(FAV_N));
     v.truncate(want.clamp(1, FAV_ROWS.min(fit)) * FAV_N);
     v
 }
 
-/// Start's height in logical px: 640, less when that does not fit next to the bar. On 1600x1200 at 175 % (or a bigger
-/// scale) the panel began above the top of the screen and the search field was gone (#474). Never under three rows.
+/// The result list scrolls; no minimum row count may force the window outside the available area.
 pub(super) fn start_h() -> i32 {
-    let px = match BAR_ROOM.get() { 0 => unsafe { pop_room() }, other => other }; // next to the bar of another monitor: its room
-    let room = (px as f32 / SCALE.get()) as i32;
-    if crate::mac() {
-        // as tall as its favourites and eight rows under their caption need (ten links fit beside those); the same
-        // while a search is typed
-        let top = fav_y() + fav_full();
-        return room.min(top + CAP_H + MAC_ROWS * row_h() + foot()).max(top + CAP_H + row_h() * 3 + foot());
-    }
-    room.min(640 + fav_h()).max(list_y() + 40 * 3 + START_FOOT)
+    let desired = if crate::mac() { fav_y() + fav_full() + CAP_H + MAC_ROWS * row_h() + foot() }
+        else { 640 + fav_h() };
+    room_h().min(desired).max(1)
 }
+
+pub(super) fn grid_cols_for(w: i32) -> usize {
+    if w >= 390 { GRID_COLS } else { ((w - 24) / 58).clamp(1, GRID_COLS as i32) as usize }
+}
+
+pub(super) fn grid_cols() -> usize { grid_cols_for(start_w()) }
 
 /// App rows that fit in Start; in the grid, the tiles that fit.
 pub(super) fn start_rows() -> usize {
     if grid() {
-        return GRID_COLS * ((start_h() - list_y() - foot()) / GRID_H).max(1) as usize;
+        return grid_cols() * ((start_h() - list_y() - foot()) / GRID_H).max(1) as usize;
     }
     rows_in(start_h(), list_y())
 }
@@ -379,7 +378,7 @@ pub(super) fn grid() -> bool {
 
 /// Apps per step of the arrow keys and the wheel: a row of tiles in the grid, one row of the list.
 pub(super) fn start_step() -> usize {
-    if grid() { GRID_COLS } else { 1 }
+    if grid() { grid_cols() } else { 1 }
 }
 
 /// Whether `app` is listed under the expanded Start folder `open`.
@@ -393,7 +392,8 @@ pub(super) const FOLDER_HALF_ICON: i32 = 12;
 /// Where the `i`th row of the macOS style's Start list sits.
 pub(super) fn app_rect(w: i32, i: usize) -> RECT {
     if grid() {
-        let (c, row, cw) = ((i % GRID_COLS) as i32, (i / GRID_COLS) as i32, (w - 24) / GRID_COLS as i32);
+        let cols = grid_cols_for(w);
+        let (c, row, cw) = ((i % cols) as i32, (i / cols) as i32, (w - 24) / cols as i32);
         return r(12 + c * cw, list_y() + row * GRID_H, 12 + (c + 1) * cw, list_y() + (row + 1) * GRID_H);
     }
     r(12, list_y() + row_h() * i as i32, list_right(w), list_y() + row_h() * (i as i32 + 1))
@@ -1233,6 +1233,21 @@ mod pinyin_tests {
         assert!(entry.branded_settings);
         let unrelated = AppEntry::from_catalog("WinRust Settings".into(), wide(shortcut), false, false);
         assert_eq!(unrelated.name, "WinRust Settings");
+    }
+
+    #[test]
+    fn start_reflows_instead_of_growing_past_monitor_space() {
+        SCALE.set(2.0);
+        BAR_WIDTH.set(992);
+        BAR_ROOM.set(598);
+        assert_eq!(start_w(), 496, "1024px display at 200% DPI");
+        assert!(start_h() <= 299);
+        assert!(start_vp_bottom() - list_y() >= row_h());
+        assert_eq!(grid_cols_for(496), 6);
+        assert_eq!(grid_cols_for(278), 4);
+        BAR_WIDTH.set(0);
+        BAR_ROOM.set(0);
+        SCALE.set(1.0);
     }
 
     #[test]

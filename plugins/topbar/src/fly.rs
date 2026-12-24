@@ -7,6 +7,8 @@ mod radio;
 mod bt;
 mod calendar;
 mod notecenter;
+mod viewport;
+use viewport::{Edge, Viewport};
 mod tiles;
 pub(crate) mod menus; // the bar's right-click menu; its labels are shown in the settings' Bar menu page too
 mod admin;
@@ -141,6 +143,8 @@ const GRID_H: i32 = 82;
 thread_local! {
     // real px a panel next to a bar of another monitor can take (`move_to_bar`); 0 = next to the main bar (`pop_room`)
     pub(super) static BAR_ROOM: Cell<i32> = const { Cell::new(0) };
+    static BAR_WIDTH: Cell<i32> = const { Cell::new(0) };
+    static GHOST_STAYS_PUT: Cell<bool> = const { Cell::new(false) };
     static FLY: Cell<Option<Kind>> = const { Cell::new(None) };
     static FH: Cell<HWND> = const { Cell::new(null_mut()) };
     static DEACT: Cell<(Option<Kind>, u64)> = const { Cell::new((None, 0)) }; // panel closed by losing focus, and when
@@ -447,14 +451,18 @@ fn asks_power() -> bool {
 fn power_rects(w: i32, h: i32) -> Vec<(RECT, Act)> {
     if asks_power() {
         // every power action asks first: the icons make room for the question's two buttons
+        let right = w - 16;
+        let left = (right - 238).max(16);
+        let mid = left + (right - left) * 55 / 100;
         return vec![
-            (r(w - 16 - 100, h - 52, w - 16, h - 12), Act::PowerNo),
-            (r(w - 16 - 100 - 8 - 130, h - 52, w - 16 - 100 - 8, h - 12), Act::PowerGo(CONFIRM.get() as u8)),
+            (r(mid + 4, h - 52, right, h - 12), Act::PowerNo),
+            (r(left, h - 52, mid - 4, h - 12), Act::PowerGo(CONFIRM.get() as u8)),
         ];
     }
     let pw = power_order();
     let n = pw.len() as i32;
-    pw.iter().enumerate().map(|(i, &p)| (r(w - 16 - n * 44 + 44 * i as i32, h - 52, w - 16 - n * 44 + 44 * (i as i32 + 1) - 4, h - 12), Act::Power(p))).collect()
+    let width = 44.min((w - 32) / n.max(1)).max(1);
+    pw.iter().enumerate().map(|(i, &p)| (r(w - 16 - n * width + width * i as i32, h - 52, w - 16 - n * width + width * (i as i32 + 1) - 4.min(width - 1), h - 12), Act::Power(p))).collect()
 }
 
 fn rects(k: Kind) -> Vec<(RECT, Act)> {
@@ -755,7 +763,8 @@ pub fn close() {
         close_pin_group(h, true);
         cancel_pin_drag(true);
     }
-    match FLY.replace(None) {
+    let closing = FLY.replace(None);
+    match closing {
         Some(Kind::Start) => start_changed(),
         Some(Kind::Menu) => {
             menus::cancel_inline_drag(h);
@@ -777,6 +786,7 @@ pub fn close() {
         repaint_bar(); // the search pill drops the typed text
         kill_ghost();
         if winrust_common::motion::enabled() {
+            GHOST_STAYS_PUT.set(closing.is_some_and(fits_viewport));
             GHOST.set((h, now_ms(), FIN.get()));
             KillTimer(h, 1);
             KillTimer(h, 2);
@@ -842,7 +852,7 @@ unsafe fn anim_step(hw: HWND) {
         let t = (now.saturating_sub(gt0) as f32 / 150.0).min(1.0);
         let q = t * t;
         SetLayeredWindowAttributes(hw, 0, ((1.0 - q) * 255.0) as u8, LWA_ALPHA);
-        SetWindowPos(hw, null_mut(), gpos.0, gpos.1 + (q * sc(10) as f32) as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(hw, null_mut(), gpos.0, gpos.1 + if GHOST_STAYS_PUT.get() { 0 } else { (q * sc(10) as f32) as i32 }, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         if t >= 1.0 {
             kill_ghost();
         }
@@ -850,7 +860,7 @@ unsafe fn anim_step(hw: HWND) {
         let p = opening_opacity(now);
         SetLayeredWindowAttributes(hw, 0, (p * 255.0) as u8, LWA_ALPHA);
         let (x, y) = FIN.get();
-        SetWindowPos(hw, null_mut(), x, y + ((1.0 - p) * sc(14) as f32) as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(hw, null_mut(), x, y + if FLY.get().is_some_and(fits_viewport) { 0 } else { ((1.0 - p) * sc(14) as f32) as i32 }, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         if now.saturating_sub(T0.get()) >= 220 {
             KillTimer(hw, 3);
         }
@@ -878,14 +888,15 @@ pub(crate) fn typed() -> Option<String> {
 
 /// Puts the just opened Start panel over the bar's search pill, its left edge at screen `x` (#228).
 pub(crate) fn move_over_pill(x: i32) {
+    if !is_open(Kind::Start) { return; }
     unsafe {
-        at_main_bar(|mon, sys_mon| {
+        at_main_bar(|mon, sys_mon, work, bar| {
+            let Some(bar) = bar else { return; }; // open_panel already picked a bounded place without the owner
             let x = map_coord(x, sys_mon[0], sys_mon[2], mon[0], mon[2]);
-            let x = x.min(mon[2] - sc(size(Kind::Start).0) - sc(8)).max(mon[0] + sc(8));
-            let y = FIN.get().1;
-            FIN.set((x, y));
-            let rise = if crate::mac() || !winrust_common::motion::enabled() { 0 } else { sc(14) };
-            SetWindowPos(FH.get(), null_mut(), x, y + rise, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            if let Some((x, y, w, h)) = fit(Kind::Start, mon, work, bar, main_edge(), Some(x)) {
+                FIN.set((x, y));
+                settle(x, y, w, h);
+            }
         });
     }
 }
@@ -930,7 +941,7 @@ fn map_coord(v: i32, from_lo: i32, from_hi: i32, to_lo: i32, to_hi: i32) -> i32 
 }
 
 /// Runs `f` in PER_MONITOR_AWARE_V2 at the main bar monitor's live DPI, passing its real physical rect and `barmon::rect()`.
-unsafe fn at_main_bar<R>(f: impl FnOnce([i32; 4], [i32; 4]) -> R) -> R {
+unsafe fn at_main_bar<R>(f: impl FnOnce([i32; 4], [i32; 4], [i32; 4], Option<[i32; 4]>) -> R) -> R {
     use windows_sys::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, MonitorFromWindow};
     use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI, SetThreadDpiAwarenessContext};
     let sys_mon = crate::barmon::rect();
@@ -943,7 +954,8 @@ unsafe fn at_main_bar<R>(f: impl FnOnce([i32; 4], [i32; 4]) -> R) -> R {
     };
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
-    let mon = if !hmon.is_null() && GetMonitorInfoW(hmon, &mut mi) != 0 {
+    let known = !hmon.is_null() && GetMonitorInfoW(hmon, &mut mi) != 0;
+    let mon = if known {
         [mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom]
     } else {
         sys_mon
@@ -955,7 +967,10 @@ unsafe fn at_main_bar<R>(f: impl FnOnce([i32; 4], [i32; 4]) -> R) -> R {
         SCALE.get()
     };
     let prev_scale = SCALE.replace(live_scale);
-    let out = f(mon, sys_mon);
+    let work = if known { bounds(mi.rcWork) } else { mon };
+    let mut bar_rect: RECT = zeroed();
+    let bar_rect = (!bar_hw.is_null() && GetWindowRect(bar_hw, &mut bar_rect) != 0).then(|| bounds(bar_rect));
+    let out = f(mon, sys_mon, work, bar_rect);
     SCALE.set(prev_scale);
     SetThreadDpiAwarenessContext(ctx);
     out
@@ -974,10 +989,54 @@ unsafe fn at_bar(bar: HWND, f: impl FnOnce(RECT)) {
     SetThreadDpiAwarenessContext(ctx);
 }
 
+fn fits_viewport(k: Kind) -> bool { matches!(k, Kind::Start | Kind::Notifications) }
+
+fn bounds(r: RECT) -> [i32; 4] { [r.left, r.top, r.right, r.bottom] }
+
+pub(super) fn room_h() -> i32 {
+    let px = BAR_ROOM.get();
+    let px = if px == 0 { unsafe { pop_room() } } else { px };
+    (px as f32 / SCALE.get().max(0.1)) as i32
+}
+
+pub(super) fn room_w(desired: i32) -> i32 {
+    let px = BAR_WIDTH.get();
+    if px == 0 { desired } else { desired.min((px as f32 / SCALE.get().max(0.1)) as i32).max(1) }
+}
+
+fn main_edge() -> Edge {
+    if vert() {
+        if i18n::style::side() == i18n::style::Side::Left { Edge::Left } else { Edge::Right }
+    } else if at_top() { Edge::Top } else { Edge::Bottom }
+}
+
+fn fit(k: Kind, screen: [i32; 4], work: [i32; 4], mut bar: [i32; 4], edge: Edge, pill_x: Option<i32>) -> Option<(i32, i32, i32, i32)> {
+    let area = Viewport::new(screen, work, bar, edge, sc(8))?;
+    let (w, h) = area.logical(SCALE.get());
+    if w < 1 || h < 1 { return None; }
+    let [l, t, r, b] = area.bounds();
+    BAR_WIDTH.set(r - l);
+    BAR_ROOM.set(b - t);
+    let sz = size(k);
+    let w = sc(sz.0);
+    let center = k == Kind::Start && !(i18n::style::start_left() || i18n::style::align_left());
+    if k == Kind::Start && !center { bar[2] = bar[0] + w; }
+    Some(area.place(bar, edge, center, [w, sc(sz.1)], pill_x))
+}
+
 unsafe fn place_at_bar(k: Kind, bar: RECT, top: bool) {
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
     let known = GetMonitorInfoW(MonitorFromRect(&bar, MONITOR_DEFAULTTONEAREST), &mut mi) != 0;
+    if fits_viewport(k) && known {
+        let edge = if top { Edge::Top } else { Edge::Bottom };
+        if let Some((x, y, w, h)) = fit(k, bounds(mi.rcMonitor), bounds(mi.rcWork), bounds(bar), edge, None) {
+            FIN.set((x, y));
+            FIN_TOP.set(top);
+            settle(x, y, w, h);
+        }
+        return;
+    }
     // Start's height comes from the room on this monitor, not on the main one (a taller monitor showed fewer rows)
     BAR_ROOM.set(if !known { 0 } else if top { mi.rcMonitor.bottom - bar.bottom - sc(16) } else { bar.top - mi.rcMonitor.top - sc(16) }.max(1));
     let (w, h) = (sc(size(k).0), sc(size(k).1));
@@ -994,7 +1053,7 @@ unsafe fn place_at_bar(k: Kind, bar: RECT, top: bool) {
 unsafe fn settle(x: i32, y: i32, w: i32, h: i32) {
     let hw = FH.get();
     let glass = crate::mac(); // no slide-in, and the glass has its own corners
-    let rise = if glass { 0 } else { ((1.0 - opening_opacity(now_ms())) * sc(14) as f32) as i32 }; // where the slide-in is now
+    let rise = if glass || FLY.get().is_some_and(fits_viewport) { 0 } else { ((1.0 - opening_opacity(now_ms())) * sc(14) as f32) as i32 }; // where the slide-in is now
     SetWindowPos(hw, null_mut(), x, y + rise, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
     if !glass {
         SetWindowRgn(hw, CreateRoundRectRgn(0, 0, w + 1, h + 1, rr(16), rr(16)), 1);
@@ -1079,7 +1138,7 @@ pub(crate) fn toggle_month(cx: i32, top: i32) {
         return;
     }
     unsafe {
-        at_main_bar(|mon, sys_mon| {
+        at_main_bar(|mon, sys_mon, _, _| {
             let cx = map_coord(cx, sys_mon[0], sys_mon[2], mon[0], mon[2]);
             let top = map_coord(top, sys_mon[1], sys_mon[3], mon[1], mon[3]);
             let w = sc(size(Kind::Cal).0);
@@ -1207,37 +1266,53 @@ fn open_panel(k: Kind, catalog: Option<std::thread::JoinHandle<()>>) {
         // Compute geometry and create the flyout in PER_MONITOR_AWARE_V2 at the main bar monitor's live DPI:
         // topbar is system-DPI-aware, so after a live display-scale change barmon::rect() is virtualized while
         // the flyout window itself runs in physical pixels at the new DPI.
-        let hw = at_main_bar(|mon, sys_mon| {
+        let hw = at_main_bar(|mon, sys_mon, work, actual_bar| {
             let [ml, mt, mr, mb] = mon;
             let (sw, sh) = (mr - ml, mb - mt);
             let bh = bar_h();
             let bar_top_y = if at_top() { mt } else { mb - bh - dock_gap() };
             let room = if vert() { sh - sc(16) } else if at_top() { sh - bh - sc(16) } else { bar_top_y - mt - sc(16) };
             BAR_ROOM.set(room.max(1));
-            let (w, h) = size(k);
-            let (w, h) = (sc(w), sc(h));
-            let x = if vert() {
-                if i18n::style::side() == i18n::style::Side::Left { ml + bh + sc(8) } else { mr - bh - sc(8) - w }
-            } else {
+            BAR_WIDTH.set(0);
+            let edge = main_edge();
+            let (x, fy, w, h) = if fits_viewport(k) {
                 let bx = map_coord(sys_bx, sys_mon[0], sys_mon[2], ml, mr);
                 let br = map_coord(sys_bx + sys_bw, sys_mon[0], sys_mon[2], ml, mr);
-                let bw = (br - bx).max(1);
-                let menu_x = map_coord(MENU_X.get(), sys_mon[0], sys_mon[2], ml, mr) - w / 2;
-                ml + flyout_x(k, w, sw, bx - ml, bw, i18n::style::start_left() || i18n::style::align_left(), menu_x - ml, sc(8))
-            };
-            // min/max, not clamp: a page taller than the screen (the bar page at 150 %) made clamp panic and the menu never
-            // showed on a side bar (#271)
-            let fy = if vert() && k == Kind::Menu {
-                let menu_y = map_coord(MENU_X.get(), sys_mon[1], sys_mon[3], mt, mb);
-                (menu_y - h / 2).min(mb - h - sc(8)).max(mt + sc(8))
-            } else if vert() {
-                (mb - sc(8) - h).max(mt + sc(8))
-            } else if at_top() {
-                mt + bh + sc(8)
+                let fallback = match edge {
+                    Edge::Left => [ml, mt, ml + bh, mb],
+                    Edge::Top => [bx, mt, br, mt + bh],
+                    Edge::Right => [mr - bh, mt, mr, mb],
+                    Edge::Bottom => [bx, bar_top_y, br, bar_top_y + bh],
+                };
+                let Some(fitted) = fit(k, mon, work, actual_bar.unwrap_or(fallback), edge, None) else { return null_mut() };
+                fitted
             } else {
-                (bar_top_y - sc(8) - h).max(mt + sc(8))
+                let (w, h) = size(k);
+                let (w, h) = (sc(w), sc(h));
+                let x = if vert() {
+                    if i18n::style::side() == i18n::style::Side::Left { ml + bh + sc(8) } else { mr - bh - sc(8) - w }
+                } else {
+                    let bx = map_coord(sys_bx, sys_mon[0], sys_mon[2], ml, mr);
+                    let br = map_coord(sys_bx + sys_bw, sys_mon[0], sys_mon[2], ml, mr);
+                    let bw = (br - bx).max(1);
+                    let menu_x = map_coord(MENU_X.get(), sys_mon[0], sys_mon[2], ml, mr) - w / 2;
+                    ml + flyout_x(k, w, sw, bx - ml, bw, i18n::style::start_left() || i18n::style::align_left(), menu_x - ml, sc(8))
+                };
+                // min/max, not clamp: a page taller than the screen (the bar page at 150 %) made clamp panic and the menu never
+                // showed on a side bar (#271)
+                let fy = if vert() && k == Kind::Menu {
+                    let menu_y = map_coord(MENU_X.get(), sys_mon[1], sys_mon[3], mt, mb);
+                    (menu_y - h / 2).min(mb - h - sc(8)).max(mt + sc(8))
+                } else if vert() {
+                    (mb - sc(8) - h).max(mt + sc(8))
+                } else if at_top() {
+                    mt + bh + sc(8)
+                } else {
+                    (bar_top_y - sc(8) - h).max(mt + sc(8))
+                };
+                (x, fy, w, h)
             };
-            let hw = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | if glass { 0 } else { WS_EX_LAYERED }, class.as_ptr(), null(), WS_POPUP, x, if animate { fy + sc(14) } else { fy }, w, h, null_mut(), null_mut(), GetModuleHandleW(null()), null());
+            let hw = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | if glass { 0 } else { WS_EX_LAYERED }, class.as_ptr(), null(), WS_POPUP, x, if animate && !fits_viewport(k) { fy + sc(14) } else { fy }, w, h, null_mut(), null_mut(), GetModuleHandleW(null()), null());
             if hw.is_null() { return null_mut(); }
             if quiet {
                 // nothing of it is on screen: the pointer and its wheel go to what is under it
@@ -2096,7 +2171,7 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             } else if k == Kind::Start {
                 let up = (wp >> 16) as i16 > 0;
                 if crate::mac() {
-                    let st = if grid() { GRID_COLS } else { 2 };
+                    let st = if grid() { grid_cols() } else { 2 };
                     SCROLL.set(if up { SCROLL.get().saturating_sub(st) } else { (SCROLL.get() + st).min(scroll_max()) });
                     InvalidateRect(hw, null(), 0);
                 } else if OPEN_PIN_GROUP.get().is_some() {
@@ -2121,7 +2196,7 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             if crate::mac() {
                 if let Some(steps) = winrust_common::touch::vertical_pan_steps(hw, lp, step) {
                     if steps != 0 {
-                        let st = if grid() { GRID_COLS } else { 2 };
+                        let st = if grid() { grid_cols() } else { 2 };
                         let cur = SCROLL.get();
                         let next = if steps < 0 {
                             cur.saturating_sub(steps.unsigned_abs() as usize * st)
