@@ -92,7 +92,7 @@ fn sync_link(exe: &Path, args: &str, icon: usize, preferred: &str, names: &[Stri
     run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script])
 }
 
-fn standalone_link(exe: &Path, name: &str, remove: bool) -> Result<(), String> {
+pub(crate) fn standalone_link(exe: &Path, name: &str, remove: bool) -> Result<(), String> {
     let old: Vec<String> = name.strip_prefix("ElevenRust ").map(|s| format!("WinRust {s}")).into_iter().collect();
     sync_link(exe, "", 0, name, &[name.to_owned()], &old, remove)
 }
