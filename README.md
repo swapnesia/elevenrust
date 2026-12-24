@@ -4,7 +4,7 @@
 
 **A native Windows desktop shell in Rust and Win32.** The taskbar, Start menu, file search and File Explorer use one visual language, while the Windows accent stays the default. Shell replacement is optional.
 
-[Download launcher](https://github.com/swapnesia/elevenrust/releases/download/v0.8.13/ElevenRust.exe) · [Interface](#interface) · [Preview and recovery](#preview-and-recovery) · [Source and license](#source-and-license)
+[Download launcher](https://github.com/swapnesia/elevenrust/releases/download/v0.8.14/ElevenRust.exe) · [Interface](#interface) · [Preview and recovery](#preview-and-recovery) · [Source and license](#source-and-license)
 
 ## What's inside
 
@@ -40,7 +40,7 @@ Rendered off-screen with test data. This shows the native card, not its placemen
 
 ## Preview and recovery
 
-**[Download the ElevenRust launcher for Windows x64](https://github.com/swapnesia/elevenrust/releases/download/v0.8.13/ElevenRust.exe).** Use a disposable virtual machine with a snapshot. The installer is unsigned; live installation and recovery are not yet verified.
+**[Download the ElevenRust launcher for Windows x64](https://github.com/swapnesia/elevenrust/releases/download/v0.8.14/ElevenRust.exe).** Use a disposable virtual machine with a snapshot. The installer is unsigned; live installation and recovery are not yet verified.
 
 - The standalone-apps option does not replace your current shell. The full desktop is a separate choice. Read the exact component plan before confirming.
 - Keep the VM snapshot and your recovery files. **Restore Windows Desktop** is separate from uninstalling all ElevenRust components. After restoration, sign in again and check Start, the taskbar and Explorer; if the result is uncertain, use the snapshot.
