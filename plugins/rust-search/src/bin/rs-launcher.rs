@@ -68,39 +68,56 @@ fn mixc(a: u32, b: u32, t: f32) -> u32 {
     let ch = |sh: u32| (((a >> sh) & 255) as f32 + ((((b >> sh) & 255) as f32) - ((a >> sh) & 255) as f32) * t) as u32;
     ch(0) | ch(8) << 8 | ch(16) << 16
 }
-fn c_bg() -> Rgb {
-    cr(pal().bg)
+// Resolve the shell chrome once per appearance change, not for every row or caret blink.
+// Custom surface colours and intentionally retro themes remain authoritative.
+#[derive(Clone, Copy)]
+struct SearchInk { surface: Rgb, field: Rgb, border: Rgb, tone: Rgb, accent: Rgb, text: Rgb, dim: Rgb }
+fn search_ink() -> SearchInk {
+    use winrust_common::style::{Style, custom_colors};
+    let p = pal();
+    let accent = cr(p.accent);
+    let has_custom_surface = custom_colors().is_some_and(|c| c.iter().enumerate().any(|(i, &v)| i != 4 && v != u32::MAX));
+    let mode = style();
+    if !has_custom_surface && matches!(mode, Style::Normal | Style::Win11Light | Style::Win11Dark) {
+        let (surface, field, border, text, dim) = if mode.light() {
+            ((247,248,251), (255,255,255), (210,216,226), (25,33,49), (78,89,107))
+        } else {
+            ((32,36,45), (41,46,57), (65,73,88), (242,244,248), (184,192,206))
+        };
+        return SearchInk { surface, field, border, tone: cr(mixc(rgb(surface), p.accent, 0.18)), accent, text, dim };
+    }
+    SearchInk { surface: cr(p.bg), field: cr(p.hover), border: cr(p.line), tone: cr(p.active), accent, text: cr(p.text), dim: cr(p.dim) }
 }
-fn c_border() -> Rgb {
-    cr(pal().line)
-}
-fn c_sel() -> Rgb {
-    cr(pal().active)
-}
-fn c_accent() -> Rgb {
-    cr(pal().accent)
-}
-fn c_text() -> Rgb {
-    cr(pal().text)
-}
-fn c_dim() -> Rgb {
-    cr(pal().dim)
-}
-fn c_faint() -> Rgb {
-    cr(mixc(pal().dim, pal().bg, 0.4))
-}
-fn c_menu_bg() -> Rgb {
-    cr(mixc(pal().bg, pal().line, 0.5))
-}
-fn c_menu_hot() -> Rgb {
-    cr(pal().active)
-}
+thread_local!(static INK: std::cell::Cell<SearchInk> = std::cell::Cell::new(search_ink()));
+fn c_bg() -> Rgb { INK.with(|c| c.get().surface) }
+fn c_border() -> Rgb { INK.with(|c| c.get().border) }
+fn c_sel() -> Rgb { INK.with(|c| c.get().tone) }
+fn c_accent() -> Rgb { INK.with(|c| c.get().accent) }
+fn c_text() -> Rgb { INK.with(|c| c.get().text) }
+fn c_dim() -> Rgb { INK.with(|c| c.get().dim) }
+fn c_menu_bg() -> Rgb { INK.with(|c| c.get().field) }
+fn c_menu_hot() -> Rgb { c_sel() }
 
 // logical pixels; multiplied by the screen scale when used
 const W: i32 = 680;
-const INPUT_H: i32 = 64;
-const ROW_H: i32 = 52;
-const PAD: i32 = 8;
+const INPUT_H: i32 = 90; // title, entry field and the shared lower gutter
+struct SearchField { left: i32, right: i32, top: i32, bottom: i32, mid: i32, text_left: i32, text_right: i32 }
+fn search_field(scale: f32, width: i32) -> SearchField {
+    let p = |n: i32| (n as f32 * scale).round() as i32;
+    SearchField { left: p(14), right: width - p(14), top: p(40), bottom: p(79), mid: p(59),
+        text_left: p(50), text_right: width - p(54) }
+}
+impl SearchField {
+    fn clear_hit(&self, x: i32, y: i32) -> bool {
+        x >= self.text_right && x < self.right && y >= self.top && y < self.bottom
+    }
+    fn caret_x(&self, measured: i32, scale: f32) -> i32 {
+        let inset = (2.0 * scale).round() as i32;
+        (self.text_left + measured + inset).min(self.text_right - inset)
+    }
+}
+const ROW_H: i32 = 48;
+const PAD: i32 = 6;
 const FOOT_H: i32 = 34;
 const RESULT_HEADING_H: i32 = 24;
 const MAX_ROWS: usize = 7;
@@ -290,12 +307,9 @@ unsafe fn show(h: HWND, run: bool) {
         }
         (s.top, s.sel, s.sel_f, s.caret) = (0, 0, 0.0, true);
         s.th = target_height(s);
-        if winrust_common::motion::enabled() {
-            (s.height, s.alpha, s.ta, s.slide, s.x, s.y, s.last) = (s.th, 0.0, 1.0, 16.0 * s.scale, x, y, None);
-        } else {
-            // animation effects off: no fade and no slide, the card is there at its size at once
-            (s.height, s.alpha, s.ta, s.slide, s.x, s.y, s.last) = (s.th, 1.0, 1.0, 0.0, x, y, None);
-        }
+        // The palette is an input surface: the first presented frame must already be legible.
+        // Height and selection still ease on subsequent input when motion is enabled.
+        (s.height, s.alpha, s.ta, s.slide, s.x, s.y, s.last) = (s.th, 1.0, 1.0, 0.0, x, y, None);
     });
     let (w, hgt, slide, alpha) = st(|s| ((W as f32 * s.scale) as i32, s.height as i32, s.slide as i32, s.alpha));
     SetLayeredWindowAttributes(h, 0, (alpha * 255.0).round() as u8, LWA_ALPHA);
@@ -991,6 +1005,11 @@ unsafe fn backspace(h: HWND, word: bool) {
     text_changed(h);
 }
 
+unsafe fn clear_query(h: HWND) {
+    st(|s| { s.text.clear(); s.caret = true; });
+    text_changed(h); // cancel the previous query; keep keyboard focus and update IME
+}
+
 unsafe fn text_changed(h: HWND) {
     st(|s| { s.all = false; s.pending_input = None; });
     QUERY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // any answer still in flight is for older text
@@ -1020,14 +1039,18 @@ unsafe fn text_changed(h: HWND) {
     InvalidateRect(h, null(), 0);
 }
 
-/// Fonts and frame of the current WinRust style: at start, and again when the topbar broadcasts a style change.
-unsafe fn apply_style(main: HWND) {
-    let scale = st(|s| s.scale);
+/// Retain native font handles across paints. Rebuild at startup and on appearance changes.
+unsafe fn search_fonts(scale: f32) -> [isize; 5] {
     let font = |px: i32, weight: i32, face: &str| {
         CreateFontW(-((px as f32 * scale).round() as i32), 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0, CLEARTYPE_QUALITY as _, 0, wide(face).as_ptr()) as isize
     };
     let face = ui_face();
-    let fonts = [font(22, 400, face), font(16, 600, face), font(13, 400, face), font(20, 400, winrust_common::style::icon_face()), font(12, 400, face)];
+    [font(16, 400, face), font(15, 600, face), font(13, 400, face), font(20, 400, winrust_common::style::icon_face()), font(12, 400, face)]
+}
+
+unsafe fn apply_style(main: HWND) {
+    INK.with(|c| c.set(search_ink()));
+    let fonts = search_fonts(st(|s| s.scale));
     for f in st(|s| std::mem::replace(&mut s.fonts, fonts)) {
         if f != 0 {
             DeleteObject(f as _);
@@ -1166,10 +1189,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             match wp as u16 {
                 VK_ESCAPE => match st(|s| search_esc(s.rename.is_some(), s.run, !s.text.is_empty())) {
                     SearchEsc::CancelRename => end_rename(h, None),
-                    SearchEsc::ClearQuery => {
-                        st(|s| { s.text.clear(); s.caret = true; });
-                        text_changed(h); // cancel the old generation and keep keyboard input here
-                    }
+                    SearchEsc::ClearQuery => clear_query(h),
                     SearchEsc::Close => hide(h),
                 }
                 VK_RETURN => {
@@ -1280,6 +1300,13 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 Some(Some(i)) => return { run_menu(h, i); 0 },
                 Some(None) => return { close_menu(h); 0 },
                 None => {}
+            }
+            let mut rc: RECT = zeroed();
+            GetClientRect(h, &mut rc);
+            let (x, y) = ((lp & 0xffff) as i16 as i32, ((lp >> 16) & 0xffff) as i16 as i32);
+            if st(|s| !s.run && s.rename.is_none() && !s.text.is_empty() && search_field(s.scale, rc.right).clear_hit(x, y)) {
+                clear_query(h);
+                return 0;
             }
             if let Some(i) = row_at(((lp >> 16) & 0xffff) as i16 as i32) {
                 st(|s| s.sel = i);
@@ -1973,9 +2000,9 @@ fn purge_view(s: &St) -> Option<PView> {
                 lines.push((winrust_common::t!("В реестре нет записей, указывающих на него.", "No registry entries point to it.", ja: "これを指すレジストリ エントリはありません。", pt: "Nenhuma entrada do registro aponta para ele.", zh: "没有指向它的注册表项。", es: "Ninguna entrada del registro apunta a él.", de: "Keine Registrierungseinträge verweisen darauf.", fr: "Aucune entrée du registre ne pointe vers cet élément.", tr: "Buna işaret eden kayıt defteri girdisi yok.", tw: "沒有指向它的登錄項目。").into(), c_dim(), false));
             } else {
                 lines.push((winrust_common::tf!("{} указывают на него и будут удалены:", "{} point to it and will be removed:", ja: "{} がこれを指しており、削除されます:", pt: "{} apontam para ele e serão removidas:", zh: "{} 指向它，将被删除：", es: "{} apuntan a él y se eliminarán:", de: "{} verweisen darauf und werden entfernt:", fr: "{} éléments du registre y font référence et seront supprimés :", tr: "{} girdi buna işaret ediyor ve kaldırılacak:", tw: "{} 個項目指向它，將會被移除：", entries_text(hits.len())), c_dim(), false));
-                lines.extend(hits.iter().take(LIST_MAX).map(|h| (h.describe(), c_faint(), true)));
+                lines.extend(hits.iter().take(LIST_MAX).map(|h| (h.describe(), c_dim(), true)));
                 if hits.len() > LIST_MAX {
-                    lines.push((winrust_common::tf!("+ ещё {}", "+ {} more", ja: "ほか {} 件", pt: "+ {} mais", zh: "另有 {} 项", es: "+ {} más", de: "+ {} weitere", fr: "+ {} de plus", tr: "+ {} tane daha", tw: "另有 {} 項", hits.len() - LIST_MAX), c_faint(), true));
+                    lines.push((winrust_common::tf!("+ ещё {}", "+ {} more", ja: "ほか {} 件", pt: "+ {} mais", zh: "另有 {} 项", es: "+ {} más", de: "+ {} weitere", fr: "+ {} de plus", tr: "+ {} tane daha", tw: "另有 {} 項", hits.len() - LIST_MAX), c_dim(), true));
                 }
             }
             PView {
@@ -2045,7 +2072,7 @@ unsafe fn draw_purge(dc: HDC, w: i32, v: &View, pv: &PView) {
     }
     let bottom = top + p(PANEL_H);
     if !pv.note.is_empty() {
-        text(dc, v.fonts[F_HINT], c_faint(), RECT { left: p(22), top: bottom - p(20 + 36 + 30), right: w - p(22), bottom: bottom - p(20 + 36 + 8) }, &pv.note, DT_SINGLELINE | DT_VCENTER | DT_PATH_ELLIPSIS);
+        text(dc, v.fonts[F_HINT], c_dim(), RECT { left: p(22), top: bottom - p(20 + 36 + 30), right: w - p(22), bottom: bottom - p(20 + 36 + 8) }, &pv.note, DT_SINGLELINE | DT_VCENTER | DT_PATH_ELLIPSIS);
     }
     for ((l, t, r, b), label, danger, hot) in &pv.buttons {
         let c = if *danger && *hot { (20, 20, 24) } else if *danger { DANGER } else { c_text() };
@@ -2102,10 +2129,11 @@ unsafe fn place_ime(h: HWND) {
     SelectObject(dc, old);
     ReleaseDC(h, dc);
     // the same spot draw() puts the caret: the end of the text, kept inside the input area
-    let x = (p(58) + size.cx + p(2)).min(rc.right - p(24)).max(p(24));
+    let field = search_field(scale, rc.right);
+    let x = field.caret_x(size.cx, scale);
     // the composition runs at the input row's baseline; the candidate list opens just under the whole input row, so neither
     // the card nor the typed text hides it (it used to start inside the input box, which read as "jumping to the top")
-    let (top, bottom) = (p(INPUT_H) / 2 - p(12), p(INPUT_H) + p(6));
+    let (top, bottom) = (field.mid - p(10), field.bottom + p(4));
     let imc = ImmGetContext(h);
     if !imc.is_null() {
         let mut cf: COMPOSITIONFORM = zeroed();
@@ -2297,6 +2325,49 @@ unsafe fn text(dc: HDC, font: isize, c: Rgb, mut r: RECT, s: &str, flags: u32) {
     SelectObject(dc, old);
 }
 
+// Keyboard hints are labels, not controls. Give each key its own quiet keycap and measure the
+// actual translated action label; never let an unusually long translation overprint its neighbour.
+unsafe fn draw_shortcuts(dc: HDC, width: i32, top: i32, v: &View) {
+    use winrust_common::t;
+    let p = |n: i32| (n as f32 * v.scale).round() as i32;
+    let mut x = p(16);
+    let mut hint = |key: &str, action: &str| {
+        let extent = |str_: &str| {
+            let utf16: Vec<_> = str_.encode_utf16().collect();
+            let mut size: SIZE = zeroed();
+            GetTextExtentPoint32W(dc, utf16.as_ptr(), utf16.len() as i32, &mut size);
+            size.cx
+        };
+        let old = SelectObject(dc, v.fonts[F_HINT] as _);
+        let (key_w, label_w) = (extent(key) + p(10), extent(action) + p(2));
+        SelectObject(dc, old);
+        let r = x + key_w + p(6) + label_w;
+        if r > width - p(12) { return; }
+        let (t, b) = (top + p(8), top + p(27));
+        fill(dc, x, t, x + key_w, b, c_menu_bg());
+        text(dc, v.fonts[F_HINT], c_text(), RECT { left: x, top: t, right: x + key_w, bottom: b },
+            key, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+        text(dc, v.fonts[F_HINT], c_dim(), RECT { left: x + key_w + p(6), top: t, right: r, bottom: b },
+            action, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+        x = r + p(16);
+    };
+    let enter = if v.renaming { t!("Переименовать", "Rename", ja: "名前を変更", pt: "Renomear", zh: "重命名", es: "Renombrar", de: "Umbenennen", fr: "Renommer", tr: "Yeniden adlandır", tw: "重新命名", ko: "이름 바꾸기") }
+        else if v.run { t!("Выполнить", "Run", ja: "実行", pt: "Executar", zh: "运行", es: "Ejecutar", de: "Ausführen", fr: "Exécuter", tr: "Çalıştır", tw: "執行", ko: "실행") }
+        else { t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开", es: "Abrir", de: "Öffnen", fr: "Ouvrir", tr: "Aç", tw: "開啟", ko: "열기") };
+    hint("Enter", enter);
+    if !v.renaming && !v.run {
+        hint("Ctrl+Enter", t!("В папке", "Show in folder", ja: "フォルダーに表示", pt: "Mostrar na pasta", zh: "在文件夹中显示", es: "Ver en carpeta", de: "Im Ordner zeigen", fr: "Voir le dossier", tr: "Klasörde göster", tw: "在資料夾中顯示", ko: "폴더에서 보기"));
+    } else if v.run {
+        hint("Tab", t!("Дополнить", "Complete", ja: "補完", pt: "Completar", zh: "补全", es: "Completar", de: "Ergänzen", fr: "Compléter", tr: "Tamamla", tw: "補全", ko: "자동 완성"));
+        hint("Ctrl+Shift+Enter", t!("От администратора", "As administrator", ja: "管理者として", pt: "Como administrador", zh: "以管理员身份", es: "Como administrador", de: "Als Administrator", fr: "En administrateur", tr: "Yönetici olarak", tw: "以系統管理員身分", ko: "관리자 권한"));
+    }
+    hint("Esc", if v.renaming { t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消", es: "Cancelar", de: "Abbrechen", fr: "Annuler", tr: "İptal", tw: "取消", ko: "취소") }
+        else if !v.run && !v.text.is_empty() { t!("Очистить", "Clear", ja: "クリア", pt: "Limpar", zh: "清除", es: "Borrar", de: "Leeren", fr: "Effacer", tr: "Temizle", tw: "清除", ko: "지우기") }
+        else { t!("Закрыть", "Close", ja: "閉じる", pt: "Fechar", zh: "关闭", es: "Cerrar", de: "Schließen", fr: "Fermer", tr: "Kapat", tw: "關閉", ko: "닫기") });
+}
+
+fn search_title() -> &'static str { winrust_common::t!("Поиск ElevenRust", "ElevenRust Search", ja: "ElevenRust 検索", pt: "Pesquisa ElevenRust", zh: "ElevenRust 搜索", es: "Búsqueda de ElevenRust", de: "ElevenRust-Suche", fr: "Recherche ElevenRust", tr: "ElevenRust Arama", tw: "ElevenRust 搜尋", ko: "ElevenRust 검색") }
+
 unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
     let s = v.scale;
     let p = |x: i32| (x as f32 * s).round() as i32;
@@ -2310,22 +2381,54 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
     let mut g: *mut GpGraphics = null_mut();
     GdipCreateFromHDC(dc, &mut g);
     GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+    let field = search_field(s, w);
+    let slab = |l: i32, t: i32, r: i32, b: i32, radius: f32, color| {
+        round_rect(g, l as f32, t as f32, (r - l) as f32, (b - t) as f32, radius * s, color);
+    };
+    slab(field.left, field.top, field.right, field.bottom, 6.0, c_border());
+    slab(field.left + p(1), field.top + p(1), field.right - p(1), field.bottom - p(1), 5.0, c_menu_bg());
+    slab(field.left + p(4), field.bottom - p(2), field.right - p(4), field.bottom, 0.9, c_accent());
+    // Four panes share a narrow cross. Outer corners are soft; inside corners stay almost square.
+    for (x, y) in [(16,12),(24,12),(16,20),(24,20)] {
+        slab(p(x), p(y), p(x + 7), p(y + 7), 1.5, c_accent());
+    }
+    // Stroke the entry icon: a missing icon font must never become a row of tofu squares.
+    use windows_sys::Win32::Graphics::GdiPlus::{GdipCreatePen1, GdipDeletePen, GdipDrawEllipse, GdipDrawLine, UnitPixel};
+    let mut pen = null_mut();
+    if GdipCreatePen1(argb(c_accent()), 1.6 * s, UnitPixel, &mut pen) == 0 {
+        if v.run {
+            GdipDrawLine(g, pen, 26.0*s, 55.0*s, 31.0*s, 59.0*s);
+            GdipDrawLine(g, pen, 31.0*s, 59.0*s, 26.0*s, 63.0*s);
+            GdipDrawLine(g, pen, 33.0*s, 63.0*s, 38.0*s, 63.0*s);
+        } else {
+            GdipDrawEllipse(g, pen, 25.0*s, 52.0*s, 10.0*s, 10.0*s);
+            GdipDrawLine(g, pen, 33.5*s, 60.5*s, 38.0*s, 65.0*s);
+        }
+        if !v.text.is_empty() && !v.run && !v.renaming && v.purge.is_none() {
+            let x = (field.text_right + field.right) as f32 / 2.0;
+            let y = field.mid as f32;
+            GdipDrawLine(g, pen, x - 4.0*s, y - 4.0*s, x + 4.0*s, y + 4.0*s);
+            GdipDrawLine(g, pen, x - 4.0*s, y + 4.0*s, x + 4.0*s, y - 4.0*s);
+        }
+        GdipDeletePen(pen);
+    }
     if nrows > 0 && v.purge.is_none() {
         let y = rows_top as f32 + v.sel_f * row_h;
-        round_rect(g, p(PAD) as f32, y + 2.0 * s, (w - 2 * p(PAD)) as f32, row_h - 4.0 * s, 10.0 * s, c_sel());
-        round_rect(g, p(PAD + 4) as f32, y + row_h / 2.0 - 10.0 * s, 3.0 * s, 20.0 * s, 1.5 * s, c_accent());
+        round_rect(g, p(12) as f32, y + 1.0 * s, (w - 2 * p(12)) as f32, row_h - 2.0 * s, 6.0 * s, c_sel());
+        round_rect(g, p(12) as f32, y + row_h / 2.0 - 10.0 * s, 3.0 * s, 20.0 * s, 1.5 * s, c_accent());
     }
     GdipDeleteGraphics(g);
-
-    // input row
-    let mid = p(INPUT_H) / 2;
-    let (glyph, gc) = if v.run { ("\u{E756}", c_accent()) } else { ("\u{E721}", c_dim()) }; // Run mode: a prompt, not a magnifier
-    text(dc, v.fonts[F_ICON], gc, RECT { left: p(22), top: mid - p(14), right: p(52), bottom: mid + p(14) }, glyph, DT_SINGLELINE | DT_VCENTER);
-    let area = RECT { left: p(58), top: mid - p(18), right: w - p(24), bottom: mid + p(18) };
+    let title = if v.renaming { winrust_common::t!("Переименование", "Rename") }
+        else if v.run { winrust_common::t!("Выполнить", "Run", ja: "実行", pt: "Executar", zh: "运行", es: "Ejecutar", de: "Ausführen", fr: "Exécuter", tr: "Çalıştır", tw: "執行", ko: "실행") }
+        else { search_title() };
+    text(dc, v.fonts[F_NAME], c_text(), RECT { left: p(41), top: p(3), right: w - p(16), bottom: p(35) },
+        title, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    let mid = field.mid;
+    let area = RECT { left: field.text_left, top: field.top + p(2), right: field.text_right, bottom: field.bottom - p(2) };
     let shown = String::from_utf16_lossy(&v.text);
     if v.text.is_empty() {
-        let hint = if v.run { winrust_common::t!("Программа, папка, документ или сайт", "Type a program, folder, document or website", ja: "プログラム、フォルダー、ドキュメント、Web サイトを入力", pt: "Digite um programa, pasta, documento ou site", zh: "键入程序、文件夹、文档或网站", es: "Escribe un programa, carpeta, documento o sitio web", de: "Programm, Ordner, Dokument oder Website eingeben", fr: "Saisissez le nom d’un programme, dossier, document ou site web", tr: "Program, klasör, belge veya web sitesi yaz", tw: "輸入程式、資料夾、文件或網站", ko: "프로그램, 폴더, 문서 또는 웹사이트 입력") } else { winrust_common::t!("Файлы, приложения, команды  ·  mods — магазин модов", "Files, apps, commands  ·  mods opens the mod store", ja: "ファイル、アプリ、コマンド  ·  mods で MOD ストア", pt: "Arquivos, apps, comandos  ·  mods abre a loja de mods", zh: "文件、应用、命令  ·  输入 mods 打开模组商店", es: "Archivos, apps, comandos  ·  «mods» abre la tienda de mods", de: "Dateien, Apps, Befehle  ·  mods öffnet den Mod-Store", fr: "Fichiers, applications, commandes · « mods » ouvre la boutique de mods", tr: "Dosyalar, uygulamalar, komutlar · mod mağazası için mods yaz", tw: "檔案、應用程式、命令  ·  輸入 mods 開啟模組商店", ko: "파일, 앱, 명령어 · mods 입력 시 모드 스토어 열기") };
-        text(dc, v.fonts[F_INPUT], c_faint(), area, hint, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+        let hint = if v.run { winrust_common::t!("Программа, папка, документ или сайт", "Type a program, folder, document or website", ja: "プログラム、フォルダー、ドキュメント、Web サイトを入力", pt: "Digite um programa, pasta, documento ou site", zh: "键入程序、文件夹、文档或网站", es: "Escribe un programa, carpeta, documento o sitio web", de: "Programm, Ordner, Dokument oder Website eingeben", fr: "Saisissez le nom d’un programme, dossier, document ou site web", tr: "Program, klasör, belge veya web sitesi yaz", tw: "輸入程式、資料夾、文件或網站", ko: "프로그램, 폴더, 문서 또는 웹사이트 입력") } else { winrust_common::t!("Найти приложение, файл или команду", "Search apps, files and commands", ja: "アプリ、ファイル、コマンドを検索", pt: "Pesquisar aplicativos, arquivos e comandos", zh: "搜索应用、文件和命令", es: "Buscar aplicaciones, archivos y comandos", de: "Apps, Dateien und Befehle suchen", fr: "Rechercher une application, un fichier ou une commande", tr: "Uygulama, dosya ve komut ara", tw: "搜尋應用程式、檔案和命令", ko: "앱, 파일, 명령 검색") };
+        text(dc, v.fonts[F_INPUT], c_dim(), area, hint, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     } else {
         let mut size: SIZE = zeroed();
         let old = SelectObject(dc, v.fonts[F_INPUT] as _);
@@ -2339,12 +2442,13 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
         }
         text(dc, v.fonts[F_INPUT], c_text(), RECT { left: area.left - overflow, ..area }, &shown, DT_SINGLELINE | DT_VCENTER | DT_NOCLIP);
         if v.caret {
-            fill(dc, area.left - overflow + size.cx + p(2), mid - p(13), area.left - overflow + size.cx + p(4), mid + p(13), c_accent());
+            let x = field.caret_x(size.cx, s);
+            fill(dc, x, mid - p(10), x + p(2), mid + p(10), c_accent());
         }
         RestoreDC(dc, saved);
     }
     if v.text.is_empty() && v.caret {
-        fill(dc, p(58), mid - p(13), p(58) + p(2), mid + p(13), c_accent());
+        fill(dc, area.left, mid - p(10), area.left + p(2), mid + p(10), c_accent());
     }
 
     if !v.text.is_empty() || v.purge.is_some() || nrows > 0 {
@@ -2384,37 +2488,19 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
 
     for (i, (name, sub, icon, glyph)) in v.rows.iter().enumerate() {
         let y0 = result_row_y(s, i);
-        let isz = p(28);
+        let isz = p(24);
         if !glyph.is_empty() {
             text(dc, v.fonts[F_ICON], c_accent(), RECT { left: p(PAD + 16), top: y0, right: p(PAD + 16) + isz, bottom: y0 + row_h as i32 }, glyph, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
         } else if *icon != 0 {
             DrawIconEx(dc, p(PAD + 16), y0 + (row_h as i32 - isz) / 2, *icon as _, isz, isz, 0, null_mut(), DI_NORMAL);
         }
-        let (left, right) = (p(PAD + 16 + 28 + 14), w - p(PAD + 14));
-        text(dc, v.fonts[F_NAME], c_text(), RECT { left, top: y0 + p(7), right, bottom: y0 + p(29) }, name, DT_SINGLELINE | DT_END_ELLIPSIS);
-        text(dc, v.fonts[F_PATH], c_dim(), RECT { left, top: y0 + p(29), right, bottom: y0 + p(47) }, sub, DT_SINGLELINE | DT_END_ELLIPSIS);
+        let (left, right) = (p(PAD + 16 + 24 + 12), w - p(PAD + 14));
+        text(dc, v.fonts[F_NAME], c_text(), RECT { left, top: y0 + p(5), right, bottom: y0 + p(26) }, name, DT_SINGLELINE | DT_END_ELLIPSIS);
+        text(dc, v.fonts[F_PATH], c_dim(), RECT { left, top: y0 + p(25), right, bottom: y0 + p(45) }, sub, DT_SINGLELINE | DT_END_ELLIPSIS);
     }
     let foot_y = result_row_y(s, nrows);
-    let more = ""; // counts are in the section heading
-    text(
-        dc,
-        v.fonts[F_HINT],
-        c_faint(),
-        RECT { left: p(PAD + 16), top: foot_y + p(4), right: w - p(PAD + 14), bottom: foot_y + p(FOOT_H) },
-        &if v.run {
-            winrust_common::t!("{21B5} выполнить     Ctrl+Shift+{21B5} от администратора     Tab дополнить     Esc закрыть", "\u{21B5} run     Ctrl+Shift+\u{21B5} as administrator     Tab complete     Esc close", ja: "{21B5} 実行     Ctrl+Shift+{21B5} 管理者として実行     Tab 補完     Esc 閉じる", pt: "{21B5} executar     Ctrl+Shift+{21B5} como administrador     Tab completar     Esc fechar", zh: "↵ 运行     Ctrl+Shift+↵ 以管理员身份运行     Tab 补全     Esc 关闭", es: "\u{21B5} ejecutar     Ctrl+Shift+\u{21B5} como administrador     Tab completar     Esc cerrar", de: "↵ ausführen     Strg+Umschalt+↵ als Administrator     Tab vervollständigen     Esc schließen", fr: "↵ exécuter     Ctrl+Shift+↵ en tant qu’administrateur     Tab compléter     Esc fermer", tr: "↵ çalıştır     Ctrl+Shift+↵ yönetici olarak     Tab tamamla     Esc kapat", tw: "↵ 執行     Ctrl+Shift+↵ 以系統管理員身分執行     Tab 自動完成     Esc 關閉").to_string()
-        } else if v.renaming {
-            winrust_common::t!("Новое имя     ↵ переименовать     Esc отмена", "Type the new name     \u{21B5} rename     Esc cancel", ja: "新しい名前     ↵ 名前の変更     Esc キャンセル", pt: "Novo nome     ↵ renomear     Esc cancelar", zh: "新名称     ↵ 重命名     Esc 取消", es: "Escribe el nombre nuevo     \u{21B5} cambiar nombre     Esc cancelar", de: "Neuen Namen eingeben     ↵ umbenennen     Esc abbrechen", fr: "Saisissez le nouveau nom     ↵ renommer     Esc annuler", tr: "Yeni adı yaz     ↵ yeniden adlandır     Esc iptal", tw: "輸入新名稱     ↵ 重新命名     Esc 取消").to_string()
-        } else {
-            let hint: String = winrust_common::tf!("\u{2191}\u{2193} выбор     \u{21B5} открыть     Ctrl+\u{21B5} папка     ПКМ меню     Esc очистить / закрыть{}", "\u{2191}\u{2193} select     \u{21B5} open     Ctrl+\u{21B5} folder     Right-click menu     Esc clear / close{}", ja: "\u{2191}\u{2193} 選択     \u{21B5} 開く     Ctrl+\u{21B5} フォルダー     右クリック メニュー     Esc 閉じる{}", pt: "\u{2191}\u{2193} selecionar     \u{21B5} abrir     Ctrl+\u{21B5} pasta     Menu do botão direito     Esc fechar{}", zh: "\u{2191}\u{2193} 选择     \u{21B5} 打开     Ctrl+\u{21B5} 文件夹     右键菜单     Esc 关闭{}", es: "\u{2191}\u{2193} seleccionar     \u{21B5} abrir     Ctrl+\u{21B5} carpeta     Clic derecho: menú     Esc cerrar{}", de: "↑↓ auswählen     ↵ öffnen     Strg+↵ Ordner     Rechtsklick Menü     Esc schließen{}", fr: "↑↓ sélectionner     ↵ ouvrir     Ctrl+↵ dossier     menu clic droit     Esc fermer{}", tr: "↑↓ seç     ↵ aç     Ctrl+↵ klasör     Sağ tık menüsü     Esc kapat{}", tw: "\u{2191}\u{2193} 選擇     \u{21B5} 開啟     Ctrl+\u{21B5} 資料夾     右鍵選單     Esc 關閉{}", more);
-            if v.recent {
-                format!("{}   \u{00B7}   {hint}", winrust_common::t!("Недавние", "Recent", ja: "最近", pt: "Recentes", zh: "最近打开", es: "Recientes", de: "Zuletzt geöffnet", fr: "Récents", tr: "Son kullanılanlar", tw: "最近開啟", ko: "최근 항목"))
-            } else {
-                hint
-            }
-        },
-        DT_SINGLELINE | DT_VCENTER,
-    );
+    fill(dc, p(14), foot_y + p(1), w - p(14), foot_y + p(2), c_border());
+    draw_shortcuts(dc, w, foot_y, v);
 
     if let Some((l, t, hot, len)) = v.menu {
         let (mw, pad, ih) = (p(MENU_W), p(MENU_PAD), p(MENU_ITEM_H));
@@ -2514,7 +2600,7 @@ fn main() {
             lpszMenuName: null(),
             lpszClassName: cls.as_ptr(),
         });
-        let main = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, cls.as_ptr(), wide(winrust_common::t!("Поиск ElevenRust", "ElevenRust Search", ja: "ElevenRust 検索", pt: "Pesquisa ElevenRust", zh: "ElevenRust 搜索", es: "Búsqueda de ElevenRust", de: "ElevenRust-Suche", fr: "Recherche ElevenRust", tr: "ElevenRust Arama", tw: "ElevenRust 搜尋", ko: "ElevenRust 검색")).as_ptr(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), hi, null());
+        let main = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, cls.as_ptr(), wide(search_title()).as_ptr(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), hi, null());
         if main.is_null() {
             let msg = wide(&winrust_common::tf!("cannot create window (error {})", "cannot create window (error {})", tw: "無法建立視窗（錯誤 {}）", GetLastError()));
             MessageBoxW(null_mut(), msg.as_ptr(), wide("rs launcher").as_ptr(), MB_ICONERROR);
@@ -2560,6 +2646,83 @@ fn purge_working_hint(open: winrust_common::shortcuts::Shortcut, alt: winrust_co
 
 #[cfg(test)]
 mod tests {
+
+    // Exercise the production painter without creating a window, starting a service, or reading actual results.
+    #[test]
+    fn offscreen_search_chrome_paints_field_selected_result_and_footer() {
+        use windows_sys::Win32::Graphics::GdiPlus::GdiplusShutdown;
+        unsafe {
+            let mut token = 0;
+            let mut input: GdiplusStartupInput = zeroed();
+            input.GdiplusVersion = 1;
+            assert_eq!(GdiplusStartup(&mut token, &input, null_mut()), 0);
+            let fonts = search_fonts(1.0);
+            assert!(fonts.iter().all(|&font| font != 0));
+            let view = View {
+                scale: 1.0, fonts, text: "параметры".encode_utf16().collect(),
+                rows: vec![("Параметры ElevenRust".into(), "Приложение".into(), 0, "\\u{E713}".into()),
+                    ("Параметры Windows".into(), "Приложение".into(), 0, "\\u{E70F}".into())],
+                total: 2, sel_f: 0.0, caret: false, all: false, renaming: false,
+                menu: None, menu_items: vec![], menu_pinned: false, menu_search_pinned: false, purge: None,
+                run: false, recent: false, searching: false, index_answered: Some(true),
+            };
+            let h = result_row_y(1.0, view.rows.len()) + FOOT_H;
+            let screen = GetDC(null_mut());
+            assert!(!screen.is_null());
+            let dc = CreateCompatibleDC(screen);
+            let mut bi: BITMAPINFO = zeroed();
+            bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = W;
+            bi.bmiHeader.biHeight = -h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            let mut bits = null_mut();
+            let bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            assert!(!dc.is_null() && !bmp.is_null() && !bits.is_null());
+            let old = SelectObject(dc, bmp);
+            draw(dc, W, h, &view);
+            GdiFlush();
+            assert_eq!(GetPixel(dc, W / 2, 24), rgb(c_bg()));
+            assert_eq!(GetPixel(dc, W / 2, 60), rgb(c_menu_bg()));
+            assert_eq!(GetPixel(dc, W / 2, result_row_y(1.0, 0) + 12), rgb(c_sel()));
+            assert_eq!(GetPixel(dc, W / 2, result_row_y(1.0, 1) + 12), rgb(c_bg()));
+            assert_eq!(GetPixel(dc, W / 2, result_row_y(1.0, 2) + 1), rgb(c_border()));
+            // Optional visual QA: 32-bit, top-down BGRA generated by draw(), no screenshot of the desktop.
+            if let Some(path) = std::env::var_os("ELEVENRUST_SEARCH_PROOF_BMP") {
+                let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), (W * h * 4) as usize);
+                let mut bytes = Vec::with_capacity(54 + pixels.len());
+                bytes.extend(b"BM"); bytes.extend(((54 + pixels.len()) as u32).to_le_bytes());
+                bytes.extend(0u32.to_le_bytes()); bytes.extend(54u32.to_le_bytes()); bytes.extend(40u32.to_le_bytes());
+                bytes.extend(W.to_le_bytes()); bytes.extend((-h).to_le_bytes());
+                bytes.extend(1u16.to_le_bytes()); bytes.extend(32u16.to_le_bytes());
+                bytes.resize(54, 0); bytes.extend_from_slice(pixels);
+                std::fs::write(path, bytes).unwrap();
+            }
+            SelectObject(dc, old);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+            ReleaseDC(null_mut(), screen);
+            for font in fonts { DeleteObject(font as _); }
+            GdiplusShutdown(token);
+        }
+    }
+
+    #[test]
+    fn field_ime_and_results_stay_separate_at_common_scales() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            let p = |n: i32| (n as f32 * scale).round() as i32;
+            let field = search_field(scale, p(W));
+            assert!(field.top > p(30));
+            assert!(field.top < field.mid && field.mid < field.bottom);
+            assert!(field.bottom < result_row_y(scale, 0));
+            assert!(field.text_left > field.left && field.text_right < field.right);
+            assert_eq!(field.caret_x(0, scale), field.text_left + p(2));
+            assert!(field.caret_x(10_000, scale) < field.text_right);
+            assert!(field.clear_hit(field.right - p(16), field.mid));
+            assert!(!field.clear_hit(field.text_left, field.mid));
+            assert!(!field.clear_hit(field.right - p(16), result_row_y(scale, 0)));
+        }
+    }
 
     #[test]
     fn result_heading_and_footer_are_not_clickable_at_mixed_dpi() {
