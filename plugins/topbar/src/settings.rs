@@ -1286,10 +1286,25 @@ unsafe fn rows(s: usize) -> Vec<Row> {
         6 => shot_rows(),
         7 => {
             use i18n::Lang::*;
-            let mut v = vec![head(t!("Язык всех программ ElevenRust", "The language of every ElevenRust program", ja: "すべての ElevenRust プログラムの言語", pt: "O idioma de todos os programas da ElevenRust", zh: "所有 ElevenRust 程序的语言", es: "El idioma de todos los programas de ElevenRust", de: "Die Sprache aller ElevenRust-Programme", fr: "Langue de tous les programmes ElevenRust", tr: "Tüm ElevenRust programlarının dili", tw: "所有 ElevenRust 程式的語言", ko: "모든 ElevenRust 프로그램의 언어"))];
+            let mut v = vec![head(t!(
+                "Язык интерфейса", "Interface language",
+                ja: "表示言語", pt: "Idioma da interface", zh: "界面语言", cs: "Jazyk rozhraní",
+                es: "Idioma de la interfaz", de: "Sprache der Oberfläche", fr: "Langue de l’interface",
+                tr: "Arayüz dili", tw: "介面語言", ko: "인터페이스 언어",
+            ))];
             v.extend([En, Ru, Ja, Pt, Zh, Cs, Es, De, Fr, Tr, ZhTw, Ko].into_iter().map(|l| {
                 radio(l.name(), l == lang!(), move || {
-                    i18n::set_lang(l);
+                    if !i18n::set_lang(l) {
+                        let message = t!(
+                            "Не удалось сохранить язык интерфейса.", "Could not save the interface language.",
+                            ja: "表示言語を保存できませんでした。", pt: "Não foi possível salvar o idioma da interface.",
+                            zh: "无法保存界面语言。", cs: "Jazyk rozhraní se nepodařilo uložit.",
+                            es: "No se pudo guardar el idioma de la interfaz.", de: "Die Oberflächensprache konnte nicht gespeichert werden.",
+                            fr: "Impossible d’enregistrer la langue de l’interface.", tr: "Arayüz dili kaydedilemedi.",
+                            tw: "無法儲存介面語言。", ko: "인터페이스 언어를 저장하지 못했습니다.",
+                        );
+                        MessageBoxW(WIN.get(), wide(message).as_ptr(), wide("ElevenRust").as_ptr(), MB_OK | MB_ICONWARNING);
+                    }
                     InvalidateRect(BAR.load(Relaxed) as HWND, null(), 0);
                 })
             }));

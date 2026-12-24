@@ -25,6 +25,7 @@ mod handlers;
 mod home;
 use handlers::*;
 mod audio;
+mod language_feedback;
 mod sound_slider;
 mod bt;
 mod default_apps;
