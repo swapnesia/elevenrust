@@ -54,6 +54,54 @@ pub(super) fn fly_px(v: i32) -> i32 {
     ((v as f32 * FLY_SCALE.get()) as i32).max(1)
 }
 
+pub(super) fn overflow_cell(slot: usize, cols: usize) -> RECT {
+    let cols = cols.max(1);
+    let span = fly_px(FCELL);
+    let left = fly_px(8) + (slot % cols) as i32 * span;
+    let top = fly_px(8) + (slot / cols) as i32 * span;
+    RECT { left, top, right: left + span, bottom: top + span }
+}
+
+fn overflow_slot_at(x: i32, y: i32, count: usize) -> Option<usize> {
+    let (x, y) = (x - fly_px(8), y - fly_px(8));
+    let cols = fly_cols(count);
+    let span = fly_px(FCELL);
+    if x < 0 || y < 0 || x >= span * cols as i32 { return None; }
+    let slot = (y / span) as usize * cols + (x / span) as usize;
+    (slot < count).then_some(slot)
+}
+
+#[test]
+fn overflow_tiles_use_their_existing_hits_and_icon_anchors() {
+    for scale in [0.5, 1.0, 1.5, 2.0, 3.0] {
+        FLY_SCALE.set(scale);
+        for count in [0, 1, 5, 6, 7, 15, 25] {
+            let cols = fly_cols(count);
+            for slot in 0..count {
+                let cell = overflow_cell(slot, cols);
+                let icon = crate::tray::overflow_icon_bounds(slot, cols);
+                assert!(icon.left >= cell.left && icon.right <= cell.right
+                    && icon.top >= cell.top && icon.bottom <= cell.bottom);
+                assert_eq!(overflow_slot_at(cell.left, cell.top, count), Some(slot));
+                assert_eq!(overflow_slot_at(cell.right - 1, cell.bottom - 1, count), Some(slot));
+            }
+            let empty = overflow_cell(count, cols);
+            assert_eq!(overflow_slot_at(empty.left, empty.top, count), None);
+            assert_eq!(overflow_slot_at(fly_px(8) - 1, fly_px(8), count), None);
+        }
+    }
+}
+
+unsafe fn paint_overflow_cell(dc: HDC, slot: usize, cols: usize, rail: Option<crate::rail_material::Material>, hot: bool) {
+    let cell = overflow_cell(slot, cols);
+    if let Some(m) = rail {
+        let shade = if hot { rail_state_color(m.tile, 1., 0., 0., false) } else { m.tile };
+        rail_face_scaled(dc, cell, shade, FLY_SCALE.get());
+    } else if hot {
+        fill(dc, cell, pal().hover, fly_px(6));
+    }
+}
+
 pub(super) fn fly_size() -> (usize, i32, i32) {
     let width = barmon::width() - sc(16) - if vert() { bar_h() } else { 0 };
     fit_fly(over_idx().len(), width, unsafe { pop_room() }, display_scale())
@@ -243,14 +291,8 @@ pub(super) unsafe extern "system" fn fly_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
         fly_refresh();
     }
     let cell_at = |lp: LPARAM| -> i32 {
-        let (x, y) = ((lp & 0xffff) as i16 as i32 - fly_px(8), ((lp >> 16) & 0xffff) as i16 as i32 - fly_px(8));
-        let n = over_idx().len();
-        let cols = fly_cols(n);
-        if x < 0 || y < 0 || x >= fly_px(FCELL) * cols as i32 {
-            return -1;
-        }
-        let i = (y / fly_px(FCELL)) * cols as i32 + x / fly_px(FCELL);
-        if i < n as i32 { i } else { -1 }
+        let (x, y) = (lp as i16 as i32, (lp >> 16) as i16 as i32);
+        overflow_slot_at(x, y, over_idx().len()).map_or(-1, |slot| slot as i32)
     };
     match msg {
         WM_PAINT => {
@@ -261,8 +303,10 @@ pub(super) unsafe extern "system" fn fly_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
             // drawn off screen first: painting every animation frame straight to the window flickered (#199)
             let (dc, bmp) = (CreateCompatibleDC(wdc), CreateCompatibleBitmap(wdc, r.right, r.bottom));
             let screen_bmp = SelectObject(dc, bmp);
-            fill(dc, r, pal().line, fly_px(12));
-            fill(dc, RECT { left: 1, top: 1, right: r.right - 1, bottom: r.bottom - 1 }, pal().bg, fly_px(12));
+            let rail = native_rail();
+            fill(dc, r, rail.map_or(pal().line, |m| m.edge), fly_px(12));
+            fill(dc, RECT { left: 1, top: 1, right: r.right - 1, bottom: r.bottom - 1 },
+                rail.map_or(pal().bg, |m| m.paper), fly_px(12));
             let over = over_idx();
             let cols = fly_cols(over.len());
             let f = hint_font(fly_px(12));
@@ -271,11 +315,9 @@ pub(super) unsafe extern "system" fn fly_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
             let mut tip = String::new();
             TAPPS.with_borrow(|t| {
                 for (n, ti) in over.iter().map(|&i| &t[i]).enumerate() {
-                    let (x, y) = (fly_px(8) + (n % cols) as i32 * fly_px(FCELL), fly_px(8) + (n / cols) as i32 * fly_px(FCELL));
-                    if FHOT.get() == n as i32 {
-                        fill(dc, RECT { left: x, top: y, right: x + fly_px(FCELL), bottom: y + fly_px(FCELL) }, pal().hover, fly_px(6));
-                        tip = ti.tip.clone();
-                    }
+                    let hot = FHOT.get() == n as i32;
+                    paint_overflow_cell(dc, n, cols, rail, hot);
+                    if hot { tip = ti.tip.clone(); }
                     if !ti.icon.is_null() {
                         // 16 logical px, the small-icon size apps make theirs for: any other size gets resampled and blurs
                         let r = tray::overflow_icon_bounds(n, cols);
@@ -307,7 +349,8 @@ pub(super) unsafe extern "system" fn fly_proc(hwnd: HWND, msg: u32, wp: WPARAM, 
         WM_MOUSEMOVE => {
             let mut tme = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
             TrackMouseEvent(&mut tme);
-            if FHOT.replace(cell_at(lp)) != cell_at(lp) {
+            let hot = cell_at(lp);
+            if FHOT.replace(hot) != hot {
                 InvalidateRect(hwnd, null(), 0);
             }
             0

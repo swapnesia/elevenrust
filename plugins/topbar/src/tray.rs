@@ -429,8 +429,9 @@ pub(super) fn main_icon_bounds(client: RECT, along: i32) -> RECT {
 
 pub(super) fn overflow_icon_bounds(slot: usize, cols: usize) -> RECT {
     let size = fly_px(tray_px());
-    let left = fly_px(8) + (slot % cols) as i32 * fly_px(FCELL) + fly_px(19) - size / 2;
-    let top = fly_px(8) + (slot / cols) as i32 * fly_px(FCELL) + fly_px(18) - size / 2;
+    let cell = crate::popups::overflow_cell(slot, cols);
+    let left = cell.left + fly_px(19) - size / 2;
+    let top = cell.top + fly_px(18) - size / 2;
     RECT { left, top, right: left + size, bottom: top + size }
 }
 

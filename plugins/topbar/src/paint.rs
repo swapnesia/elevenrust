@@ -250,7 +250,7 @@ pub(super) unsafe fn count_badge(dc: HDC, x: i32, y: i32, size: i32, label: &str
 
 /// Draw the ellipsis as three dots so it does not depend on an installed icon font.
 pub(super) unsafe fn paint_more(dc: HDC, hot: i32, r: RECT) {
-    glow(dc, MORE_APPS, hot == MORE_APPS, r, pal().bg, pal().hover, sc(8));
+    rail_control(dc, native_rail(), MORE_APPS, hot == MORE_APPS, r);
     let size = ((r.right - r.left).min(r.bottom - r.top) / 7).min(sc(3));
     if size <= 0 { return; }
     let x = (r.left + r.right - size) / 2;
@@ -272,6 +272,7 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     let cx = (lft + rgt) / 2;
     let left = i18n::style::side() == i18n::style::Side::Left;
     let hot = HOT.get();
+    let start_open = rail.is_some() && fly::is_open(fly::Kind::Start);
     let active_bg = mix(pal().active, pal().accent, 0.12);
     let cell = |y: i32, len: i32| RECT { left: lft, top: y, right: rgt, bottom: y + len };
 
@@ -286,8 +287,8 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
             let mid = y + l.bw / 2;
             let act = b.wins.contains(&fg);
             let att = !act && flash_phase() && flashing_in(&b.wins); // flashing: blinks until it is activated (#129)
-            let (th, ta, tp) = (hv(i as i32, hot == i as i32), hv(2000 + i as i32, act), press_t(i as i32));
-            if let Some(m) = rail.filter(|_| i > 0) {
+            let (th, ta, tp) = (hv(i as i32, hot == i as i32 || i == 0 && start_open), hv(2000 + i as i32, act), press_t(i as i32));
+            if let Some(m) = rail {
                 rail_app_state(dc, r, m, th, ta, tp, att);
             } else {
                 if th > 0.01 || ta > 0.01 || tp > 0.0 {
@@ -326,8 +327,9 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
 
     let has_chevron = tray::chevron_shown();
     if has_chevron {
-        glow(dc, TAPP, hot == TAPP, cell(l.apps.0, sc(24)), pal().bg, pal().hover, sc(8));
-        let turn = hv(TF_KEY, IsWindowVisible(TRAYFLY.get()) != 0);
+        let open_tf = IsWindowVisible(TRAYFLY.get()) != 0;
+        rail_control(dc, rail, TAPP, hot == TAPP || (rail.is_some() && open_tf), cell(l.apps.0, sc(24)));
+        let turn = hv(TF_KEY, open_tf);
         chevron(dc, cx, l.apps.0 + sc(12), icon_sc(5), if left { 90.0 } else { 270.0 } + 180.0 * turn, mix(pal().text, pal().accent, turn));
     }
     SelectObject(dc, f_txt);
@@ -336,7 +338,7 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
         for (k, &ix) in bar.iter().enumerate() {
             let (id, ti) = (k + 1, &t[ix]);
             let y = l.apps.0 + tray::tray_slot(k, has_chevron) as i32 * sc(24);
-            glow(dc, TAPP + id as i32, hot == TAPP + id as i32, cell(y, sc(24)), pal().bg, pal().hover, sc(8));
+            rail_control(dc, rail, TAPP + id as i32, hot == TAPP + id as i32, cell(y, sc(24)));
             if !ti.icon.is_null() && (!tray_flashing(ix) || flash_phase()) {
                 let r = tray::main_icon_bounds(cr, y);
                 let size = r.right - r.left;
@@ -347,12 +349,17 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
 
     paint_power(dc, &l, hot, f_glyph, cell);
     if lang_slot() > 0 {
-        glow(dc, LANG, hot == LANG, cell(l.sys.0, sc(lang_slot())), pal().bg, pal().hover, sc(8));
+        rail_control(dc, rail, LANG, hot == LANG, cell(l.sys.0, sc(lang_slot())));
     }
-    let grp = cell(l.sys.0 + sc(lang_slot() + 2), l.sys.1 - l.sys.0 - sc(lang_slot() + 2));
+    let (quick_at, quick_width) = quick_slot(&l);
+    let grp = cell(quick_at, quick_width);
     let (tg, pg) = (hv(SYS_GRP, matches!(hot, WIFI_I | VOL_I | BAT_I | DEV_I) || fly::is_open(fly::Kind::Quick)), press_t(WIFI_I).max(press_t(VOL_I)).max(press_t(BAT_I)));
     if tg > 0.01 || pg > 0.0 {
-        fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
+        if let Some(m) = rail {
+            rail_face(dc, grp, rail_state_color(m.group, tg, 0., pg, false));
+        } else {
+            fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
+        }
     }
     SelectObject(dc, f_bold);
     if lang_slot() > 0 {
@@ -379,11 +386,11 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     }
 
     let nb = cell(bell_left(l.clock.0), sc(BELL_W));
-    glow(dc, BELL, hot == BELL || fly::is_open(fly::Kind::Notifications), nb, pal().bg, pal().hover, sc(8));
+    rail_control(dc, rail, BELL, hot == BELL || fly::is_open(fly::Kind::Notifications), nb);
     SelectObject(dc, f_glyph);
     notif::bell(dc, nb, sc(17), pal().text);
     let cb = cell(l.clock.0, l.clock.1 - l.clock.0);
-    glow(dc, CLOCK, hot == CLOCK || fly::is_open(fly::Kind::Cal) && !fly::month_only(), cb, pal().bg, pal().hover, sc(8));
+    rail_control(dc, rail, CLOCK, hot == CLOCK || fly::is_open(fly::Kind::Cal) && !fly::month_only(), cb);
     let (tm, dt) = clock_texts();
     let mid = (cb.top + cb.bottom) / 2;
     SelectObject(dc, f_bold);
@@ -444,20 +451,44 @@ pub(super) unsafe fn rail_base(dc: HDC, cr: RECT, m: crate::rail_material::Mater
 }
 
 pub(super) unsafe fn rail_face(dc: HDC, r: RECT, color: u32) {
-    let [left, top, right, bottom] = crate::rail_material::face([r.left, r.top, r.right, r.bottom], display_scale());
-    fill(dc, RECT { left, top, right, bottom }, color, sc(12));
+    rail_face_scaled(dc, r, color, display_scale());
+}
+
+/// The tray popup can shrink to fit its monitor, so its optical insets use
+/// the popup's scale, not the scale of the panel that opened it.
+pub(super) unsafe fn rail_face_scaled(dc: HDC, r: RECT, color: u32, scale: f32) {
+    let [left, top, right, bottom] = crate::rail_material::face([r.left, r.top, r.right, r.bottom], scale);
+    fill(dc, RECT { left, top, right, bottom }, color, (12.0 * scale).round().max(1.0) as i32);
 }
 
 /// Every app state stays in the Explorer tile's inset. Keep the app's bitmap
 /// and running/attention marks independent from this surface.
 pub(super) unsafe fn rail_app_state(dc: HDC, r: RECT, rail: crate::rail_material::Material,
     hover: f32, active: f32, press: f32, attention: bool) {
-    if hover <= 0.01 && active <= 0.01 && press == 0.0 && !attention { return; }
+    if hover > 0.01 || active > 0.01 || press > 0.0 || attention {
+        rail_face(dc, r, rail_state_color(rail.tile, hover, active, press, attention));
+    }
+}
+
+pub(super) fn rail_state_color(base: u32, hover: f32, active: f32, press: f32, attention: bool) -> u32 {
     let p = pal();
     let focused = mix(p.active, p.accent, 0.12);
     let pressed = mix(p.active, p.accent, 0.35);
-    let color = mix(mix(mix(rail.tile, p.hover, hover * 0.65), focused, active * 0.70), pressed, press * 0.85);
-    rail_face(dc, r, if attention { mix(color, p.accent, 0.40) } else { color });
+    let color = mix(mix(mix(base, p.hover, hover * 0.65), focused, active * 0.70), pressed, press * 0.85);
+    if attention { mix(color, p.accent, 0.40) } else { color }
+}
+
+pub(super) unsafe fn rail_control(dc: HDC, rail: Option<crate::rail_material::Material>, key: i32, hot: bool, r: RECT) {
+    if let Some(m) = rail {
+        rail_app_state(dc, r, m, hv(key, hot), 0., press_t(key), false);
+    } else {
+        glow(dc, key, hot, r, pal().bg, pal().hover, sc(8));
+    }
+}
+
+fn quick_slot(l: &Layout) -> (i32, i32) {
+    let at = l.sys.0 + sc(lang_slot() + 2);
+    (at, l.sys.1 - at)
 }
 
 /// Resting surfaces must be captured in the background alpha mask, not painted over it:
@@ -486,9 +517,18 @@ unsafe fn rail_rest(dc: HDC, cr: RECT, l: &Layout, rail: crate::rail_material::M
     }
     if let Some((at, len)) = l.more { rail_face(dc, cell(at, len), rail.tile); }
     RestoreDC(dc, saved);
-    let status_at = l.sys.0 + sc(lang_slot());
-    rail_face(dc, cell(status_at, l.sys.1-status_at), rail.group);
-    rail_face(dc, cell(l.power.0, l.power.1-l.power.0), rail.group);
+    // These are the same slots already assigned to the right-hand controls.
+    // Include them before the background snapshot so idle tiles fade with the bar.
+    let tray_width = sc(24).max(1);
+    for at in (l.apps.0..l.apps.1).step_by(tray_width as usize) {
+        rail_face(dc, cell(at, tray_width), rail.tile);
+    }
+    if lang_slot() > 0 { rail_face(dc, cell(l.sys.0, sc(lang_slot())), rail.tile); }
+    let (quick_at, quick_width) = quick_slot(l);
+    rail_face(dc, cell(quick_at, quick_width), rail.group);
+    for (i, _) in power_keys().iter().enumerate() {
+        rail_face(dc, cell(l.power.0 + i as i32 * sc(32), sc(32)), rail.tile);
+    }
     rail_face(dc, cell(bell_left(l.clock.0), sc(BELL_W)), rail.tile);
     rail_face(dc, cell(l.clock.0, l.clock.1-l.clock.0), rail.tile);
 }
@@ -744,6 +784,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     // a button being dragged follows the pointer (drawn last, on top); the others glide to their slots
     let dragging = BUTTON_DRAG.with_borrow(|d| d.as_ref().filter(|d| d.moved).map(|d| (d.button.clone(), d.cur_x - d.grab)));
     let hot = if dragging.is_some() { -1 } else { HOT.get() };
+    let start_open = rail.is_some() && fly::is_open(fly::Kind::Start);
     let active_bg = mix(pal().active, pal().accent, 0.12); // the focused app's button: a hint of the accent, not plain grey
 
     let saved = SaveDC(dc);
@@ -775,8 +816,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             let labeled = show_labels() && i > 0 && !b.wins.is_empty() && bw > l.bw + sc(16);
             let act = b.wins.contains(&fg);
             let att = !act && flash_phase() && flashing_in(&b.wins); // flashing: blinks until it is activated (#129)
-            let (th, ta, tp) = (if lifted { 1.0 } else { hv(i as i32, hot == i as i32) }, hv(2000 + i as i32, act), press_t(i as i32));
-            if let Some(m) = rail.filter(|_| i > 0) {
+            let (th, ta, tp) = (if lifted { 1.0 } else { hv(i as i32, hot == i as i32 || i == 0 && start_open) }, hv(2000 + i as i32, act), press_t(i as i32));
+            if let Some(m) = rail {
                 rail_app_state(dc, r, m, th, ta, tp, att);
             } else {
                 if th > 0.01 || ta > 0.01 || tp > 0.0 {
@@ -840,9 +881,9 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     // tray apps
     let has_chevron = tray::chevron_shown();
     if has_chevron {
-        glow(dc, TAPP, hot == TAPP, cell(l.apps.0, sc(24)), pal().bg, pal().hover, sc(8));
-        SelectObject(dc, f_glyph);
         let open_tf = IsWindowVisible(TRAYFLY.get()) != 0;
+        rail_control(dc, rail, TAPP, hot == TAPP || (rail.is_some() && open_tf), cell(l.apps.0, sc(24)));
+        SelectObject(dc, f_glyph);
         let turn = hv(TF_KEY, open_tf); // the chevron turns over as the flyout opens, and back
         let cc = cell(l.apps.0, sc(24));
         chevron(dc, (cc.left + cc.right) / 2, mid, icon_sc(5), if at_top() { 180.0 } else { 0.0 } + 180.0 * turn, mix(pal().text, pal().accent, turn));
@@ -853,7 +894,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         for (k, &ix) in bar.iter().enumerate() {
             let (id, ti) = (k + 1, &t[ix]);
             let x = l.apps.0 + tray::tray_slot(k, has_chevron) as i32 * sc(24);
-            glow(dc, TAPP + id as i32, hot == TAPP + id as i32, cell(x, sc(24)), pal().bg, pal().hover, sc(8));
+            rail_control(dc, rail, TAPP + id as i32, hot == TAPP + id as i32, cell(x, sc(24)));
             if !ti.icon.is_null() && (!tray_flashing(ix) || flash_phase()) {
                 let r = tray::main_icon_bounds(cr, x);
                 let size = r.right - r.left;
@@ -868,12 +909,17 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     paint_power(dc, &l, hot, f_glyph, |s, len| RECT { left: s, top, right: s + len, bottom: bot });
     let tb = RECT { left: l.sys.0, top, right: l.sys.1, bottom: bot };
     if lang_slot() > 0 {
-        glow(dc, LANG, hot == LANG, cell(tb.left, sc(lang_slot())), pal().bg, pal().hover, sc(8));
+        rail_control(dc, rail, LANG, hot == LANG, cell(tb.left, sc(lang_slot())));
     }
-    let grp = RECT { left: tb.left + sc(lang_slot() + 2), top, right: tb.right, bottom: bot };
+    let (quick_at, quick_width) = quick_slot(&l);
+    let grp = cell(quick_at, quick_width);
     let (tg, pg) = (hv(SYS_GRP, matches!(hot, WIFI_I | VOL_I | BAT_I | DEV_I) || fly::is_open(fly::Kind::Quick)), press_t(WIFI_I).max(press_t(VOL_I)).max(press_t(BAT_I)));
     if tg > 0.01 || pg > 0.0 {
-        fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
+        if let Some(m) = rail {
+            rail_face(dc, grp, rail_state_color(m.group, tg, 0., pg, false));
+        } else {
+            fill(dc, grp, mix(mix(pal().bg, pal().hover, tg), pal().accent, 0.5 * pg), sc(8));
+        }
     }
     let x = tb.left + sc(lang_slot());
     SelectObject(dc, f_bold);
@@ -911,11 +957,11 @@ pub(super) unsafe fn paint(hwnd: HWND) {
 
     // time (semibold) over the date (dimmed); the cell is as wide as the wider line, so both get the same air
     let nb = cell(bell_left(l.clock.0), sc(BELL_W));
-    glow(dc, BELL, hot == BELL || fly::is_open(fly::Kind::Notifications), nb, pal().bg, pal().hover, sc(8));
+    rail_control(dc, rail, BELL, hot == BELL || fly::is_open(fly::Kind::Notifications), nb);
     SelectObject(dc, f_glyph);
     notif::bell(dc, nb, sc(17), pal().text);
     let cb = cell(l.clock.0, l.clock.1 - l.clock.0);
-    glow(dc, CLOCK, hot == CLOCK || fly::is_open(fly::Kind::Cal) && !fly::month_only(), cb, pal().bg, pal().hover, sc(8));
+    rail_control(dc, rail, CLOCK, hot == CLOCK || fly::is_open(fly::Kind::Cal) && !fly::month_only(), cb);
     let (tm, dt) = clock_texts();
     draw_rail_clock(dc, cb, rail.is_some(), &tm, &dt, f_bold, f_small);
     }

@@ -326,12 +326,17 @@ pub(super) unsafe fn paint_power(dc: HDC, l: &Layout, hot: i32, f_glyph: HFONT, 
         SelectObject(dc, f_glyph);
         return;
     }
-    // The ElevenRust pill was painted as part of the background so it follows the opacity slider.
-    if native_rail().is_none() { fill(dc, pill, mix(pal().bg, pal().hover, 0.6), sc(8)); }
+    // Modern power cells are painted with the resting rail before the opacity snapshot.
+    let rail = native_rail();
+    if rail.is_none() { fill(dc, pill, mix(pal().bg, pal().hover, 0.6), sc(8)); }
     SelectObject(dc, button_font);
     for (i, &k) in power_keys().iter().enumerate() {
         let rc = cell(l.power.0 + i as i32 * sc(32), sc(32));
-        glow(dc, k, hot == k, rc, mix(pal().bg, pal().hover, 0.6), mix(pal().hover, pal().accent, 0.35), sc(8));
+        if let Some(m) = rail {
+            rail_app_state(dc, rc, m, hv(k, hot == k), 0., press_t(k), false);
+        } else {
+            glow(dc, k, hot == k, rc, mix(pal().bg, pal().hover, 0.6), mix(pal().hover, pal().accent, 0.35), sc(8));
+        }
         text(dc, match k { POW_R => "\u{E777}", POW_S => "\u{E7E8}", POW_H => hibernate_glyph(), _ => "\u{E765}" }, rc, pal().text, DT_CENTER);
     }
     SelectObject(dc, f_glyph);
@@ -382,6 +387,7 @@ unsafe fn navigation_font(cell: RECT, fallback: HFONT) -> HFONT {
 
 /// The gear, Search, Task View and Recycle Bin; `cell(start, len)` is a button's rectangle along the bar.
 pub(super) unsafe fn paint_lead(dc: HDC, l: &Layout, hot: i32, f_glyph: HFONT, cell: impl Fn(i32, i32) -> RECT) {
+    let rail = native_rail();
     let all = [
         (GEAR, (opt(Opt::NoGear) == 0).then_some(l.gear_x), sc(GEAR_X.1), "\u{E713}"),
         (SEARCH, l.lead_pos(SEARCH), l.bw, "\u{E721}"),
@@ -395,7 +401,11 @@ pub(super) unsafe fn paint_lead(dc: HDC, l: &Layout, hot: i32, f_glyph: HFONT, c
         SelectObject(dc, navigation_font(icon_cell, f_glyph));
         if slots > 1 {
             let rc = cell(at, slots * (l.bw + l.gap) - l.gap);
-            glow(dc, k, hot == k, rc, mix(pal().bg, pal().hover, 0.7), pal().hover, sc(16));
+            if let Some(m) = rail {
+                rail_app_state(dc, rc, m, hv(k, hot == k), 0., press_t(k), false);
+            } else {
+                glow(dc, k, hot == k, rc, mix(pal().bg, pal().hover, 0.7), pal().hover, sc(16));
+            }
             text(dc, glyph, icon_cell, pal().dim, DT_CENTER);
             SelectObject(dc, bar_fonts()[0]);
             let at = RECT { left: rc.left + sc(38), right: rc.right - sc(8), ..rc };
@@ -406,7 +416,7 @@ pub(super) unsafe fn paint_lead(dc: HDC, l: &Layout, hot: i32, f_glyph: HFONT, c
             SelectObject(dc, f_glyph);
             continue;
         }
-        glow(dc, k, hot == k, icon_cell, pal().bg, pal().hover, sc(8));
+        rail_control(dc, rail, k, hot == k, icon_cell);
         text(dc, glyph, icon_cell, if hot == k { pal().text } else { mix(pal().dim, pal().text, 0.5) }, DT_CENTER);
         SelectObject(dc, f_glyph);
     }

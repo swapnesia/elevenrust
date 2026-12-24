@@ -657,11 +657,18 @@ unsafe fn paint(hwnd: HWND) {
     let (side, kept) = right(hwnd);
     let row = slots(cr.right, &list, side.width());
     let overflow_rect = row.more.map(|(x, w)| RECT { left: x, top, right: x + w, bottom: bot });
+    let tray_cell = |k: usize| {
+        let left = side.tray_x(cr.right, k);
+        RECT { left, top, right: left + side.cell, bottom: bot }
+    };
     if let Some(m) = rail {
         for &(x, w) in &row.visible {
             rail_face(dc, RECT { left:x, top, right:x+w, bottom:bot }, m.tile);
         }
         if let Some(r) = overflow_rect { rail_face(dc, r, m.tile); }
+        if side.tray {
+            for k in 0..=kept.len() { rail_face(dc, tray_cell(k), m.tile); }
+        }
         if side.clock {
             rail_face(dc, RECT { left:cr.right-side.clock_w, top, right:cr.right-sc(6), bottom:bot }, m.tile);
         }
@@ -675,7 +682,7 @@ unsafe fn paint(hwnd: HWND) {
             let labeled = crate::uncombine() && i > 0 && !away && !b.wins.is_empty() && bw > sc(60);
             let act = !away && b.wins.contains(&fg);
             let att = !act && flash_phase() && flashing_in(&b.wins);
-            if let Some(m) = rail.filter(|_| i > 0) {
+            if let Some(m) = rail {
                 rail_app_state(dc, r, m, u8::from(hot == i as i32) as f32, u8::from(act) as f32, 0., att);
             } else if att {
                 fill(dc, r, mix(pal().bg, pal().accent, 0.4), sc(8));
@@ -719,20 +726,23 @@ unsafe fn paint(hwnd: HWND) {
 
     if let Some(r) = overflow_rect { crate::paint::paint_more(dc, hot, r); }
     if side.tray {
-        let cell = |k: usize| {
-            let left = side.tray_x(cr.right, k);
-            RECT { left, top, right: left + side.cell, bottom: bot }
-        };
         if hot == CHEV {
-            fill(dc, cell(0), pal().hover, sc(8));
+            if let Some(m) = rail { rail_app_state(dc, tray_cell(0), m, 1., 0., 0., false); }
+            else { fill(dc, tray_cell(0), pal().hover, sc(8)); }
         }
-        text(dc, if at_top() { "⌄" } else { "⌃" }, cell(0), pal().dim, DT_CENTER);
+        let rc = tray_cell(0);
+        if rail.is_some() {
+            chevron(dc, (rc.left + rc.right) / 2, mid, icon_sc(5), if at_top() { 180. } else { 0. }, pal().text);
+        } else {
+            text(dc, if at_top() { "⌄" } else { "⌃" }, rc, pal().dim, DT_CENTER);
+        }
         let size = sc(crate::tray::tray_px());
         TAPPS.with_borrow(|t| {
             for (k, &i) in kept.iter().enumerate() {
                 let Some(app) = t.get(i) else { continue };
                 if hot == TAPP + k as i32 {
-                    fill(dc, cell(k + 1), pal().hover, sc(8));
+                    if let Some(m) = rail { rail_app_state(dc, tray_cell(k + 1), m, 1., 0., 0., false); }
+                    else { fill(dc, tray_cell(k + 1), pal().hover, sc(8)); }
                 }
                 let bounds = tray_icon_bounds(cr, &side, k, size);
                 icon_contrast::draw(dc, bounds.left, bounds.top, app.icon, size);
@@ -743,7 +753,8 @@ unsafe fn paint(hwnd: HWND) {
     if side.clock {
         let cb = RECT { left: cr.right - side.clock_w, top, right: cr.right - sc(6), bottom: bot };
         if hot == CLOCK {
-            fill(dc, cb, pal().hover, sc(8));
+            if let Some(m) = rail { rail_app_state(dc, cb, m, 1., 0., 0., false); }
+            else { fill(dc, cb, pal().hover, sc(8)); }
         }
         let (tm, dt) = clock_texts();
         draw_rail_clock(dc, cb, rail.is_some(), &tm, &dt, f_bold, f_small);
