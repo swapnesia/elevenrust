@@ -33,6 +33,12 @@ These images are **approved design concepts**, not captures of the running Rust 
 
 [Setup, recovery, shortcuts and photo viewer](docs/showcase/setup.png) · [See all six wallpapers](docs/showcase/wallpapers.png)
 
+### Native notification render
+
+![ElevenRust notification rendered from the native Rust and Win32 code with test data](docs/showcase/native-toast.png)
+
+Rendered off-screen with test data. This shows the native card, not its placement over a live desktop.
+
 ## Preview and recovery
 
 **Source preview:** no public installer is currently available. Follow [GitHub Releases](https://github.com/swapnesia/elevenrust/releases) for published packages.
@@ -42,6 +48,10 @@ These images are **approved design concepts**, not captures of the running Rust 
 - The preview is unsigned. **Do not disable Windows protection to run it.** Check the SHA‑256 supplied with the exact file, and do not run an unverified copy.
 
 [Build and verification details](docs/showcase/validation.md) · [Release checklist](docs/release-process.md)
+
+### Check for a new installer
+
+**Check again** (F5) in Setup checks ElevenRust Releases, verifies a newer signed x64 installer and saves it without running it. The current source preview has no release key configured, so the button reports that downloads are not available yet. It never switches to the upstream WinRust channel.
 
 ## Feedback
 

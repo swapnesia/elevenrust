@@ -133,7 +133,7 @@ pub(crate) const ID_CANCEL: usize = 3;
 pub(crate) const ID_SWITCH: usize = 4;
 pub(crate) const ID_GEAR: usize = 5;
 pub(crate) const ID_LANG: usize = 6;
-pub(crate) const ID_UPDATE: usize = 9; // "update available" link at the bottom of the step list
+pub(crate) const ID_UPDATE: usize = 9; // manual signed-release download, never an install action
 const ID_BACK: usize = 10;
 const ID_RECOMMENDED: usize = 11;
 const ID_CUSTOM: usize = 12;
@@ -351,9 +351,9 @@ pub(crate) fn switch_box(w: f32) -> Box4 {
     [d[2] - 24.0 - 16.0 - 40.0, mid - 12.0, d[2] - 24.0 - 16.0, mid + 12.0]
 }
 
-/// "Update available: v0.6.0" at the bottom of the step list.
+/// Manual recheck at the bottom of the step list.
 pub(crate) fn update_box(_w: f32) -> Box4 {
-    [20.0, WIN_H - 78.0, SIDE_W - 12.0, WIN_H - 56.0]
+    [19.0, WIN_H - 91.0, SIDE_W - 17.0, WIN_H - 55.0]
 }
 
 /// The language drop-down at the right end of the header, and one item of its list.
@@ -554,10 +554,13 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         let fg = if cur { TEXT } else if done { lerp(TEXT, DIM, 0.3) } else { DIM };
         ui.text(label, [56.0, y, SIDE_W - 8.0, y + 38.0], 13.5, if cur { 600 } else { 400 }, fg, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
-    if let Some(v) = update::NEWER.lock().unwrap().clone() {
-        let t = tf!("Новая версия {} ›", "New version {} ›", ja: "新しいバージョン {} ›", pt: "Nova versão {} ›", zh: "新版本 {} ›", es: "Nueva versión {} ›", de: "Neue Version {} ›", fr: "Nouvelle version {} ›", tr: "Yeni sürüm {} kapıda ›", tw: "新版本 {} ›", v);
-        ui.text(&t, update_box(w), 12.0, 600, if hot(ID_UPDATE) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-    }
+    let downloading = DOWNLOAD_BUSY.load(Relaxed);
+    let check_text = if downloading {
+        t!("Проверяем…", "Checking…", ja: "確認中…", pt: "Verificando…", zh: "正在检查…", es: "Comprobando…", de: "Wird geprüft…", fr: "Vérification…", tr: "Denetleniyor…", tw: "正在檢查…", ko: "확인 중…")
+    } else {
+        t!("Перепроверить", "Check again", ja: "再確認", pt: "Verificar de novo", zh: "重新检查", es: "Comprobar de nuevo", de: "Erneut prüfen", fr: "Vérifier à nouveau", tr: "Yeniden denetle", tw: "重新檢查", ko: "다시 확인")
+    };
+    button(&ui, update_box(w), check_text, if downloading || BUSY.load(Relaxed) { 3 } else { 1 }, hot(ID_UPDATE) && !downloading);
     ui.text(update::current(), [20.0, WIN_H - 48.0, SIDE_W - 12.0, WIN_H - 24.0], 12.0, 400, lerp(DIM, SIDE, 0.25), DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     ui.shape([SIDE_W, FOOT_Y, w, FOOT_Y + hair], 0.0, argb(BORDER, 255));
 
@@ -953,7 +956,7 @@ pub(crate) unsafe fn hit(hwnd: HWND, lp: isize) -> Option<usize> {
     if inside(lang_box(w)) {
         return Some(ID_LANG);
     }
-    if update::NEWER.lock().unwrap().is_some() && inside(update_box(w)) {
+    if !DOWNLOAD_BUSY.load(Relaxed) && inside(update_box(w)) {
         return Some(ID_UPDATE);
     }
     let n_inst = rows().any(|i| INSTALLED[i].load(Relaxed));
@@ -1230,9 +1233,7 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             HOVER.set(None);
             repaint();
         }
-        (_, ID_UPDATE) => {
-            let _ = Command::new("explorer.exe").arg(format!("{}/latest", update::BASE)).spawn();
-        }
+        (_, ID_UPDATE) => start_release_download(hwnd),
         (_, ID_SHORTCUTS) => {
             let _ = winrust_common::shortcuts::open_tool(None);
         }
@@ -1572,6 +1573,61 @@ pub(crate) fn lang_changed(hwnd: HWND, written: bool) {
     unsafe { InvalidateRect(hwnd, null(), 0) };
 }
 
+const WM_DOWNLOAD_DONE: u32 = WM_APP + 10;
+static DOWNLOAD_BUSY: AtomicBool = AtomicBool::new(false);
+type DownloadOutcome = Result<Option<update::SavedRelease>, update::DownloadError>;
+static DOWNLOAD_OUTCOME: Mutex<Option<DownloadOutcome>> = Mutex::new(None);
+
+unsafe fn start_release_download(hwnd: HWND) {
+    if BUSY.load(Relaxed) || DOWNLOAD_BUSY.swap(true, Relaxed) { return; }
+    HOVER.set(None);
+    InvalidateRect(hwnd, null(), 0);
+    let window = hwnd as isize;
+    if let Err(e) = thread::Builder::new().name("elevenrust-download".into()).spawn(move || {
+        *DOWNLOAD_OUTCOME.lock().unwrap() = Some(update::download_release());
+        unsafe { PostMessageW(window as HWND, WM_DOWNLOAD_DONE, 0, 0); }
+    }) {
+        *DOWNLOAD_OUTCOME.lock().unwrap() = Some(Err(update::DownloadError::Failure(e.to_string())));
+        finish_release_download(hwnd);
+    }
+}
+
+unsafe fn finish_release_download(hwnd: HWND) {
+    let result = DOWNLOAD_OUTCOME.lock().unwrap().take();
+    DOWNLOAD_BUSY.store(false, Relaxed);
+    InvalidateRect(hwnd, null(), 0);
+    let Some(result) = result else { return };
+    let (text, flags) = match result {
+        Ok(Some(update::SavedRelease { version, path, reused: true })) => (
+            tf!("Подписанная версия {version} уже скачана. Более новой нет.\n\nСохранённый файл:\n{}",
+                "Signed version {version} has already been downloaded. No newer release is available.\n\nSaved file:\n{}", path.display()),
+            MB_ICONINFORMATION,
+        ),
+        Ok(Some(update::SavedRelease { version, path, reused: false })) => (
+            tf!("Установщик {version} скачан и проверен. Ничего не запущено и не установлено.\n\nФайл для проверки в виртуальной машине:\n{}",
+                "Installer {version} was downloaded and verified. Nothing was run or installed.\n\nFile for testing in a virtual machine:\n{}", path.display()),
+            MB_ICONINFORMATION,
+        ),
+        Ok(None) => (
+            t!("Более новой подписанной версии нет.", "No newer signed release is available.", ja: "新しい署名済みリリースはありません。", pt: "Não há versão assinada mais recente.", zh: "没有更新的已签名版本。", tw: "沒有更新的已簽署版本。").into(),
+            MB_ICONINFORMATION,
+        ),
+        Err(update::DownloadError::Unconfigured) => (
+            t!("Канал пока недоступен: в этой сборке нет ключа подписи ElevenRust. Ничего не скачано.",
+                "The download channel is not available yet. This build has no ElevenRust signing key pinned. Nothing was downloaded.",
+                ja: "このビルドには ElevenRust の公開鍵がありません。ダウンロードされていません。", pt: "Esta versão ainda não tem a chave pública do ElevenRust. Nada foi baixado.", zh: "此版本尚未配置 ElevenRust 签名公钥。未下载任何文件。", tw: "此版本尚未設定 ElevenRust 簽署公鑰。未下載任何檔案。").into(),
+            MB_ICONINFORMATION,
+        ),
+        Err(update::DownloadError::Failure(detail)) => (
+            tf!("Не удалось сохранить проверенный установщик. Ничего не запущено.\n\n{detail}",
+                "Could not save a verified installer. Nothing was run.\n\n{detail}"),
+            MB_ICONWARNING,
+        ),
+    };
+    let title = wide(t!("Загрузка ElevenRust", "ElevenRust download", ja: "ElevenRust ダウンロード", pt: "Download do ElevenRust", zh: "下载 ElevenRust", tw: "下載 ElevenRust"));
+    MessageBoxW(hwnd, wide(&text).as_ptr(), title.as_ptr(), MB_OK | flags);
+}
+
 pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => paint(hwnd),
@@ -1621,6 +1677,8 @@ pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             VK_RETURN | VK_SPACE => close_dialog(hwnd, DIALOG_FOCUS.get() == ID_OK),
             _ => {}
         },
+        WM_KEYDOWN if wp as u16 == VK_F5 && (lp & (1 << 30)) == 0 && SETTINGS.get().is_none() => start_release_download(hwnd),
+        WM_DOWNLOAD_DONE => finish_release_download(hwnd),
         WM_LANG_DONE => lang_changed(hwnd, wp != 0),
         WM_DONE => finished(hwnd),
         WM_TIMER if wp == 1 => {

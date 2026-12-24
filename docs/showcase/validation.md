@@ -4,7 +4,7 @@
 
 | Evidence / Проверка | Result / Результат |
 | --- | --- |
-| Source / Исходный коммит | `6be503a492a278011141df7aa4c4e974f9ee96e6` |
+| Original local design preview / Первая локальная сборка | `6be503a492a278011141df7aa4c4e974f9ee96e6` |
 | Preview asset / Файл | `ElevenRust-Desktop-x64-UI-Preview.exe`, 36,115,968 bytes |
 | Embedded components / Встроенные компоненты | 17 matched the local build outputs / 17 совпали с результатами сборки |
 | SHA-256 | `a30318095b1a10daf68539da0b06395847645520b972e9adb36b3821121cb4b2` |

@@ -6,6 +6,8 @@
 //! A running exe cannot be overwritten but can be renamed: the old one becomes `<name>.exe.old` (deleted on the next run)
 //! and the new one is used from the program's next start (sign-in, reboot, or when rs-shell restarts it).
 use crate::*;
+mod download;
+mod download_win;
 mod engine;
 mod manifest;
 mod swap;
@@ -15,7 +17,7 @@ use manifest::{marker_outdated, sha256_hex, ver};
 
 /// The owner's ed25519 public key (`winrust-sign keygen`). The private half never enters the repository.
 const KEY: &str = match option_env!("ELEVENRUST_UPDATE_PUBLIC_KEY") { Some(key) => key, None => "" };
-pub(crate) const BASE: &str = "https://github.com/swapnesia/elevenrust/releases";
+pub(crate) use download::{BASE, DownloadError};
 const TASK: &str = "WinRust-update";
 
 /// Process-wide lock so overlapping manual and scheduled runs never race on staging files.
@@ -70,13 +72,23 @@ fn targets(name: &str) -> Vec<PathBuf> {
 }
 
 /// curl.exe ships with Windows 10 1803+ and Windows 11 (schannel TLS, the system's certificates).
-/// shortcut: no proxy from the user's settings (the task runs as SYSTEM); switch to WinHTTP if someone needs one.
+/// The user-triggered download and the legacy updater share a bounded, HTTPS-only system curl transport.
 struct CurlTransport;
+
+impl CurlTransport {
+    fn fetch_bytes(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
+        download_win::get_bytes(url, limit)
+    }
+}
 
 impl ReleaseTransport for CurlTransport {
     fn fetch(&self, url: &str, dst: &Path) -> Result<(), String> {
-        let curl = PathBuf::from(env::var("SystemRoot").unwrap_or(r"C:\Windows".into())).join(r"System32\curl.exe");
-        run(&curl.to_string_lossy(), &["-fsSL", "--retry", "2", "--max-time", "600", "-o", &dst.to_string_lossy(), url])
+        use std::io::Write as _;
+        let limit = download::legacy_limit(url).ok_or("unexpected ElevenRust release asset URL")?;
+        let bytes = self.fetch_bytes(url, limit)?;
+        fs::OpenOptions::new().write(true).create_new(true).open(dst)
+            .and_then(|mut file| file.write_all(&bytes))
+            .map_err(|e| format!("{}: {e}", dst.display()))
     }
 }
 
@@ -128,7 +140,7 @@ pub(crate) fn autoupdate_apply() -> Result<String, String> {
 /// `autoupdate`: one check. Each file is on its own: a failed download leaves the others updated and itself as it was.
 /// Only the version explicitly approved by the user may override the scheduled update preference.
 pub(crate) fn autoupdate(approved: Option<&str>) -> Result<String, String> {
-    if KEY.is_empty() { return Err("ElevenRust signed update channel is not configured".into()); }
+    if !download::usable_key(KEY) { return Err("ElevenRust signed update channel is not configured".into()); }
     if approved.is_none() && !autoupdate_enabled() {
         return Ok(t!("автообновление отключено", "autoupdate: disabled", ja: "自動更新: 無効", pt: "autoupdate: desativado", zh: "自动更新：已禁用", tw: "自動更新：已停用").into());
     }
@@ -208,23 +220,38 @@ fn from_self(work: &Path) -> Result<String, String> {
     } else { Err(format!("{msg}; {}", errs.join("; "))) }
 }
 
-/// A newer signed release than this one, found by the installer window (None until found, or when up to date).
-pub(crate) static NEWER: Mutex<Option<String>> = Mutex::new(None);
-
 /// This build's version. Not the installed one: an old WinRust.exe then called itself new and hid the update (#311).
 pub(crate) fn current() -> &'static str {
     concat!("v", env!("CARGO_PKG_VERSION"))
 }
 
-/// Asks GitHub for the latest signed manifest (only to compare versions, nothing is installed); remembers a newer one in `NEWER`.
-pub(crate) fn look_for_update() -> Option<String> {
-    let r = probe().ok().flatten();
-    *NEWER.lock().unwrap() = r.clone();
-    r
+#[derive(Clone)]
+pub(crate) struct SavedRelease {
+    pub version: String,
+    pub path: PathBuf,
+    pub reused: bool,
+}
+
+static LAST_DOWNLOAD: Mutex<Option<SavedRelease>> = Mutex::new(None);
+
+/// The installer button downloads and verifies a newer complete package, never applies or executes it.
+/// The last saved version in this window's process is a floor only while its protected file still exists.
+pub(crate) fn download_release() -> Result<Option<SavedRelease>, DownloadError> {
+    let mut last = LAST_DOWNLOAD.lock().unwrap();
+    let cached = last.as_ref().filter(|saved| fs::symlink_metadata(&saved.path).is_ok_and(|m| m.is_file())).cloned();
+    let floor = cached.as_ref().map_or(current(), |saved| saved.version.as_str());
+    let transport = CurlTransport;
+    let Some(installer) = download::latest(floor, KEY, |url, max| transport.fetch_bytes(url, max))? else {
+        return Ok(cached.map(|saved| SavedRelease { reused: true, ..saved }));
+    };
+    let path = download_win::save(&installer).map_err(|e| DownloadError::Failure(e.to_string()))?;
+    let saved = SavedRelease { version: installer.version().into(), path, reused: false };
+    *last = Some(saved.clone());
+    Ok(Some(saved))
 }
 
 fn probe() -> Result<Option<String>, String> {
-    if KEY.is_empty() { return Err("ElevenRust signed update channel is not configured".into()); }
+    if !download::usable_key(KEY) { return Err("ElevenRust signed update channel is not configured".into()); }
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let work = env::temp_dir().join(format!("winrust-vercheck-{}-{nonce}", std::process::id()));
     fs::create_dir(&work).map_err(|e| e.to_string())?;
@@ -262,7 +289,7 @@ pub(crate) fn updater_sync() {
 
 /// Turns automatic updates on or off: persists the desktop opt-in in HKLM and enables or disables the scheduled task.
 pub(crate) fn set_autoupdate(on: bool) -> Result<String, String> {
-    if on && KEY.is_empty() { return Err("ElevenRust signed update channel is not configured".into()); }
+    if on && !download::usable_key(KEY) { return Err("ElevenRust signed update channel is not configured".into()); }
     run("reg", &["add", ARP, "/v", i18n::install::DESKTOP_UPDATES, "/t", "REG_DWORD", "/d", if on { "1" } else { "0" }, "/f"])?;
     if on {
         enable()?;
@@ -304,7 +331,7 @@ fn enable() -> Result<(), String> {
     if let Some(v) = &newer {
         sync_arp_version(v); // the loop above wrote this older copy's version
     }
-    if KEY.is_empty() || !autoupdate_enabled() {
+    if !download::usable_key(KEY) || !autoupdate_enabled() {
         // A clean desktop install has no updater task. An existing one also checks the opt-in at startup.
         if reg_dword(ARP, i18n::install::DESKTOP_UPDATES).is_none() {
             return Ok(());
