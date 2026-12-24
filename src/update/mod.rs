@@ -16,7 +16,9 @@ use i18n::install::{ARP_KEY as ARP, autoupdate_enabled, home, self_exe, version_
 use manifest::{marker_outdated, sha256_hex, ver};
 
 /// The owner's ed25519 public key (`winrust-sign keygen`). The private half never enters the repository.
-const KEY: &str = match option_env!("ELEVENRUST_UPDATE_PUBLIC_KEY") { Some(key) => key, None => "" };
+const KEY: &str = include_str!("../../elevenrust-update-key.pub");
+// Deliberately independent: trusting a package for interactive use does not authorize automatic installation.
+const LEGACY_KEY: &str = match option_env!("ELEVENRUST_LEGACY_UPDATE_PUBLIC_KEY") { Some(key) => key, None => "" };
 pub(crate) use download::{BASE, DownloadError};
 const TASK: &str = "WinRust-update";
 
@@ -146,7 +148,7 @@ pub(crate) fn autoupdate_apply() -> Result<String, String> {
 /// `autoupdate`: one check. Each file is on its own: a failed download leaves the others updated and itself as it was.
 /// Only the version explicitly approved by the user may override the scheduled update preference.
 pub(crate) fn autoupdate(approved: Option<&str>) -> Result<String, String> {
-    if !download::usable_key(KEY) { return Err("ElevenRust signed update channel is not configured".into()); }
+    if !download::usable_key(LEGACY_KEY) { return Err("ElevenRust signed update channel is not configured".into()); }
     if approved.is_none() && !autoupdate_enabled() {
         return Ok(t!("автообновление отключено", "autoupdate: disabled", ja: "自動更新: 無効", pt: "autoupdate: desativado", zh: "自动更新：已禁用", tw: "自動更新：已停用").into());
     }
@@ -236,34 +238,32 @@ pub(crate) fn current() -> &'static str {
 #[derive(Clone)]
 pub(crate) struct SavedRelease {
     pub version: String,
-    pub path: PathBuf,
-    pub reused: bool,
+    digest: String,
 }
 
-static LAST_DOWNLOAD: Mutex<Option<SavedRelease>> = Mutex::new(None);
-
-/// The installer button downloads and verifies a newer complete package, never applies or executes it.
-/// The last saved version in this window's process is a floor only while its protected file still exists.
+/// Check a fresh signed manifest even if the package already exists locally.
 pub(crate) fn download_release() -> Result<Option<SavedRelease>, DownloadError> {
-    let mut last = LAST_DOWNLOAD.lock().unwrap();
-    let cached = last.as_ref().filter(|saved| fs::symlink_metadata(&saved.path).is_ok_and(|m| m.is_file())).cloned();
-    let floor = cached.as_ref().map_or(current(), |saved| saved.version.as_str());
     let transport = CurlTransport;
-    let Some(installer) = download::latest(floor, KEY, |url, max| transport.fetch_bytes(url, max))? else {
-        return Ok(cached.map(|saved| SavedRelease { reused: true, ..saved }));
-    };
-    let path = download_win::save(&installer).map_err(|e| DownloadError::Failure(e.to_string()))?;
-    let saved = SavedRelease { version: installer.version().into(), path, reused: false };
-    *last = Some(saved.clone());
-    Ok(Some(saved))
+    let Some(installer) = download::latest_cached(
+        current(), KEY, |url, max| transport.fetch_bytes(url, max),
+        |version, digest| download_win::cached_bytes(version, digest),
+    )? else { return Ok(None) };
+    let digest = installer.digest();
+    download_win::save(&installer, &digest).map_err(|e| DownloadError::Failure(e.to_string()))?;
+    Ok(Some(SavedRelease { version: installer.version().into(), digest }))
+}
+
+/// Recheck the signed hash before opening the installer through the regular Windows shell.
+pub(crate) fn open_release(saved: &SavedRelease, hwnd: HWND) -> Result<(), String> {
+    download_win::open_verified(&saved.version, &saved.digest, hwnd).map_err(|e| e.to_string())
 }
 
 fn probe() -> Result<Option<String>, String> {
-    if !download::usable_key(KEY) { return Err("ElevenRust signed update channel is not configured".into()); }
+    if !download::usable_key(LEGACY_KEY) { return Err("ElevenRust signed update channel is not configured".into()); }
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let work = env::temp_dir().join(format!("winrust-vercheck-{}-{nonce}", std::process::id()));
     fs::create_dir(&work).map_err(|e| e.to_string())?;
-    let r = available_version(BASE, &work, KEY, current(), &CurlTransport);
+    let r = available_version(BASE, &work, LEGACY_KEY, current(), &CurlTransport);
     let _ = fs::remove_dir_all(&work);
     r
 }
@@ -280,7 +280,7 @@ pub(crate) fn manual_check(confirm: impl FnOnce(&str) -> bool) -> Result<String,
 fn check(work: &Path, approved: Option<&str>) -> Result<String, String> {
     let running = env::current_exe().ok().and_then(|p| p.canonicalize().ok()).zip(self_exe().canonicalize().ok());
     let running_own = running.is_some_and(|(running, own)| running == own).then(|| ver(current())).flatten();
-    let cfg = ReleaseConfig { base: BASE, approved, work, home: &home(), running_own: running_own.as_deref(), key: KEY };
+    let cfg = ReleaseConfig { base: BASE, approved, work, home: &home(), running_own: running_own.as_deref(), key: LEGACY_KEY };
     check_release(&cfg, &CurlTransport, &targets, &put)
 }
 
@@ -289,6 +289,8 @@ pub(crate) fn updater_sync() {
     if PLUGINS.iter().any(|p| (p.installed)()) {
         soft(t!("автообновление не включено", "automatic updates were not enabled", ja: "自動更新は有効になりませんでした", pt: "as atualizações automáticas não foram ativadas", zh: "未启用自动更新", es: "no se activaron las actualizaciones automáticas", de: "automatische Updates wurden nicht aktiviert", fr: "les mises à jour automatiques n’étaient pas activées", tr: "otomatik güncellemeler etkinleştirilmedi", tw: "未啟用自動更新"), enable());
     } else {
+        soft("ElevenRust Start menu shortcut", standalone_link(&self_exe(), "ElevenRust", true));
+        soft("ElevenRust update cache", download_win::clear_cache().map_err(|e| e.to_string()));
         let _ = crate::task::delete(TASK);
         let _ = run("reg", &["delete", ARP, "/f"]);
         let _ = fs::remove_dir_all(home()); // fails harmlessly if this very copy is running
@@ -297,7 +299,7 @@ pub(crate) fn updater_sync() {
 
 /// Turns automatic updates on or off: persists the desktop opt-in in HKLM and enables or disables the scheduled task.
 pub(crate) fn set_autoupdate(on: bool) -> Result<String, String> {
-    if on && !download::usable_key(KEY) { return Err("ElevenRust signed update channel is not configured".into()); }
+    if on && !download::usable_key(LEGACY_KEY) { return Err("ElevenRust signed update channel is not configured".into()); }
     run("reg", &["add", ARP, "/v", i18n::install::DESKTOP_UPDATES, "/t", "REG_DWORD", "/d", if on { "1" } else { "0" }, "/f"])?;
     if on {
         enable()?;
@@ -330,6 +332,7 @@ fn enable() -> Result<(), String> {
             soft("version.txt", fs::write(&marker, current()).map_err(|e| e.to_string()));
         }
     }
+    soft("ElevenRust Start menu shortcut", standalone_link(&self_exe(), "ElevenRust", false));
     let exe = self_exe().display().to_string();
     let uninstall = format!("\"{exe}\" rollback --yes");
     sync_arp_brand();
@@ -340,7 +343,7 @@ fn enable() -> Result<(), String> {
     if let Some(v) = &newer {
         sync_arp_version(v); // the loop above wrote this older copy's version
     }
-    if !download::usable_key(KEY) || !autoupdate_enabled() {
+    if !download::usable_key(LEGACY_KEY) || !autoupdate_enabled() {
         // A clean desktop install has no updater task. An existing one also checks the opt-in at startup.
         if reg_dword(ARP, i18n::install::DESKTOP_UPDATES).is_none() {
             return Ok(());
