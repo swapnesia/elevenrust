@@ -96,7 +96,6 @@ fn selection(root: &Path, work: &Path, names: &[PathBuf], allowed: &[PathBuf]) -
         if !allow.contains(&name) || folded == work_rel || folded.starts_with(&work_prefix) || !seen.insert(folded) {
             return Err(invalid("transaction contains an unapproved or duplicated target"));
         }
-        parents(root, Path::new(&name))?;
         Ok(name)
     }).collect()
 }
@@ -180,9 +179,9 @@ fn same_contents(path: &Path, contents: &[u8]) -> io::Result<bool> {
 }
 
 fn recover_with(root: &Path, work: &Path, allowed: &[PathBuf],
-    mv: &impl Fn(&Path, &Path) -> io::Result<()>) -> Result<(), String>
+    mv: &impl Fn(&Path, &Path) -> io::Result<()>) -> Result<bool, String>
 {
-    if !mapped(work, workspace(root, work))? { return Ok(()); }
+    if !mapped(work, workspace(root, work))? { return Ok(false); }
     let plan = work.join(PLAN);
     let finished_path = work.join(FINISHED);
     let pending = mapped(&plan, file(&plan))?;
@@ -190,7 +189,7 @@ fn recover_with(root: &Path, work: &Path, allowed: &[PathBuf],
     if pending && finished { return Err("multiple transaction plans; kept recovery data".into()); }
     if !pending && !finished {
         mapped(work, inspect(work, None))?;
-        return mapped(work, clean(work)); // only staging was interrupted; no installed files were touched
+        return mapped(work, clean(work)).map(|_| false); // no installed files were touched
     }
     let read_plan = if finished { &finished_path } else { &plan };
     let mut text = String::new();
@@ -208,48 +207,75 @@ fn recover_with(root: &Path, work: &Path, allowed: &[PathBuf],
         return Err("invalid transaction commit marker; kept recovery data".into());
     }
     let committed = finished || marker_present;
-    for (i, name) in names.iter().enumerate().rev() {
-        let dst = root.join(name);
-        let old = slot(work, i, "old");
-        let present = mapped(&dst, file(&dst))?;
-        if committed || !mapped(&old, file(&old))? {
-            if !present { return Err(format!("{}: missing target and no confirmed restore; kept recovery data", dst.display())); }
-            continue;
+    if !committed {
+        for name in &names {
+            let dst = root.join(name);
+            mapped(&dst, parents(root, Path::new(name)))?;
         }
-        // Move the new image aside before restoring. If we stop between these renames,
-        // the backup still exists and the next run resumes with a missing destination.
-        if present {
-            let stage = slot(work, i, "new");
-            if mapped(&stage, file(&stage))? {
-                return Err(format!("{}: both installed and staged images exist; kept recovery data", dst.display()));
+        for (i, name) in names.iter().enumerate().rev() {
+            let dst = root.join(name);
+            let old = slot(work, i, "old");
+            let present = mapped(&dst, file(&dst))?;
+            if !mapped(&old, file(&old))? {
+                if !present { return Err(format!("{}: missing target and no confirmed restore; kept recovery data", dst.display())); }
+                continue;
             }
-            mapped(&dst, mv(&dst, &stage))?;
+            // Leave the backup in place if we stop before restoring the destination.
+            if present {
+                let stage = slot(work, i, "new");
+                if mapped(&stage, file(&stage))? {
+                    return Err(format!("{}: both installed and staged images exist; kept recovery data", dst.display()));
+                }
+                mapped(&dst, mv(&dst, &stage))?;
+            }
+            mapped(&dst, mv(&old, &dst))?;
         }
-        mapped(&dst, mv(&old, &dst))?;
     }
     if committed && !finished {
         // Do not delete any backup until the pending name has durably moved out
         // of the rollback state, even if an earlier marker deletion is replayed.
         mapped(&plan, move_file(&plan, &finished_path))?;
     }
-    mapped(work, clean(work))
+    match clean(work) {
+        // This state can only clean its own numbered backups, even if another
+        // update/uninstall changes the destinations after commit.
+        Err(e) if committed && cleanup_is_locked(&e) => Ok(true),
+        r => mapped(work, r).map(|_| false),
+    }
+}
+
+fn cleanup_is_locked(e: &io::Error) -> bool {
+    #[cfg(windows)]
+    { matches!(e.raw_os_error(), Some(5 | 32 | 33)) } // access denied, sharing or lock violation
+    #[cfg(not(windows))]
+    { e.kind() == io::ErrorKind::PermissionDenied }
+}
+
+/// True means a finalized commit still has locked backups; it is safe to start
+/// a new transaction with a different fresh workspace. Pending rollback errors
+/// always fail closed and the journal must not be skipped.
+pub(crate) fn recover_deferred(root: &Path, work: &Path, allowed: &[PathBuf]) -> Result<bool, String> {
+    recover_with(root, work, allowed, &move_file)
 }
 
 /// Resolve an interrupted protected transaction without installing any staged file.
+#[cfg(test)]
 pub(crate) fn recover(root: &Path, work: &Path, allowed: &[PathBuf]) -> Result<(), String> {
-    recover_with(root, work, allowed, &move_file)
+    if recover_deferred(root, work, allowed)? { return Err("committed transaction cleanup is deferred".into()); }
+    Ok(())
 }
 
 fn apply_with(root: &Path, work: &Path, entries: &[(PathBuf, &[u8])], allowed: &[PathBuf],
     mv: &impl Fn(&Path, &Path) -> io::Result<()>,
     prepare: impl Fn(&Path, &Path) -> io::Result<()>) -> Result<(), String>
 {
-    recover(root, work, allowed)?;
+    if recover_deferred(root, work, allowed)? { return Err("committed transaction still holds locked backups".into()); }
     let requested: Vec<_> = entries.iter().map(|(p, _)| p.clone()).collect();
     let names = mapped(work, selection(root, work, &requested, allowed))?;
     let mut changed = Vec::new();
     for (name, (_, bytes)) in names.into_iter().zip(entries) {
         let dst = root.join(&name);
+        mapped(&dst, parents(root, Path::new(&name)))?;
         if !mapped(&dst, file(&dst))? {
             return Err(format!("{}: installed target no longer exists", dst.display()));
         }
@@ -276,13 +302,13 @@ fn apply_with(root: &Path, work: &Path, entries: &[(PathBuf, &[u8])], allowed: &
     })();
     if let Err(e) = run {
         return match recover_with(root, work, allowed, mv) {
-            Ok(()) => Err(e),
+            Ok(_) => Err(e),
             Err(rollback) => Err(format!("{e}; rollback incomplete (previous copies retained): {rollback}")),
         };
     }
     // A process executing a previous image may hold its backup open. A committed
     // update still succeeded; the next transaction retries this cleanup first.
-    let _ = recover(root, work, allowed);
+    let _ = recover_deferred(root, work, allowed);
     Ok(())
 }
 
@@ -380,6 +406,45 @@ mod tests {
         recover(&f.0, &work, &allowed).unwrap();
         assert_eq!(fs::read(f.path("a.exe")).unwrap(), b"new");
         assert!(!work.exists());
+    }
+
+    #[test]
+    fn committed_cleanup_never_recreates_an_uninstalled_component() {
+        let f = Fixture::new();
+        let allowed = [PathBuf::from("uninstalled/a.exe")];
+        let work = f.work();
+        fs::create_dir(&work).unwrap();
+        fs::write(work.join(PLAN), b"E11TXN1\nuninstalled/a.exe\n").unwrap();
+        fs::write(work.join(COMMIT), b"done\n").unwrap();
+        fs::write(slot(&work, 0, "old"), b"old").unwrap();
+        assert!(!recover_deferred(&f.0, &work, &allowed).unwrap());
+        assert!(!f.path("uninstalled").exists() && !work.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_finalized_backup_can_coexist_with_a_later_transaction() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let f = Fixture::new();
+        let name = PathBuf::from("a.exe");
+        let allowed = [name.clone()];
+        let work = f.work();
+        fs::create_dir(&work).unwrap();
+        fs::write(work.join(PLAN), b"E11TXN1\na.exe\n").unwrap();
+        fs::write(work.join(COMMIT), b"done\n").unwrap();
+        fs::write(f.path("a.exe"), b"new-a").unwrap();
+        let old = slot(&work, 0, "old");
+        fs::write(&old, b"old-a").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(&old).unwrap(); // no delete/rename
+        assert!(recover_deferred(&f.0, &work, &allowed).unwrap());
+        assert!(work.join(FINISHED).exists() && !work.join(PLAN).exists());
+        let next = f.path("pkg/later");
+        apply(&f.0, &next, &[(name, b"newer-a")], &allowed).unwrap();
+        assert_eq!(fs::read(f.path("a.exe")).unwrap(), b"newer-a");
+        assert!(recover_deferred(&f.0, &work, &allowed).unwrap());
+        drop(held);
+        assert!(!recover_deferred(&f.0, &work, &allowed).unwrap());
+        assert_eq!(fs::read(f.path("a.exe")).unwrap(), b"newer-a");
     }
 
     #[test]
