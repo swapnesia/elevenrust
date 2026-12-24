@@ -11,7 +11,7 @@
 | Area | What you can use |
 | --- | --- |
 | Desktop | Taskbar with a background transparency slider, Start menu, application and file search, and a tabbed File Explorer. |
-| Quick controls | Network and sound controls, plus a separate notification center. Windows security alerts stay with Windows. |
+| Quick controls | Network and sound controls, plus a separate notification center. ElevenRust does not move or suppress banners rendered by Windows. |
 | Personalization | Follow Windows for light/dark mode and accent, choose a custom accent for ElevenRust, and browse six bundled wallpapers before applying one. |
 | Tools and setup | Task Manager, read-only storage analysis, photo viewer and shortcut editor. Setup shows the component plan before it runs. |
 
