@@ -95,6 +95,8 @@ fn c_sel() -> Rgb { INK.with(|c| c.get().tone) }
 fn c_accent() -> Rgb { INK.with(|c| c.get().accent) }
 fn c_text() -> Rgb { INK.with(|c| c.get().text) }
 fn c_dim() -> Rgb { INK.with(|c| c.get().dim) }
+// The standalone mod-store painter also uses this subordinate label token.
+fn c_faint() -> Rgb { c_dim() }
 fn c_menu_bg() -> Rgb { INK.with(|c| c.get().field) }
 fn c_menu_hot() -> Rgb { c_sel() }
 
