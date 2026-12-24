@@ -24,7 +24,7 @@ installer logic lives in modules registered as extra `[[test]]` targets in the r
 
 `src/install/` has not been run in full on a live system. Test one plugin at a time and read the install log
 (`%ProgramData%\plugin-launcher\install.log`, UTF-8: `Get-Content -Encoding UTF8`). Success is `<plugin>: updated` or `installed`;
-warnings follow `|`. Failure is `ERROR` (`ОШИБКА` in Russian).
+warnings follow `|`. Failure markers are localized; the English marker is `ERROR`.
 
 ## Replacing running exes
 

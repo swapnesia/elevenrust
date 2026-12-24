@@ -1,10 +1,10 @@
 # Publishing ElevenRust releases
 
-The only project release channel is [swapnesia/elevenrust](https://github.com/swapnesia/elevenrust/releases). The open-source preview does not ship a signed installer until it passes the release checks below. The signing key for upstream WinRust is not valid for ElevenRust releases.
+The only project release channel is [swapnesia/elevenrust](https://github.com/swapnesia/elevenrust/releases). New launcher previews require a signed manifest that matches the pinned ElevenRust public key. The manifest signature is independent of Windows Authenticode. The signing key for upstream WinRust is not valid for ElevenRust releases.
 
 ## Manual VM previews
 
-A manual pre-release may ship an unsigned installer only when the release is clearly labeled for disposable x64 Windows VMs, attached assets match their recorded SHA-256, and the tagged sources and verification limits are disclosed. A manual preview is never latest and does not include an automatic-update manifest. Do not publish binaries with local workstation paths, credentials or other private data.
+For new VM previews, follow the [publisher guide](../tools/winrust-sign/elevenrust-publisher.md). Use a canonical numeric tag marked prerelease, and publish ElevenRust.exe, manifest.txt and manifest.sig together. Older unsigned manual previews remain available but are excluded from the launcher download channel. Store no private key in the checkout. A preview is never marked latest and does not enable automatic installation. Do not publish binaries with local workstation paths, credentials or other private data.
 
 ## Stable and signed release gate
 
@@ -14,7 +14,7 @@ A manual pre-release may ship an unsigned installer only when the release is cle
 4. For the signed update channel, provision an ElevenRust-only Ed25519 release key and keep its private part outside the repository, artifacts and logs. Build with the matching public key pinned via `ELEVENRUST_UPDATE_PUBLIC_KEY`. Never use the upstream release signing key. A build without a pinned key must not download executable updates.
 5. Stage the binary and matching signed release manifest in a draft on GitHub, then independently download and verify those exact bytes before making it available. Only enable automatic installation on a separately reviewed stable channel, with user opt-in.
 
-The manifest signature verifies ElevenRust’s package integrity. It is not a Windows Authenticode signature and does not silence SmartScreen.
+The manifest signature verifies ElevenRust's package integrity. It is not a Windows Authenticode signature and does not silence SmartScreen.
 
 ## First-time GitHub setup
 

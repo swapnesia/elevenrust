@@ -1,13 +1,12 @@
 # ElevenRust
 
-![ElevenRust’s four-pane mark over a dark blue fold](docs/showcase/masthead.svg)
+![ElevenRust's four-pane mark over a dark blue fold](docs/showcase/masthead.svg)
 
 **A native Windows desktop shell in Rust and Win32.** The taskbar, Start menu, file search and File Explorer use one visual language, while the Windows accent stays the default. Shell replacement is optional.
 
-English · [Русский](README.ru.md)
-[Download preview](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.9-preview.1) · [Interface](#interface) · [Preview and recovery](#preview-and-recovery) · [Source and license](#source-and-license)
+[Download launcher](https://github.com/swapnesia/elevenrust/releases/download/v0.8.11/ElevenRust.exe) · [Interface](#interface) · [Preview and recovery](#preview-and-recovery) · [Source and license](#source-and-license)
 
-## What’s inside
+## What's inside
 
 | Area | What you can use |
 | --- | --- |
@@ -41,7 +40,7 @@ Rendered off-screen with test data. This shows the native card, not its placemen
 
 ## Preview and recovery
 
-**[Download ElevenRust 0.8.9 Preview 1 for Windows x64](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.9-preview.1).** Use a disposable virtual machine with a snapshot. The installer is unsigned; live installation and recovery are not yet verified.
+**[Download the ElevenRust launcher for Windows x64](https://github.com/swapnesia/elevenrust/releases/download/v0.8.11/ElevenRust.exe).** Use a disposable virtual machine with a snapshot. The installer is unsigned; live installation and recovery are not yet verified.
 
 - The standalone-apps option does not replace your current shell. The full desktop is a separate choice. Read the exact component plan before confirming.
 - Keep the VM snapshot and your recovery files. **Restore Windows Desktop** is separate from uninstalling all ElevenRust components. After restoration, sign in again and check Start, the taskbar and Explorer; if the result is uncertain, use the snapshot.
@@ -51,7 +50,7 @@ Rendered off-screen with test data. This shows the native card, not its placemen
 
 ### Check for a new installer
 
-**Check again** (F5) in Setup checks ElevenRust Releases, verifies a newer signed x64 installer and saves it without running it. This manual preview does not use the signed update channel, so the button reports that automatic downloads are not available yet. It never switches to the upstream WinRust channel.
+Download the launcher once. It checks ElevenRust Releases when opened and automatically stages newer signed versions. **Check again** (F5) retries the check. Opening an update requires an explicit click; the launcher does not install it automatically. Builds earlier than 0.8.10 need a one-time manual upgrade. The pinned release signature verifies the package but does not replace Authenticode.
 
 ## Feedback
 

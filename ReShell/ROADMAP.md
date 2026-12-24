@@ -1,57 +1,59 @@
-# ReShell: Roadmap
+# ReShell roadmap
 
-## Суть
-Постепенно ускоряем Windows: заменяем свои скрипты на PowerShell/Python (парсинг, обход файлов, логи, системные твики) маленькими бинарниками на Rust.
+ReShell replaces frequently used PowerShell and Python scripts with small Rust executables. Good candidates spend time starting the interpreter, parsing, walking files or reading logs. A rewrite will not make a network request or an external program finish sooner.
 
-- **Почему**: запуск `powershell.exe` занимает 300+ мс (и ещё дольше, если `Add-Type` компилирует C# при каждом старте); Rust-exe стартует за миллисекунды и работает в 10–100 раз быстрее на обходе файлов и парсинге.
-- **Как**: один скрипт → один exe (или подкоманда общего `reshell.exe`). Поведение и аргументы остаются те же, чтобы замену можно было сделать без переучивания. Старый скрипт лежит рядом до тех пор, пока замена не прошла проверку.
-- **Где живёт**: плагин для `plugin-launcher` (вшивается в `payload/`, ставится и откатывается его кнопками), как rust-search и rtaskmgr-win32.
-- **Правило**: каждую замену меряем. Нет замера «до/после» — нет галочки.
+## What has been tested
 
-## Фаза 0. Основа
-1. Cargo-проект `ReShell/` (статический CRT, `opt-level=3`, `lto`, `panic=abort`, как у остальных плагинов). Один бинарник `reshell.exe` с подкомандами: `reshell <команда> [аргументы]`.
-2. Общий модуль: Win32 через крейт `windows` (без `Add-Type`), логирование в `%LOCALAPPDATA%\reshell\log.txt`, сохранение прежнего состояния перед любым изменением системы (для отката).
-3. Замер: `scripts/bench.ps1` гоняет `hyperfine` (или 20 прогонов `Measure-Command`) по старому скрипту и новому exe, пишет таблицу в `BENCH.md`.
-4. Запись в `plugin-launcher`: карточка «ReShell», install/uninstall, добавление в `payload.txt`.
+| Component | Evidence | Not yet verified |
+| --- | --- | --- |
+| CLI | The `ReShell/` Cargo project builds a roughly 330 KB executable; subcommands live in `src/`. | Shared logging, `bench.ps1` and a standalone launcher card are pending. |
+| `reshell saver on/off` | The GUID parser passed its test. In 15 runs on November 15, 2026, ReShell took about 19 ms to launch versus 340 ms for `powershell -NoProfile` with `Add-Type`. | These are startup times, not full command times. ReShell still calls `powercfg` externally. Stopping launchers and changing the power plan or display refresh rate were not tested on a live system. |
+| `reshell hotkeys` | Builds; the registry parser passed its test. | Not tested on a live system. Stop the old `desktop-hotkeys.ps1` before testing so both hooks do not fire. |
+| Launcher packaging | As of November 15, 2026, the launcher embeds `payload\reshell.exe`. The topbar installer places it in `Program Files\topbar`, registers `reshell` under the current user's Run key and starts it. Removing topbar removes it. With no arguments, ReShell runs `hotkeys`. | Installation through the launcher was not tested in that report. |
 
-## Фаза 1. Первые замены (уже есть готовые скрипты)
-1. **`SuperSaver.ps1` → `reshell saver on|off`**: план питания, частота экрана (`EnumDisplaySettings`/`ChangeDisplaySettings`), яркость (WMI). Прежняя частота сохраняется в `%LOCALAPPDATA%\reshell\`, а не в `%TEMP%`. Сейчас скрипт при каждом запуске компилирует C# через `Add-Type`, это самый явный выигрыш.
-2. **`desktop-hotkeys.ps1` → `reshell hotkeys`** (фоновый процесс): Win+1/2/3 → рабочий стол, Win+` → предыдущий. Хук клавиатуры (`SetWindowsHookEx`) на Rust вместо PowerShell, который висит в памяти (~60–100 МБ) ради одного хука. Модуль `VirtualDesktop` заменить на прямой COM `IVirtualDesktopManagerInternal` (недокументирован, меняется между сборками Windows: держать таблицу GUID по номеру сборки и падать в понятную ошибку, а не крашить explorer).
-3. Замер обоих, запись в `BENCH.md`, старые `.ps1` удаляются только после недели ежедневного использования без проблем.
+## How to choose a replacement
 
-## Фаза 2. Частые утилиты (обход файлов, парсинг, логи)
-Каждый пункт — отдельная подкоманда, по мере надобности, не всё сразу:
-1. **`reshell clean`**: чистка `%TEMP%`, кэшей браузеров, `SoftwareDistribution\Download`, дампов; сначала показывает, что и сколько удалит (как удаление в rust-search: скан → подтверждение → действие), в корзину по умолчанию.
-2. **`reshell du <путь>`**: размер папок через чтение MFT (код уже есть в rust-search, переиспользовать, а не писать заново).
-3. **`reshell log <файл|канал>`**: фильтр и хвост логов, включая журнал событий Windows (`EvtQuery`) вместо медленного `Get-WinEvent`.
-4. **`reshell startup`**: список и отключение автозагрузки (Run-ключи, папка Startup, планировщик, службы) с сохранением прежнего состояния.
-5. Источник новых пунктов: любой свой `.ps1`/`.py`, который запускается чаще раза в день или работает дольше секунды.
+Keep the script beside its replacement until verification is complete. Preserve its arguments and behavior unless a difference is documented. Use one executable per script or one subcommand of `reshell.exe`. Package it through `plugin-launcher`, like rust-search and rtaskmgr-win32, so users can install it and roll it back.
 
-## Фаза 3. Ускорение самой системы (обратимые твики)
-Только то, что можно откатить; каждое изменение записывается в журнал отката до применения:
-1. **`reshell tweak`**: набор проверенных настроек (отключить телеметрию-службы, фоновые приложения, анимации, Game DVR и т.п.) с режимами `list` / `apply <имя>` / `revert <имя>` / `status`.
-2. Каждый твик — запись в таблице: что меняет (ключ реестра/служба), прежнее значение, как проверить эффект. Без «магических» твиков, эффект которых нельзя измерить.
-3. Замер эффекта: время загрузки (`Microsoft-Windows-Diagnostics-Performance`), RAM после загрузки, число процессов. До/после в `BENCH.md`.
-4. Интеграция с кнопкой «Откатить всё» в `plugin-launcher`.
+Starting Windows PowerShell can take over 300 ms, particularly if `Add-Type` compiles C# on each run. The original roadmap targets 10-100x faster file traversal and parsing where these operations dominate. This range is not a measured result for ReShell. Record a before-and-after measurement for each replacement.
 
-## Фаза 4. Заменить фоновые процессы Windows
-Как rtaskmgr и rust-search, но для других тяжёлых штук, каждая отдельным решением:
-- кандидаты: Widgets, фоновый OneDrive, ненужные службы Xbox/Edge update; замена — отключение + лёгкий Rust-аналог, если функция нужна.
-- критерий входа: процесс заметен в RAM/CPU на чистой системе, и его отключение обратимо.
+## Phase 0: Foundation
 
-## Дальше
-- `reshell` как замена `powershell -c` в ярлыках и планировщике (запуск без окна консоли, subsystem windows для фоновых команд).
-- Тихий режим и вызов из `plugin-launcher install reshell --yes`.
-- Проверка на чистой Windows 11 в виртуалке (общий пункт 1 роадмапа лаунчера).
+1. Build one executable with `reshell <command> [arguments]`. Match the other plugins: static CRT, `opt-level=3`, LTO and `panic=abort`.
+2. Use the `windows` crate for Win32 calls. Log to `%LOCALAPPDATA%\reshell\log.txt` and save the previous state before changing system settings.
+3. Benchmark the script and its replacement with `scripts/bench.ps1`, using `hyperfine` or 20 runs with `Measure-Command`. Write the results to `BENCH.md`.
+4. Add a ReShell card with install and uninstall actions to `plugin-launcher` and list the payload in `payload.txt`.
 
-## Ограничения
-- Системные твики требуют прав администратора; хоткеи и `saver` — нет (кроме смены плана питания у некоторых политик).
-- COM виртуальных рабочих столов недокументирован и ломается при обновлениях Windows.
-- Скрипты, которые в основном ждут сеть или внешнюю программу, переписывать бессмысленно: выигрыш только на старте.
+## Phase 1: Replace two existing scripts
 
-## Статус
-- **Фаза 0** (частично): Cargo-проект `ReShell/` собирается (330 КБ), подкоманды в `src/`. Не сделано: общий модуль логов, `bench.ps1`, карточка в plugin-launcher.
-- **Фаза 1.1** `reshell saver on|off`: написано, юнит-тест на разбор GUID проходит. **На живой системе не запускалось** (kill лаунчеров, смена плана питания и частоты экрана). Замер старта: `reshell` ~19 мс против ~340 мс у `powershell -NoProfile` + `Add-Type` (15 прогонов, 2026-11-15); это старт, не вся работа скрипта (`powercfg` вызывается как внешний процесс).
-- Отличия от `SuperSaver.ps1`: яркость задаётся в плане питания (powercfg), а не через WMI; `off` больше не выставляет яркость 70, а просто возвращает план «Сбалансированная»; прежняя частота хранится в `%LOCALAPPDATA%\reshell\saver_hz.txt`, а не в `%TEMP%`.
-- **Фаза 1.2** `reshell hotkeys`: написано, собирается, тест разбора реестра проходит; **на живой системе не запускалось**. Отличие от плана: без COM `IVirtualDesktopManagerInternal`. Текущий стол и их число берутся из реестра (`...\Explorer\VirtualDesktops`), переключение шлёт Ctrl+Win+←/→ нужное число раз (Win пользователь уже держит). Плюс: не ломается между сборками Windows. Минус: идёт через анимацию переключения, нужны включённые системные сочетания. Перед проверкой остановить старый `desktop-hotkeys.ps1`, иначе два хука сработают дважды.
-- **Вшит в plugin-launcher** (2026-11-15): payload\reshell.exe; установка topbar кладёт eshell.exe в Program Files\topbar, пишет HKCU\...\Run\reshell и запускает его; удаление topbar убирает всё. Без аргументов eshell = hotkeys. Установка из лаунчера не проверялась.
+- **Power saver:** Replace `SuperSaver.ps1` with `reshell saver on` and `reshell saver off`. The design covers the power plan, refresh rate (`EnumDisplaySettings` / `ChangeDisplaySettings`) and brightness. The implementation sets brightness in the power plan via `powercfg`, not WMI. Turning the saver off restores the Balanced plan instead of forcing brightness to 70. The previous refresh rate is kept in `%LOCALAPPDATA%\reshell\saver_hz.txt`, not in `%TEMP%`.
+- **Desktop shortcuts:** Replace `desktop-hotkeys.ps1` with a background Rust process using `SetWindowsHookEx`. The design maps Win+1/2/3 to a desktop and Win+backtick to the previous desktop, without keeping a PowerShell process (reported at roughly 60-100 MB) resident for one hook. The initial design considered the undocumented `IVirtualDesktopManagerInternal` interface with a Windows-build-specific GUID table. Instead, the implementation reads the current desktop and desktop count from `...\Explorer\VirtualDesktops` and sends Ctrl+Win+Left/Right the required number of times. This avoids a dependency on a private COM interface, but requires enabled Windows shortcuts and goes through the desktop-switch animation.
+- Benchmark both replacements in `BENCH.md`. Retire the scripts only after a week of trouble-free daily use.
+
+## Phase 2: Utilities, added as needed
+
+| Proposed command | Scope |
+| --- | --- |
+| `reshell clean` | Preview files and space before cleaning temporary files, browser caches, `SoftwareDistribution\Download` and dumps. Ask for confirmation and use the Recycle Bin by default. |
+| `reshell du <path>` | Calculate folder sizes from the NTFS Master File Table (MFT), reusing the reader in rust-search. |
+| `reshell log <file-or-channel>` | Tail and filter logs. For Windows Event Log channels, use `EvtQuery` instead of `Get-WinEvent`. |
+| `reshell startup` | List and disable startup entries in Run keys, the Startup folder, scheduled tasks and services. Save the previous state. |
+
+Consider other local scripts that run more than once a day or take longer than a second.
+
+## Phase 3: Reversible system settings
+
+The proposed `reshell tweak` supports `list`, `apply <name>`, `revert <name>` and `status`. Candidates include telemetry services, background apps, animations and Game DVR. Document the key or service for each change, save its previous value **before** applying it, and specify how to measure the effect. Exclude tweaks without a measurable benefit.
+
+Compare boot times from `Microsoft-Windows-Diagnostics-Performance`, memory usage after startup and process counts. Record the before-and-after results in `BENCH.md`. Integrate with the launcher's **Revert all** action.
+
+## Phase 4: Evaluate background processes individually
+
+Candidates include Widgets, background OneDrive processes and unneeded Xbox or Edge update services. These are proposals, not changes that ReShell makes today. Consider a component only if its CPU or memory cost is measurable on a clean system and disabling it is reversible. If its function is still needed, evaluate a lightweight replacement separately.
+
+## Follow-up and limits
+
+- Call ReShell directly from shortcuts and scheduled tasks instead of `powershell -c`. Use the Windows subsystem for background commands that should not show a console.
+- Add quiet operation and support for `plugin-launcher install reshell --yes`. Test on a clean Windows 11 virtual machine.
+- System tweaks require administrator access. Hotkeys and the saver generally do not, although some policies restrict power-plan changes.
+- Private virtual desktop COM interfaces can change between Windows builds. Reconsider dependencies on them before adding new desktop features.
