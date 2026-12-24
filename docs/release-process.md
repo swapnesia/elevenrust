@@ -1,0 +1,20 @@
+# Publishing ElevenRust releases
+
+The only project release channel is [swapnesia/elevenrust](https://github.com/swapnesia/elevenrust/releases). The open-source preview does not ship a signed installer until it passes the release checks below. The signing key for upstream WinRust is not valid for ElevenRust releases.
+
+## Release gate
+
+1. Build from a clean checkout at the release commit. Match the package version and signed manifest version to the intended release. Use the same payload for testing and publishing.
+2. Check the embedded Windows x64 components and record the SHA-256 of the final installer.
+3. In a disposable Windows VM, snapshot before setup. Check standalone apps without swapping the shell, optional shell replacement, sign-out/sign-in, taskbar, Start, File Explorer, notifications at 100% and 150% scaling, and recovery back to the stock desktop. Do not promote a binary on the strength of headless unit tests alone.
+4. For the signed update channel, provision an ElevenRust-only Ed25519 release key and keep its private part outside the repository, artifacts and logs. Build with the matching public key pinned via `ELEVENRUST_UPDATE_PUBLIC_KEY`. Never use the upstream release signing key. A build without a pinned key must not download executable updates.
+5. Stage the binary and matching signed release manifest in a draft on GitHub, then independently download and verify those exact bytes before making it available. Only enable automatic installation on a separately reviewed stable channel, with user opt-in.
+
+The manifest signature verifies ElevenRust’s package integrity. It is not a Windows Authenticode signature and does not silence SmartScreen.
+
+## First-time GitHub setup
+
+- Keep the About description and topics specific to what the project does; do not add unrelated popular keywords.
+- Use the English README as the landing page and link the Russian version. Label design concepts and off-screen rendering separately from screenshots of a live installation.
+- Use [Issues](https://github.com/swapnesia/elevenrust/issues) for general feedback and the private security report form for sensitive findings.
+- Do not copy upstream popularity badges, download counts, signing credentials, or unverified performance claims.

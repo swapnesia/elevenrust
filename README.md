@@ -41,7 +41,11 @@ These images are **approved design concepts**, not captures of the running Rust 
 - Keep the VM snapshot and your recovery files. **Restore Windows Desktop** is separate from uninstalling all ElevenRust components. After restoration, sign in again and check Start, the taskbar and Explorer; if the result is uncertain, use the snapshot.
 - The preview is unsigned. **Do not disable Windows protection to run it.** Check the SHA‑256 supplied with the exact file, and do not run an unverified copy.
 
-[Build and verification details](docs/showcase/validation.md)
+[Build and verification details](docs/showcase/validation.md) · [Release checklist](docs/release-process.md)
+
+## Feedback
+
+Use [GitHub Issues](https://github.com/swapnesia/elevenrust/issues/new/choose) for bug reports or design ideas. Include your Windows build, scaling and VM software so the issue can be reproduced.
 
 ## Source and license
 
