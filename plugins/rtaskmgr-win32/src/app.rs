@@ -42,6 +42,7 @@ pub enum Hit {
     Row(usize),
     Chevron(usize),
     VBar,
+    HBar,
     PerfItem(usize),
     Setting(usize),
 }
@@ -61,6 +62,7 @@ pub struct Lay {
     pub rows_area: R,
     pub col_x: Vec<i32>,
     pub vbar: R,
+    pub hbar: Option<TableHScroll>,
     pub perf_list: R,
     pub perf_items: Vec<R>,
     pub perf_main: R,
@@ -91,6 +93,8 @@ pub struct Ui {
     pub hit: Hit,
     pub mouse: (i32, i32),
     pub scroll: f64,
+    pub table_x: i32,
+    pub table_drag: Option<i32>, // where the pointer grabbed the thumb, measured from its left edge
     pub drag: Option<(i32, f64)>,
     pub perf_sel: PerfKind,
     pub toast: Option<(String, Instant)>,
@@ -295,6 +299,46 @@ fn header_layout(left: i32, right: i32, scale: f64, title_text: i32, has_search:
     Header { band: R::new(left, 0, right, px(BAND_H) + (y - top)), title, search, actions }
 }
 
+#[derive(Clone, Copy)]
+pub struct TableHScroll {
+    pub track: R,
+    pub thumb: R,
+    range: i32,
+}
+
+impl TableHScroll {
+    fn offset_at(self, thumb_left: i32) -> i32 {
+        let travel = i64::from(self.track.w() - self.thumb.w());
+        let x = (i64::from(thumb_left) - i64::from(self.track.l)).clamp(0, travel);
+        ((x * i64::from(self.range) + travel / 2) / travel) as i32
+    }
+}
+
+fn table_hscroll(track: R, content: i32, offset: i32, min_thumb: i32) -> (i32, Option<TableHScroll>) {
+    let view = track.w();
+    if view < 2 || content <= view || track.h() <= 0 {
+        return (0, None);
+    }
+    let range = content - view;
+    let offset = offset.clamp(0, range);
+    let thumb_w = ((i64::from(view) * i64::from(view) / i64::from(content)) as i32).clamp(min_thumb.clamp(1, view - 1), view - 1);
+    let x = track.l + (i64::from(view - thumb_w) * i64::from(offset) / i64::from(range)) as i32;
+    (offset, Some(TableHScroll { track, thumb: R::new(x, track.t, x + thumb_w, track.b), range }))
+}
+
+fn column_edges(start: i32, widths: &[i32]) -> Vec<i32> {
+    let mut edges = Vec::with_capacity(widths.len() + 1);
+    edges.push(start);
+    for &width in widths {
+        edges.push(edges.last().unwrap() + width);
+    }
+    edges
+}
+
+fn column_at(edges: &[i32], x: i32) -> Option<usize> {
+    edges.windows(2).position(|e| e[0] <= x && x < e[1])
+}
+
 impl App {
     // ================= раскладка =================
     pub fn compute_layout(&self, g: &G, ui: &Ui, d: &Data, w: i32, h: i32) -> Lay {
@@ -324,6 +368,7 @@ impl App {
             rows_area: R::new(0, 0, 0, 0),
             col_x: vec![],
             vbar: R::new(0, 0, 0, 0),
+            hbar: None,
             perf_list: R::new(0, 0, 0, 0),
             perf_items: vec![],
             perf_main: R::new(0, 0, 0, 0),
@@ -341,18 +386,21 @@ impl App {
             let cols = columns(ui.page);
             let hh = px(36.0);
             let top = if ui.page == Page::Processes { body.t + px(96.0) } else { body.t };
-            lay.header = R::new(body.l, top, body.r, top + hh);
-            lay.rows_area = R::new(body.l, top + hh, body.r, body.b);
-            let fixed: f64 = (0..cols.len()).map(|i| col_width(&d.cfg, ui.page, column_slot(ui.page, i), cols[i].w)).sum();
-            let rest = (body.w() as f64 - fixed * s).max(px(140.0) as f64);
-            let mut x = body.l;
-            lay.col_x.push(x);
-            for (i, c) in cols.iter().enumerate() {
-                let w = col_width(&d.cfg, ui.page, column_slot(ui.page, i), c.w);
-                x += if c.w == 0.0 { rest as i32 } else { px(w) };
-                lay.col_x.push(x);
+            // Reserve a narrow gutter for the vertical thumb rather than drawing it over the final cell.
+            let right = (body.r - px(12.0)).max(body.l);
+            let mut widths: Vec<_> = cols.iter().enumerate().map(|(i, c)| px(col_width(&d.cfg, ui.page, column_slot(ui.page, i), c.w))).collect();
+            let rest = (right - body.l - widths.iter().sum::<i32>()).max(px(140.0));
+            for (width, c) in widths.iter_mut().zip(&cols) {
+                if c.w == 0.0 { *width = rest; }
             }
-            lay.vbar = lay.rows_area;
+            let bottom = (body.b - px(16.0)).max(top + hh);
+            let track = R::new(body.l, bottom, right, body.b);
+            let (offset, hbar) = table_hscroll(track, widths.iter().sum(), ui.table_x, px(32.0));
+            lay.col_x = column_edges(body.l - offset, &widths);
+            lay.header = R::new(body.l, top, right, top + hh);
+            lay.rows_area = R::new(body.l, top + hh, right, if hbar.is_some() { bottom } else { body.b });
+            lay.vbar = R::new(body.l, lay.rows_area.t, body.r, lay.rows_area.b);
+            lay.hbar = hbar;
         }
         match ui.page {
             Page::Performance => {
@@ -436,6 +484,7 @@ impl App {
                 let old = winapi::um::wingdi::SelectObject(mem, bmp as *mut _);
                 let g = G { dc: mem, s: self.scale, th: ui.th, fonts: &self.fonts };
                 let lay = self.compute_layout(&g, &ui, &d, w, h);
+                ui.table_x = ui.table_x.clamp(0, lay.hbar.map_or(0, |bar| bar.range));
                 // прокрутка не должна выходить за содержимое
                 let area_h = self.scroll_area_h(&ui, &lay);
                 let max_scroll = (self.content_height(&g, &ui, &lay, &d) - area_h).max(0.0);
@@ -602,6 +651,9 @@ impl App {
         if lay.band.contains(x, y) {
             return lay.buttons.iter().find(|b| b.0.contains(x, y)).map_or(Hit::None, |b| Hit::Button(b.1));
         }
+        if lay.hbar.is_some_and(|bar| bar.track.contains(x, y)) {
+            return Hit::HBar;
+        }
         match ui.page {
             Page::Performance => {
                 if lay.perf_content_h > lay.perf_main.h() as f64 && lay.vbar.contains(x, y) && x >= lay.vbar.r - (12.0 * self.scale) as i32 {
@@ -623,13 +675,13 @@ impl App {
                             return Hit::ColResize(i);
                         }
                     }
-                    return (0..cols.len()).find(|&i| x >= lay.col_x[i] && x < lay.col_x[i + 1]).map_or(Hit::None, Hit::Header);
+                    return column_at(&lay.col_x, x).map_or(Hit::None, Hit::Header);
+                }
+                let content = ui.rows.len() as f64 * (ROW_H * self.scale).round();
+                if content > lay.rows_area.h() as f64 && x >= lay.rows_area.r && lay.vbar.contains(x, y) {
+                    return Hit::VBar;
                 }
                 if lay.rows_area.contains(x, y) {
-                    let content = ui.rows.len() as f64 * (ROW_H * self.scale).round();
-                    if content > lay.rows_area.h() as f64 && x >= lay.rows_area.r - (10.0 * self.scale) as i32 {
-                        return Hit::VBar;
-                    }
                     let i = ((y - lay.rows_area.t) as f64 + ui.scroll) / (ROW_H * self.scale).round();
                     let i = i.floor() as usize;
                     if i < ui.rows.len() {
@@ -665,15 +717,25 @@ impl App {
     pub fn on_mouse_move(&self, hwnd: HWND, x: i32, y: i32) {
         let mut ui = self.ui.borrow_mut();
         ui.mouse = (x, y);
+        if let Some(grab) = ui.table_drag {
+            if let Some(bar) = ui.lay.as_ref().and_then(|lay| lay.hbar) {
+                ui.table_x = bar.offset_at(x - grab);
+                drop(ui);
+                return self.invalidate();
+            }
+            ui.table_drag = None;
+            drop(ui);
+            unsafe { ReleaseCapture() };
+            return self.invalidate();
+        }
         ui.hover_list = !ui.run && ui.has_table() && ui.lay.as_ref().is_some_and(|l| l.rows_area.contains(x, y));
         // тянем границу колонки: ширина = начальная + сдвиг мыши
         if let Some((i, x0, w0)) = ui.col_drag {
-            if let Some(lay) = ui.lay.clone() {
+            if ui.lay.is_some() {
                 let s = self.scale;
                 let j = i - 1;
-                // не даём колонке уехать за правый край таблицы
-                let max_w = (((lay.body.r - lay.col_x[j]) as f64) / s - 8.0).clamp(COL_MIN, COL_MAX);
-                let w = (w0 + (x - x0) as f64 / s).clamp(COL_MIN, max_w);
+                // Scrolling makes wider columns reachable; keep the persisted bounds, not a viewport limit.
+                let w = (w0 + (x - x0) as f64 / s).clamp(COL_MIN, COL_MAX);
                 ui.hit = Hit::ColResize(i);
                 let page = ui.page;
                 drop(ui);
@@ -842,6 +904,18 @@ impl App {
                 ui.drag = Some((y, ui.scroll));
                 unsafe { SetCapture(hwnd) };
             }
+            Hit::HBar => {
+                let mut ui = self.ui.borrow_mut();
+                if let Some(bar) = ui.lay.as_ref().and_then(|lay| lay.hbar) {
+                    let grip = if bar.thumb.contains(x, y) { x - bar.thumb.l } else { bar.thumb.w() / 2 };
+                    if !bar.thumb.contains(x, y) {
+                        ui.table_x = bar.offset_at(x - grip);
+                    }
+                    ui.table_drag = Some(grip);
+                    drop(ui);
+                    unsafe { SetCapture(hwnd) };
+                }
+            }
             Hit::PerfItem(i) => {
                 let kind = perf_kinds(&self.data.borrow()).get(i).copied();
                 if let Some(k) = kind {
@@ -884,12 +958,34 @@ impl App {
     pub fn on_lbutton_up(&self) {
         let mut ui = self.ui.borrow_mut();
         let resized = ui.col_drag.take().is_some();
-        if ui.drag.take().is_some() || resized {
+        let horizontal = ui.table_drag.take().is_some();
+        let vertical = ui.drag.take().is_some();
+        drop(ui);
+        if horizontal || vertical || resized {
             unsafe { ReleaseCapture() };
         }
-        drop(ui);
         if resized {
             self.save_settings(); // ширины колонок переживают перезапуск
+        }
+        if horizontal {
+            self.invalidate();
+        }
+    }
+
+    pub fn on_horizontal_wheel(&self, delta: i32) -> bool {
+        let mut ui = self.ui.borrow_mut();
+        let Some(bar) = ui.lay.as_ref().and_then(|lay| lay.hbar).filter(|_| !ui.run) else { return false };
+        let step = (delta as f64 / 120.0 * 96.0 * self.scale).round() as i32;
+        ui.table_x = ui.table_x.saturating_add(step).clamp(0, bar.range);
+        ui.tip = None;
+        drop(ui);
+        self.invalidate();
+        true
+    }
+
+    pub fn on_capture_lost(&self) {
+        if self.ui.try_borrow_mut().is_ok_and(|mut ui| ui.table_drag.take().is_some()) {
+            self.invalidate();
         }
     }
 
@@ -947,7 +1043,7 @@ impl App {
     }
 
     pub fn on_key(&self, hwnd: HWND, vk: u32) {
-        use winrust_common::shortcuts::{current_mods, get, Action, MOD_ALT, MOD_CONTROL, MOD_WIN};
+        use winrust_common::shortcuts::{current_mods, get, Action, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN};
         let mods = current_mods();
         let (page, n) = {
             let ui = self.ui.borrow();
@@ -977,6 +1073,10 @@ impl App {
                 self.invalidate();
                 return;
             }
+        }
+        if mods == MOD_SHIFT {
+            let delta = match vk as i32 { VK_LEFT => -120, VK_RIGHT => 120, _ => 0 };
+            if delta != 0 && self.on_horizontal_wheel(delta) { return; }
         }
         // type-ahead: a letter typed over the list narrows the search, as in the Windows Task Manager (#563)
         if mods & (MOD_CONTROL | MOD_ALT | MOD_WIN) == 0 && self.ui.borrow().page_has_search() {
@@ -1057,19 +1157,25 @@ impl App {
 
     // ================= страницы, строки =================
     pub fn go_page(&self, p: Page) {
-        {
+        let release_capture = {
             let mut ui = self.ui.borrow_mut();
             if ui.page == p {
                 return;
             }
             ui.page = p;
             ui.scroll = 0.0;
+            ui.table_x = 0;
+            ui.lay = None; // the old page's column rectangles no longer identify actions on this page
+            ui.hit = Hit::None;
             ui.sel = None;
             ui.search.clear();
             ui.rows.clear();
             ui.hold = None;
             ui.tip = None;
-        }
+            // A keyboard shortcut can switch pages while the pointer has a drag captured.
+            ui.table_drag.take().is_some() | ui.col_drag.take().is_some() | ui.drag.take().is_some()
+        };
+        if release_capture { unsafe { ReleaseCapture() }; }
         self.search.set_text("");
         {
             let mut d = self.data.borrow_mut();
@@ -2092,6 +2198,36 @@ mod tests {
         assert_eq!(no_search.band.h(), BAND_H as i32);
         assert_eq!(no_search.search.w(), 0);
         assert!(no_search.title.r + 8 <= no_search.actions[0].l);
+    }
+
+    #[test]
+    fn process_table_can_reach_its_final_column_and_clamps_on_resize() {
+        let widths = [270, 112, 72, 84, 84, 84, 120, 84, 140];
+        let content = widths.iter().sum::<i32>();
+        for viewport in [624, 800, 1000, 1300] {
+            let left = 220;
+            let right = left + viewport;
+            let bottom = R::new(left, 486, right, 500);
+            let (start, initial) = table_hscroll(bottom, content, 0, 32);
+            assert_eq!(start, 0);
+            let (offset, at_end) = table_hscroll(bottom, content, i32::MAX, 32);
+            assert_eq!(offset, (content - viewport).max(0));
+            let columns = column_edges(left - offset, &widths);
+            assert!(columns.last().copied().unwrap() <= right);
+            if viewport < content {
+                let initial = initial.unwrap();
+                let at_end = at_end.unwrap();
+                assert_eq!(initial.thumb.l, left);
+                assert_eq!(at_end.thumb.r, right);
+                assert_eq!(at_end.offset_at(i32::MIN), 0);
+                assert_eq!(initial.offset_at(i32::MAX), offset);
+                assert_eq!(column_at(&columns, right - 1), Some(widths.len() - 1));
+            } else {
+                assert!(initial.is_none() && at_end.is_none());
+                assert_eq!(offset, 0);
+            }
+            assert!(columns.windows(2).zip(widths).all(|(edges, width)| edges[1] - edges[0] == width));
+        }
     }
 
     #[test]

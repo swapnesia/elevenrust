@@ -134,8 +134,10 @@ impl App {
 
         // шапка
         let sort = ui.sort_of(page);
+        g.clip(lay.header);
         for (i, c) in cols.iter().enumerate() {
             let cell = R::new(xs[i], lay.header.t, xs[i + 1], lay.header.b);
+            if cell.r <= lay.header.l || cell.l >= lay.header.r { continue; }
             let slot = column_slot(page, i);
             let mut fill = None;
             if let Some(m) = c.metric {
@@ -180,6 +182,7 @@ impl App {
         }
 
         // строки
+        g.unclip();
         let row_h = g.px(ROW_H);
         g.clip(area);
         let first = (ui.scroll / row_h as f64).floor().max(0.0) as usize;
@@ -189,7 +192,7 @@ impl App {
             if row.header {
                 // a section heading: the name over the whole row, no cells
                 g.fill(R::new(area.l, y, area.r, y + row_h), th.bg);
-                g.text(R::new(xs[0] + g.px(12.0), y, area.r, y + row_h), row.cells.first().map_or("", String::as_str), Font::Semibold, th.accent);
+                g.text(R::new(area.l + g.px(12.0), y, area.r, y + row_h), row.cells.first().map_or("", String::as_str), Font::Semibold, th.accent);
                 g.hline(area.l, area.r, y + row_h - 1, th.border);
                 continue;
             }
@@ -199,6 +202,7 @@ impl App {
             g.fill(R::new(area.l, y, xs[cols.len()].min(area.r), y + row_h), base);
             for (ci, c) in cols.iter().enumerate() {
                 let cell = R::new(xs[ci], y, xs[ci + 1], y + row_h);
+                if cell.r <= area.l || cell.l >= area.r { continue; }
                 let slot = column_slot(page, ci);
                 let mut tc = th.text;
                 if let Some(Some((v, scale))) = row.heat.get(slot) {
@@ -253,6 +257,14 @@ impl App {
 
         // полоса прокрутки
         draw_vbar(g, lay.vbar, ui.rows.len() as f64 * row_h as f64, ui.scroll, ui.drag.is_some() || ui.hit == Hit::VBar);
+        if let Some(bar) = lay.hbar {
+            let active = ui.hit == Hit::HBar || ui.table_drag.is_some();
+            g.fill(bar.track, th.panel);
+            g.hline(bar.track.l, bar.track.r, bar.track.t, th.border);
+            let inset = g.px(4.0);
+            let thumb = R::new(bar.thumb.l, bar.thumb.t + inset, bar.thumb.r, bar.thumb.b - inset);
+            g.round(thumb, inset, Some(if active { th.accent } else { th.dim.lerp(th.panel, 0.25) }), None);
+        }
     }
 
     // ---------------- «Что тормозит» ----------------

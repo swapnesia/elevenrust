@@ -241,6 +241,8 @@ fn main() {
         hit: Hit::None,
         mouse: (0, 0),
         scroll: 0.0,
+        table_x: 0,
+        table_drag: None,
         drag: None,
         perf_sel: draw::PerfKind::Cpu,
         toast: None,
@@ -324,14 +326,25 @@ fn main() {
                 a.on_lbutton_up();
                 None
             }
+            WM_CAPTURECHANGED => {
+                a.on_capture_lost();
+                None
+            }
             WM_RBUTTONUP => {
                 let (x, y) = xy(l);
                 a.on_rbutton_up(hwnd, x, y);
                 Some(0)
             }
             WM_MOUSEWHEEL => {
-                a.on_wheel(((w >> 16) & 0xFFFF) as i16);
+                let delta = ((w >> 16) & 0xFFFF) as i16;
+                if w & MK_SHIFT as usize == 0 || !a.on_horizontal_wheel(-i32::from(delta)) {
+                    a.on_wheel(delta);
+                }
                 Some(0)
+            }
+            WM_MOUSEHWHEEL => {
+                let delta = ((w >> 16) & 0xFFFF) as i16;
+                a.on_horizontal_wheel(i32::from(delta)).then_some(0)
             }
             winrust_common::touch::WM_GESTURENOTIFY => unsafe {
                 winrust_common::touch::allow_vertical_pan(hwnd as _);
