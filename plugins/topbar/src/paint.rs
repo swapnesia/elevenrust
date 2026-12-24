@@ -266,6 +266,7 @@ pub(super) unsafe fn paint_more(dc: HDC, hot: i32, r: RECT) {
 pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     let [f_txt, f_small, f_glyph, f_bold] = fonts;
     let l = layout(cr.bottom);
+    let rail = native_rail();
     let fg = GetForegroundWindow();
     let (lft, rgt) = (sc(6), cr.right - sc(6));
     let cx = (lft + rgt) / 2;
@@ -286,11 +287,13 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
             let act = b.wins.contains(&fg);
             let att = !act && flash_phase() && flashing_in(&b.wins); // flashing: blinks until it is activated (#129)
             let (th, ta, tp) = (hv(i as i32, hot == i as i32), hv(2000 + i as i32, act), press_t(i as i32));
-            if th > 0.01 || ta > 0.01 || tp > 0.0 {
-                fill(dc, r, mix(mix(mix(pal().bg, pal().hover, th), active_bg, ta), pal().accent, 0.5 * tp), sc(8));
-            }
-            if att {
-                fill(dc, r, mix(pal().bg, pal().accent, 0.4), sc(8));
+            if let Some(m) = rail.filter(|_| i > 0) {
+                rail_app_state(dc, r, m, th, ta, tp, att);
+            } else {
+                if th > 0.01 || ta > 0.01 || tp > 0.0 {
+                    fill(dc, r, mix(mix(mix(pal().bg, pal().hover, th), active_bg, ta), pal().accent, 0.5 * tp), sc(8));
+                }
+                if att { fill(dc, r, mix(pal().bg, pal().accent, 0.4), sc(8)); }
             }
             if i == 0 {
                 start_logo(dc, r, th, tp);
@@ -410,9 +413,13 @@ unsafe fn replace_dc_bitmap(dc: HDC, old: HBITMAP, next: HBITMAP) -> HBITMAP {
 
 /// Only the default and modern Windows looks adopt the ElevenRust rail. Explicit custom
 /// colours still win; the alternate historic, glass, and monospace themes keep their own chrome.
+pub(super) fn native_rail_style(s: Style) -> bool {
+    matches!(s, Style::Normal | Style::Win11Dark | Style::Win11Light)
+}
+
 pub(super) fn native_rail() -> Option<crate::rail_material::Material> {
     let s = style();
-    if !matches!(s, Style::Normal | Style::Win11Dark | Style::Win11Light) { return None }
+    if !native_rail_style(s) { return None }
     let p = pal();
     let colors = winrust_common::style::custom_colors();
     let bg = colors.and_then(|c| (c[0] != u32::MAX).then_some(p.bg));
@@ -441,6 +448,16 @@ pub(super) unsafe fn rail_face(dc: HDC, r: RECT, color: u32) {
     fill(dc, RECT { left, top, right, bottom }, color, sc(12));
 }
 
+/// Every app state stays in the Explorer tile's inset. Keep the app's bitmap
+/// and running/attention marks independent from this surface.
+pub(super) unsafe fn rail_app_state(dc: HDC, r: RECT, rail: crate::rail_material::Material,
+    hover: f32, active: f32, press: f32, attention: bool) {
+    if hover <= 0.01 && active <= 0.01 && press == 0.0 && !attention { return; }
+    let p = pal();
+    let color = mix(mix(mix(rail.tile, p.text, hover * 0.11), p.accent, active * 0.19), p.accent, press * 0.32);
+    rail_face(dc, r, if attention { mix(color, p.accent, 0.40) } else { color });
+}
+
 /// Resting surfaces must be captured in the background alpha mask, not painted over it:
 /// at 100% transparency the controls disappear into the desktop but their icons stay readable.
 unsafe fn rail_rest(dc: HDC, cr: RECT, l: &Layout, rail: crate::rail_material::Material) {
@@ -462,13 +479,9 @@ unsafe fn rail_rest(dc: HDC, cr: RECT, l: &Layout, rail: crate::rail_material::M
         if let Some(x) = l.lead_pos(key) { rail_face(dc, cell(x, (l.bw+l.gap)*n as i32-l.gap), rail.tile); }
         i += n;
     }
-    BTNS.with_borrow(|buttons| {
-        for (i,b) in buttons.iter().take(l.visible_end).enumerate() {
-            if i == 0 || b.pin.is_some() {
-                rail_face(dc, cell(l.btn_pos(i as i32), l.btn_width(i as i32)), rail.tile);
-            }
-        }
-    });
+    for i in 0..l.visible_end as i32 {
+        rail_face(dc, cell(l.btn_pos(i), l.btn_width(i)), rail.tile);
+    }
     if let Some((at, len)) = l.more { rail_face(dc, cell(at, len), rail.tile); }
     RestoreDC(dc, saved);
     let status_at = l.sys.0 + sc(lang_slot());
@@ -761,14 +774,16 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             let act = b.wins.contains(&fg);
             let att = !act && flash_phase() && flashing_in(&b.wins); // flashing: blinks until it is activated (#129)
             let (th, ta, tp) = (if lifted { 1.0 } else { hv(i as i32, hot == i as i32) }, hv(2000 + i as i32, act), press_t(i as i32));
-            if th > 0.01 || ta > 0.01 || tp > 0.0 {
-                let base = if labeled { mix(pal().bg, pal().text, 0.05) } else { pal().bg };
-                fill(dc, r, mix(mix(mix(base, pal().hover, th), active_bg, ta), pal().accent, 0.5 * tp), sc(8));
-            } else if labeled {
-                fill(dc, r, mix(pal().bg, pal().text, 0.05), sc(8));
-            }
-            if att {
-                fill(dc, r, mix(pal().bg, pal().accent, 0.4), sc(8));
+            if let Some(m) = rail.filter(|_| i > 0) {
+                rail_app_state(dc, r, m, th, ta, tp, att);
+            } else {
+                if th > 0.01 || ta > 0.01 || tp > 0.0 {
+                    let base = if labeled { mix(pal().bg, pal().text, 0.05) } else { pal().bg };
+                    fill(dc, r, mix(mix(mix(base, pal().hover, th), active_bg, ta), pal().accent, 0.5 * tp), sc(8));
+                } else if labeled {
+                    fill(dc, r, mix(pal().bg, pal().text, 0.05), sc(8));
+                }
+                if att { fill(dc, r, mix(pal().bg, pal().accent, 0.4), sc(8)); }
             }
             if i == 0 {
                 // Windows logo in four tiles, lit from the top left; grows a little on hover, squeezes on click
@@ -1105,7 +1120,7 @@ mod rail_proof {
             let (mut token, mut gdip): (usize, GdiplusStartupInput) = (0, zeroed());
             gdip.GdiplusVersion = 1;
             assert_eq!(GdiplusStartup(&mut token, &gdip, null_mut()), 0);
-            let (w,h) = (420,48);
+            let (w,h) = (660,48);
             let dc = CreateCompatibleDC(null_mut());
             let (bitmap,bits) = back_buffer(dc,w,h,true);
             assert!(!dc.is_null() && !bits.is_null());
@@ -1119,18 +1134,56 @@ mod rail_proof {
             let mut lf: LOGFONTW = zeroed();
             assert_ne!(GetObjectW(glyph, size_of::<LOGFONTW>() as i32, (&mut lf as *mut LOGFONTW).cast()), 0);
             assert!((-lf.lfHeight) >= 12);
+            let client = RECT {left:0,top:0,right:w,bottom:h};
             let cell = |x,len| RECT {left:x,top:4,right:x+len,bottom:h-4};
-            rail_base(dc, RECT {left:0,top:0,right:w,bottom:h},m,false,false,false);
-            for x in [6,50,94] { rail_face(dc, cell(x,40),m.tile); }
-            start_logo(dc,cell(6,40),0.,0.);
-            text(dc,"\u{E721}",cell(50,40),pal().text,DT_CENTER);
-            text(dc,"\u{E7C4}",cell(94,40),pal().text,DT_CENTER);
-            rail_face(dc,cell(236,86),m.group);
-            chevron(dc,251,24,sc(4),0.,pal().text);
-            text(dc,"\u{E839}",cell(264,24),pal().text,DT_CENTER);
-            text(dc,"\u{E995}",cell(287,28),pal().text,DT_CENTER);
-            let clock = cell(327,87);
-            rail_face(dc, clock,m.tile);
+            // Model three app positions: an Explorer-like pinned button, an ordinary
+            // running-only button, and a second pin. No real window or shell state.
+            BTNS.set((0..4).map(|i| Btn {
+                pin: if i == 1 || i == 3 { Some(i) } else { None },
+                wins: if i == 2 { vec![1usize as HWND] } else { Vec::new() },
+                icon: null_mut(), mon: 0, title: String::new(),
+            }).collect());
+            PRIMARY_N.set(4);
+            let l = layout(w);
+            assert_eq!(l.visible_end, 4);
+            rail_base(dc, client, m, false, false, false);
+            rail_rest(dc, client, &l, m);
+            let midpoint = |i| l.btn_pos(i) + l.btn_width(i) / 2;
+            GdiFlush();
+            for i in 1..4 {
+                assert_eq!(GetPixel(dc, midpoint(i), h / 2), m.tile,
+                    "the resting surface under app {i} should match the Explorer pin");
+            }
+            // At complete transparency a resting tile is background, not a floating
+            // rectangle: the icons and running indicator are the foreground.
+            let bg = background(bits, w, h);
+            let sample = (h / 2 * w + midpoint(2)) as usize;
+            assert_eq!(composite_pixel(bg[sample], bg[sample], 0), 0);
+            start_logo(dc,cell(l.btn_pos(0),l.btn_width(0)),0.,0.);
+            let active = cell(l.btn_pos(2), l.btn_width(2));
+            rail_app_state(dc, active, m, 0., 1., 0., false);
+            GdiFlush();
+            assert_ne!(GetPixel(dc, midpoint(2), h / 2), m.tile);
+            assert_eq!(GetPixel(dc, active.left, h / 2), m.paper, "active state must stay within the same inset");
+            let stock = [
+                windows_sys::Win32::UI::Shell::SIID_FOLDER,
+                windows_sys::Win32::UI::Shell::SIID_APPLICATION,
+                windows_sys::Win32::UI::Shell::SIID_SHIELD,
+            ];
+            use windows_sys::Win32::UI::Shell::{SHGetStockIconInfo, SHSTOCKICONINFO, SHGSI_ICON, SHGSI_SMALLICON};
+            let mut icon_handles = Vec::new();
+            for (i, stock) in (1..4).zip(stock) {
+                let mut info = SHSTOCKICONINFO { cbSize: size_of::<SHSTOCKICONINFO>() as u32, ..zeroed() };
+                let hr = SHGetStockIconInfo(stock, SHGSI_ICON | SHGSI_SMALLICON, &mut info);
+                assert!(hr >= 0 && !info.hIcon.is_null(), "stock icon {stock}: {hr}");
+                task_icon(dc, info.hIcon, midpoint(i) - 12, h / 2 - 14, 24, false, &[]);
+                icon_handles.push(info.hIcon);
+            }
+            for icon in icon_handles { DestroyIcon(icon); }
+            fill(dc, RECT { left: midpoint(2)-5, right: midpoint(2)+5, top: h-9, bottom: h-6 }, pal().accent, sc(3));
+            if let Some(x) = l.lead_pos(SEARCH) { text(dc,"\u{E721}",cell(x,l.bw),pal().text,DT_CENTER); }
+            if let Some(x) = l.lead_pos(TASKVIEW) { text(dc,"\u{E7C4}",cell(x,l.bw),pal().text,DT_CENTER); }
+            let clock = cell(l.clock.0,l.clock.1-l.clock.0);
             draw_rail_clock(dc,clock,true,"21:06","24.12.2026",bold,small);
             GdiFlush();
             let data = std::slice::from_raw_parts(bits,(w*h) as usize);

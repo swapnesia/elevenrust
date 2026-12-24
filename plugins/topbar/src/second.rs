@@ -576,7 +576,12 @@ unsafe fn slots(width: i32, list: &[usize], side: i32) -> ButtonRow {
     }
     let gap = sc(BTN_GAP);
     if !crate::uncombine() {
-        return row_slots(width, list.len(), gap, sc(16), sc(BTN_W + crate::spacing_delta()), side, i18n::style::align_left());
+        let app_width = if crate::paint::native_rail_style(style()) {
+            crate::fit::compact_width(icon_px(), icon_air())
+        } else {
+            sc(BTN_W + crate::spacing_delta())
+        };
+        return row_slots(width, list.len(), gap, sc(16).min(app_width), app_width, side, i18n::style::align_left());
     }
     let own = crate::opt(crate::Opt::OwnMonitor) != 0;
     let labeled: Vec<bool> = BTNS.with_borrow(|btns| {
@@ -653,13 +658,9 @@ unsafe fn paint(hwnd: HWND) {
     let row = slots(cr.right, &list, side.width());
     let overflow_rect = row.more.map(|(x, w)| RECT { left: x, top, right: x + w, bottom: bot });
     if let Some(m) = rail {
-        BTNS.with_borrow(|btns| {
-            for (&(x, w), &i) in row.visible.iter().zip(&list) {
-                if i == 0 || btns.get(i).is_some_and(|b| b.pin.is_some()) {
-                    rail_face(dc, RECT { left:x, top, right:x+w, bottom:bot }, m.tile);
-                }
-            }
-        });
+        for &(x, w) in &row.visible {
+            rail_face(dc, RECT { left:x, top, right:x+w, bottom:bot }, m.tile);
+        }
         if let Some(r) = overflow_rect { rail_face(dc, r, m.tile); }
         if side.clock {
             rail_face(dc, RECT { left:cr.right-side.clock_w, top, right:cr.right-sc(6), bottom:bot }, m.tile);
@@ -674,7 +675,9 @@ unsafe fn paint(hwnd: HWND) {
             let labeled = crate::uncombine() && i > 0 && !away && !b.wins.is_empty() && bw > sc(60);
             let act = !away && b.wins.contains(&fg);
             let att = !act && flash_phase() && flashing_in(&b.wins);
-            if att {
+            if let Some(m) = rail.filter(|_| i > 0) {
+                rail_app_state(dc, r, m, u8::from(hot == i as i32) as f32, u8::from(act) as f32, 0., att);
+            } else if att {
                 fill(dc, r, mix(pal().bg, pal().accent, 0.4), sc(8));
             } else if act {
                 fill(dc, r, mix(pal().active, pal().accent, 0.12), sc(8));
