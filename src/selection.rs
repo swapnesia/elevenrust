@@ -80,21 +80,21 @@ pub(crate) fn run_steps<'a>(steps: impl IntoIterator<Item = (usize, &'a str, boo
     }
 }
 
-/// Which installed plugins `update all` refreshes: bulk components only, never extras (debloat/purge would re-apply).
-pub(crate) fn updatable_all(plugins: impl IntoIterator<Item = (usize, bool, bool, bool)>) -> Vec<usize> {
-    plugins.into_iter().filter(|&(_, has_actions, bulk, installed)| has_actions && bulk && installed).map(|(i, ..)| i).collect()
+/// Fresh-install defaults are not an update policy: optional wintools can refresh only
+/// its existing executable. Cleanup and the other non-bulk extras are still opt-in.
+pub(crate) fn update_eligible(name: &str, has_actions: bool, bulk: bool, installed: bool) -> bool {
+    has_actions && installed && (bulk || name == "wintools")
 }
 
-/// Whether `update <plugin>` must require `--yes` and print the plugin's warning first.
-pub(crate) fn update_needs_yes(bulk: bool) -> bool {
-    !bulk
+pub(crate) fn updatable_all<'a>(plugins: impl IntoIterator<Item = (usize, &'a str, bool, bool, bool)>) -> Vec<usize> {
+    plugins.into_iter().filter(|&(_, name, has_actions, bulk, installed)| update_eligible(name, has_actions, bulk, installed)).map(|(i, ..)| i).collect()
 }
 
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum UpdateAction { Confirm, RefreshPurge, RefreshDebloat, Install }
 
 pub(crate) fn update_action(name: &str, bulk: bool, yes: bool) -> UpdateAction {
-    if update_needs_yes(bulk) && !yes { return UpdateAction::Confirm; }
+    if !bulk && name != "wintools" && !yes { return UpdateAction::Confirm; }
     // These installers invoke --apply. An update may replace the tool but must not run it.
     match name {
         "purge" => UpdateAction::RefreshPurge,
@@ -237,21 +237,24 @@ mod tests {
             assert_eq!(update_action(name, false, true), action);
         }
         assert_eq!(update_action("topbar", true, false), Install);
+        assert_eq!(update_action("wintools", false, false), Install);
         assert_eq!(update_action("extra", false, false), Confirm);
         assert_eq!(update_action("extra", false, true), Install);
     }
 
     #[test]
     fn update_all_skips_non_bulk_extras_and_single_extra_needs_yes() {
-        // (index, has_actions, bulk, installed)
+        // (index, name, has_actions, bulk, installed)
         let plugins = [
-            (0, true, true, true),    // bulk installed -> updated
-            (1, true, true, false),   // bulk not installed -> skipped
-            (2, false, true, true),   // stub -> skipped
-            (3, true, false, true),   // debloat / purge installed -> skipped by `update all`
+            (0, "topbar", true, true, true),
+            (1, "photoview", true, true, false),
+            (2, "stub", false, true, true),
+            (3, "purge", true, false, true),
+            (4, "wintools", true, false, true),
+            (5, "debloat", true, false, true),
+            (6, "wintools", true, false, false),
+            (7, "future-extra", true, false, true),
         ];
-        assert_eq!(updatable_all(plugins), vec![0]);
-        assert!(!update_needs_yes(true));
-        assert!(update_needs_yes(false));
+        assert_eq!(updatable_all(plugins), vec![0, 4]);
     }
 }

@@ -258,6 +258,66 @@ pub(crate) fn open_release(saved: &SavedRelease, hwnd: HWND) -> Result<(), Strin
     download_win::open_verified(&saved.version, &saved.digest, hwnd).map_err(|e| e.to_string())
 }
 
+/// Shared GUI/CLI update dispatch. The lead package already went through normal setup/UAC,
+/// and a selected refresh may not silently install a component that disappeared.
+pub(crate) fn update_installed_plugin(i: usize) -> Result<String, String> {
+    let p = &PLUGINS[i];
+    if !(p.installed)() {
+        return Err(tf!("{} больше не установлен. Список компонентов изменился.", "{} is no longer installed. The component list changed.", p.title.get()));
+    }
+    if p.name != "wintools" { return install_plugin(i); }
+    WARN.lock().unwrap().clear();
+    let changed = refresh_wintools().inspect_err(|e| log(&format!("wintools refresh: {e}")))?;
+    // This specific refresh is payload-only: no launcher/ARP registration, task changes,
+    // default-app/IFEO writes, or forced restarts.
+    let result = if changed {
+        t!("Компонент wintools обновлён. Уже открытые утилиты обновятся при следующем запуске.", "wintools updated. Already-open tools will update next time they open.")
+    } else {
+        t!("Компонент wintools уже актуален.", "wintools is already up to date.")
+    };
+    log(result);
+    Ok(result.into())
+}
+
+fn refresh_wintools() -> Result<bool, String> {
+    let _lock = UpdateLock::acquire().ok_or("another ElevenRust update is running")?;
+    let root = download_win::protected_root().map_err(|e| e.to_string())?;
+    let marker = root.join("WinRust").join("version.txt");
+    if fs::read_to_string(marker).is_ok_and(|v| marker_outdated(current(), &v)) {
+        return Err(t!("Этот установщик старее установленной версии ElevenRust. Откройте ElevenRust в меню «Пуск».",
+            "This setup is older than the installed ElevenRust version. Open ElevenRust from Start.").into());
+    }
+    let name = "wintools.exe";
+    let bytes = PAYLOAD.iter().find(|(n, _)| *n == name).ok_or("wintools.exe is missing from the embedded payload")?.1;
+    let target = root.join("wintools").join(name);
+    if !engine::wintools_registered(&target, installed_wintools_debugger) {
+        return Err(t!("Файл wintools.exe не подтверждён как установленный компонент ElevenRust. Файл не изменён.",
+            "wintools.exe is not registered as an installed ElevenRust component. Its file was not changed.").into());
+    }
+    let work = download_win::fresh_directory(&root).map_err(|e| e.to_string())?;
+    let staged = work.join(name);
+    let result = engine::refresh_installed_binary(&target, &staged, bytes);
+    let _ = fs::remove_file(staged);
+    let _ = fs::remove_dir(work);
+    result
+}
+
+/// Read one recognized machine-wide integration without shelling out or expanding REG_EXPAND_SZ.
+fn installed_wintools_debugger(app: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RegGetValueW, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY};
+    let path = wide(&format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{app}"));
+    let value = wide("Debugger");
+    let mut data = [0u16; 1024];
+    let mut size = size_of_val(&data) as u32;
+    let result = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, path.as_ptr(), value.as_ptr(),
+        RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, null_mut(), data.as_mut_ptr().cast(), &mut size) };
+    if result != 0 || size < 2 || size as usize > size_of_val(&data) || size % 2 != 0 { return None; }
+    let returned = &data[..size as usize / 2];
+    let (&0, contents) = returned.split_last()? else { return None; };
+    if contents.contains(&0) { return None; }
+    String::from_utf16(contents).ok()
+}
+
 fn probe() -> Result<Option<String>, String> {
     if !download::usable_key(LEGACY_KEY) { return Err("ElevenRust signed update channel is not configured".into()); }
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());

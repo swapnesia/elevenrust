@@ -147,11 +147,11 @@ pub(crate) fn cli(args: &[String]) -> i32 {
             }
             return if failed { 1 } else { 0 };
         }
-        // every installed bulk plugin in table order (one UAC prompt for all); extras like purge/debloat are skipped
+        // Installed, updatable components in table order (one UAC prompt); never re-run cleanup extras.
         ["update", "all"] => {
             let mut failed = false;
-            for i in updatable_all((0..PLUGINS.len()).map(|i| (i, PLUGINS[i].actions.is_some(), PLUGINS[i].bulk, (PLUGINS[i].installed)()))) {
-                match install_plugin(i) {
+            for i in updatable_all(PLUGINS.iter().enumerate().map(|(i, p)| (i, p.name, p.actions.is_some(), p.bulk, (p.installed)()))) {
+                match update_installed_plugin(i) {
                     Ok(m) => say(&m),
                     Err(e) => {
                         failed = true;
@@ -171,7 +171,7 @@ pub(crate) fn cli(args: &[String]) -> i32 {
                 }
                 UpdateAction::RefreshPurge => tool_install("purge.exe", &pu_dir(), None).map(|_| n.to_string()),
                 UpdateAction::RefreshDebloat => tool_install("debloat.exe", &db_dir(), None).map(|_| n.to_string()),
-                UpdateAction::Install => install_plugin(i),
+                UpdateAction::Install => update_installed_plugin(i),
             },
         },
         ["uninstall", n] => match plugin_index(n) {

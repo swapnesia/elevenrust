@@ -71,6 +71,36 @@ pub(crate) fn apply_targets(tmp: &Path, targets: &[PathBuf], place_missing: &imp
     Ok(())
 }
 
+/// An installed copy is ours only if a shipped, machine-wide redirect owns exactly its path.
+/// No suffix matching, variable expansion, arguments, or basename-only fallbacks.
+pub(crate) fn wintools_registered(target: &Path, debugger: impl Fn(&str) -> Option<String>) -> bool {
+    let Some(path) = target.to_str() else { return false; };
+    let expected = format!("\"{path}\"");
+    winrust_common::assoc::WT_REPLACES
+        .into_iter()
+        .any(|app| debugger(app).is_some_and(|s| s.eq_ignore_ascii_case(&expected)))
+}
+
+/// Replace one existing executable from the running installer's embedded payload. Never
+/// install a missing product, replay registration, or write anything over identical bytes.
+/// Caller holds its update lock and supplies an exclusively reserved, protected scratch path.
+pub(crate) fn refresh_installed_binary(target: &Path, staged: &Path, contents: &[u8]) -> Result<bool, String> {
+    use std::io::Write as _;
+    let path_error = |e: std::io::Error| format!("{}: {e}", target.display());
+    swap::recover_target(target).map_err(path_error)?;
+    let current = fs::read(target).map_err(path_error)?;
+    if current == contents { return Ok(false); }
+
+    let result = (|| -> std::io::Result<()> {
+        let mut file = fs::OpenOptions::new().write(true).create_new(true).open(staged)?;
+        file.write_all(contents)?;
+        file.sync_all()
+    })();
+    result.map_err(|e| format!("{}: {e}", staged.display()))?;
+    swap_all(staged, &[target.to_owned()])?;
+    Ok(true)
+}
+
 fn fetch_manifest(base: &str, work: &Path, key: &str, transport: &impl ReleaseTransport) -> Result<Manifest, String> {
     let (mt, ms) = (work.join("manifest.txt"), work.join("manifest.sig"));
     transport.fetch(&format!("{base}/latest/download/manifest.txt"), &mt)?;

@@ -172,7 +172,10 @@ fn open_update_page() {
 }
 
 fn updatable() -> impl Iterator<Item = usize> {
-    ready().filter(|&i| INSTALLED[i].load(Relaxed))
+    (0..PLUGINS.len()).filter(|&i| {
+        let p = &PLUGINS[i];
+        update_eligible(p.name, p.actions.is_some(), p.bulk, INSTALLED[i].load(Relaxed))
+    })
 }
 
 /// The picked components, in install order.
@@ -1148,7 +1151,7 @@ fn apply_steps(h: isize, steps: Vec<(usize, bool)>, update: bool) -> Result<Stri
     run_steps(steps.into_iter().map(|(i, install)| (i, PLUGINS[i].name, install)), |i, install| {
         JOB.store(i, Relaxed);
         unsafe { InvalidateRect(h as HWND, null(), 0) };
-        let r = if install { install_plugin(i) } else { uninstall_plugin(i) };
+        let r = if install && update { update_installed_plugin(i) } else if install { install_plugin(i) } else { uninstall_plugin(i) };
         let success = r.is_ok();
         match r {
             Ok(_) => {

@@ -80,7 +80,7 @@ fn known_program_files(flags: KNOWN_FOLDER_FLAG) -> io::Result<PathBuf> {
     }
 }
 
-fn protected_root() -> io::Result<PathBuf> {
+pub(super) fn protected_root() -> io::Result<PathBuf> {
     let current = known_program_files(KF_FLAG_DEFAULT)?;
     let default = known_program_files(KF_FLAG_DEFAULT_PATH)?;
     if !local_absolute(&current) || current != default {
@@ -255,7 +255,7 @@ impl Cache {
 }
 
 /// Temporary files are built in a new owner-only-writable folder with the same ACL as the cache.
-fn fresh_directory(root: &Path) -> io::Result<PathBuf> {
+pub(super) fn fresh_directory(root: &Path) -> io::Result<PathBuf> {
     let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_nanos();
     for attempt in 0..8 {
         let path = root.join(format!("ElevenRust-Download-{}-{seed}-{attempt}", std::process::id()));

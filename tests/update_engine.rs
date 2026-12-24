@@ -481,3 +481,64 @@ fn channel_bounds_the_number_of_discovery_requests() {
     }).unwrap().is_none());
     assert_eq!(calls, 8);
 }
+
+#[test]
+fn selected_payload_replaces_only_the_confirmed_existing_executable() {
+    let d = temp_root("wintools-refresh");
+    let dst = d.join("wintools.exe");
+    let unrelated = d.join("topbar.exe");
+    let stage = d.join("wintools.payload");
+    fs::write(&dst, b"old package").unwrap();
+    fs::write(&unrelated, b"unrelated").unwrap();
+    let held = fs::File::open(&dst).unwrap();
+
+    assert!(engine::refresh_installed_binary(&dst, &stage, b"verified new package").unwrap());
+    assert_eq!(fs::read(&dst).unwrap(), b"verified new package");
+    assert_eq!(fs::read(&unrelated).unwrap(), b"unrelated");
+    let mut old = Vec::new();
+    std::io::Read::read_to_end(&mut &held, &mut old).unwrap();
+    assert_eq!(old, b"old package");
+    drop(held);
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn payload_refresh_is_a_noop_for_matching_bytes_and_does_not_install_missing_targets() {
+    let d = temp_root("wintools-unchanged");
+    let dst = d.join("wintools.exe");
+    let stage = d.join("staged.payload");
+    assert!(engine::refresh_installed_binary(&dst, &stage, b"new").is_err());
+    assert!(!stage.exists() && !dst.exists());
+    fs::write(&dst, b"new").unwrap();
+    assert!(!engine::refresh_installed_binary(&dst, &stage, b"new").unwrap());
+    assert!(!stage.exists());
+    assert_eq!(fs::read(dst).unwrap(), b"new");
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn payload_refresh_keeps_the_old_exe_when_staging_fails() {
+    let d = temp_root("wintools-stage-fails");
+    let dst = d.join("wintools.exe");
+    let stage = d.join("not-owned.payload");
+    fs::write(&dst, b"old").unwrap();
+    fs::write(&stage, b"occupied").unwrap();
+    assert!(engine::refresh_installed_binary(&dst, &stage, b"new").is_err());
+    assert_eq!(fs::read(dst).unwrap(), b"old");
+    assert_eq!(fs::read(stage).unwrap(), b"occupied");
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn wintools_refresh_needs_the_exact_owned_machine_integration() {
+    let target = Path::new(r"C:\Program Files\wintools\wintools.exe");
+    let path = format!(r#""{}""#, target.display());
+    let has = |entry: &str, value: &str| engine::wintools_registered(target, |name| (name == entry).then(|| value.into()));
+    assert!(has("calc.exe", &path));
+    assert!(has("notepad.exe", &path.to_ascii_uppercase()));
+    assert!(!has("unknown.exe", &path));
+    assert!(!has("calc.exe", r#""C:\Different\wintools.exe""#));
+    assert!(!has("calc.exe", &format!("{path} --other-mode")));
+    assert!(!has("calc.exe", r#""%ProgramFiles%\wintools\wintools.exe""#));
+    assert!(!engine::wintools_registered(target, |_| None));
+}
