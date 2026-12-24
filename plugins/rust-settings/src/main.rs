@@ -330,23 +330,6 @@ struct Theme {
 
 use winrust_common::style::rgb;
 
-/// Icon and tile colour of each page, in the order of `pages()` (the coloured squares of macOS' System Settings).
-const ICONS: [(&str, u32); 13] = [
-    ("\u{E7F4}", rgb(10, 132, 255)),
-    ("\u{E767}", rgb(255, 55, 95)),
-    ("\u{E7E8}", rgb(48, 209, 88)),
-    ("\u{E774}", rgb(50, 173, 230)),
-    ("\u{E702}", rgb(0, 122, 255)),
-    ("\u{E71D}", rgb(255, 159, 10)),
-    ("\u{E8FB}", rgb(88, 86, 214)),
-    ("\u{E895}", rgb(52, 199, 89)),
-    ("\u{E771}", rgb(191, 90, 242)),
-    ("\u{E8FD}", rgb(255, 159, 10)),
-    ("\u{E83D}", rgb(48, 176, 199)),
-    ("\u{E765}", rgb(50, 173, 230)),
-    ("\u{E946}", rgb(142, 142, 147)),
-];
-
 const ROW_H: i32 = 52;
 const ROWS_TOP: i32 = 84;
 const COL_MAX: i32 = 760;

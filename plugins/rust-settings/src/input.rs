@@ -195,16 +195,15 @@ pub(super) unsafe fn goto(hwnd: HWND, i: usize) {
             }
             _ => {}
         }
-        home::FX.with_borrow_mut(|f| f.enter(None));
+        home::FX.with_borrow_mut(|f| f.enter());
         refresh_page(hwnd);
     }
 }
 
-/// Grows tile `i` into its page.
+/// Opens the page represented by tile `i`.
 pub(super) unsafe fn open_tile(hwnd: HWND, i: usize) {
     unsafe {
         goto(hwnd, i);
-        home::FX.with_borrow_mut(|f| f.enter(Some((i, true))));
     }
 }
 
@@ -218,18 +217,18 @@ pub(super) unsafe fn release_tile(hwnd: HWND, lp: LPARAM) {
         }) else { return };
         let mut rc: RECT = std::mem::zeroed();
         GetClientRect(hwnd, &mut rc);
-        if tile_under(rc.right, (lp & 0xFFFF) as i16 as i32, (lp >> 16) as i16 as i32) == Some(i) {
+        if tile_under(rc.right, rc.bottom, (lp & 0xFFFF) as i16 as i32, (lp >> 16) as i16 as i32) == Some(i) {
             open_tile(hwnd, i);
         }
         InvalidateRect(hwnd, null(), 0);
     }
 }
 
-pub(super) fn tile_under(cw: i32, x: i32, y: i32) -> Option<usize> {
-    APP.with_borrow(|a| if a.home { home::tile_at(a.pages.len(), cw, a.dpi, a.scroll, x, y) } else { None })
+pub(super) fn tile_under(cw: i32, ch: i32, x: i32, y: i32) -> Option<usize> {
+    APP.with_borrow(|a| if a.home { home::tile_at(a.pages.len(), cw, ch, a.dpi, a.scroll, x, y) } else { None })
 }
 
-/// The page shrinks back into its tile (or returns from a Security sub-page to the card grid).
+/// Returns to the overview (or to Security from one of its subpages).
 pub(super) unsafe fn go_home(hwnd: HWND) {
     gallery::leave();
     unsafe {
@@ -246,13 +245,16 @@ pub(super) unsafe fn go_home(hwnd: HWND) {
             SetFocus(hwnd);
             DestroyWindow(search);
         }
-        let from = APP.with_borrow_mut(|a| {
+        let mut rc: RECT = std::mem::zeroed();
+        GetClientRect(hwnd, &mut rc);
+        APP.with_borrow_mut(|a| {
             (a.pick, a.armed) = (None, None);
-            (a.scroll, a.hover, a.home) = (0, None, true);
+            (a.hover, a.home) = (None, true);
+            a.scroll = home::reveal_tile(a.pages.len(), rc.right, rc.bottom, a.dpi, 0, a.page);
+            a.focus = Some(a.page);
             a.app_query.clear();
-            a.page
         });
-        home::FX.with_borrow_mut(|f| f.enter(Some((from, false))));
+        home::FX.with_borrow_mut(|f| f.enter());
         InvalidateRect(hwnd, null(), 0);
     }
 }

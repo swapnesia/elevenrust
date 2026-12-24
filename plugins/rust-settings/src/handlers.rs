@@ -46,7 +46,7 @@ pub(super) unsafe fn on_mousemove(hwnd: HWND, lp: LPARAM) -> LRESULT {
             return 0; // rows under an open list do not light up
         }
         let gallery_hover = gallery::hover_at(x, y);
-        let tile = tile_under(rc.right, x, y);
+        let tile = tile_under(rc.right, rc.bottom, x, y);
         let (changed, on_back) = APP.with_borrow_mut(|a| {
             let now = if a.home {
                 tile
@@ -97,7 +97,7 @@ pub(super) unsafe fn on_lbuttondown(hwnd: HWND, lp: LPARAM) -> LRESULT {
                 KillTimer(hwnd, MSG_TIMER);
             }
         });
-        if let Some(i) = tile_under(rc.right, x, y) {
+        if let Some(i) = tile_under(rc.right, rc.bottom, x, y) {
             home::FX.with_borrow_mut(|f| f.pressed = Some(i));
             SetCapture(hwnd);
         }
@@ -224,17 +224,19 @@ pub(super) unsafe fn on_keydown(hwnd: HWND, wp: WPARAM) -> LRESULT {
                 GetClientRect(hwnd, &mut rc);
                 let open = APP.with_borrow_mut(|a| {
                     let (n, cols) = (a.pages.len(), home::columns(rc.right, a.dpi));
-                    let Some(at) = a.focus else {
-                        a.focus = Some(a.page); // the first key only shows where the focus is
-                        return matches!(k, VK_RETURN | VK_SPACE).then_some(a.page);
+                    if n == 0 { return None; }
+                    let at = a.focus.unwrap_or(a.page).min(n - 1);
+                    let to = match k {
+                        VK_LEFT if a.focus.is_some() => at.saturating_sub(1),
+                        VK_RIGHT if a.focus.is_some() => (at + 1).min(n - 1),
+                        VK_UP if a.focus.is_some() => if at >= cols { at - cols } else { at },
+                        VK_DOWN if a.focus.is_some() => (at + cols).min(n - 1),
+                        VK_RETURN | VK_SPACE => return Some(at),
+                        _ => at,
                     };
-                    match k {
-                        VK_LEFT => a.focus = Some(at.saturating_sub(1)),
-                        VK_RIGHT => a.focus = Some((at + 1).min(n - 1)),
-                        VK_UP => a.focus = Some(if at >= cols { at - cols } else { at }),
-                        VK_DOWN => a.focus = Some((at + cols).min(n - 1)),
-                        _ => return Some(at),
-                    }
+                    a.focus = Some(to);
+                    a.scroll = home::reveal_tile(n, rc.right, rc.bottom, a.dpi, a.scroll, to);
+                    a.hover = None;
                     None
                 });
                 if let Some(i) = open {

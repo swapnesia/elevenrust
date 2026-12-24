@@ -308,7 +308,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             let target = if sec_home {
                 a.scroll.min(security::home_max_scroll(cw, ch, a.dpi.max(1)))
             } else {
-                a.pages.get(a.page).map_or(0, |pg| if a.home { a.scroll } else { a.scroll.min(max_scroll(pg.rows.len(), ch * 96 / a.dpi.max(1))) })
+                a.pages.get(a.page).map_or(0, |pg| if a.home { 0 } else { a.scroll.min(max_scroll(pg.rows.len(), ch * 96 / a.dpi.max(1))) })
             };
             let scroll = home::FX.with_borrow_mut(|f| f.scroll(p(target)));
             gallery::set_frame(a, cw, ch, scroll);
@@ -334,7 +334,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 winrust_common::style::backdrop(mem, rc, a.dpi as f32 / 96.0);
             }
             if a.home {
-                paint_home(mem, a, &t, cw);
+                paint_home(mem, a, &t, cw, ch);
             } else if sec_home {
                 security::paint_home(mem, a, &t, cw, ch);
             } else if let Some(pg) = a.pages.get(a.page) {
@@ -360,9 +360,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             let nudge = (p(3) as f32 * lit) as i32;
             text(mem, icon_s, "\u{E72B}", RECT { left: b.left - nudge, right: b.right - nudge, ..b }, t.fg, DT_CENTER);
             let (ix, iy, is) = title_icon(cw, a.dpi);
-            // while its cube is breaking the small one beside the title is not there yet
-            let whole = home::FX.with_borrow_mut(|f| f.morph()).map_or(1.0, |(_, k, _)| ((k - 0.6) / 0.4).max(0.0));
-            home::icon(mem, a.page, ix, iy, is, whole, 0.0, t.square.then_some(t.accent));
+            page_icon(mem, a.page, ix, iy, is, &t);
             text(mem, title, &pg.title, RECT { left: cl + p(100), top: p(18), right: title_right, bottom: p(70) }, t.fg, DT_LEFT);
             }
             // rows scroll under the title: nothing is drawn above their top edge
@@ -724,17 +722,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 }
                 RestoreDC(mem, saved);
             }
-            // the cube of the tile breaks apart over its page, or flies back together on the grid
-            if let Some((i, k, opening)) = home::FX.with_borrow_mut(|f| f.morph()) {
-                if let Some(&from) = home::tiles(a.pages.len(), cw, a.dpi).get(i) {
-                    let (cx, cy) = ((from.left + from.right) as f32 / 2.0, (from.top + p(48)) as f32);
-                    let apart = home::burst(if opening { k } else { 1.0 - k });
-                    if opening {
-                        home::veil(mem, rc, t.bg, 1.0 - home::ease_out((k - 0.15) / 0.6), 0);
-                    }
-                    home::shatter(mem, i, cx, cy, p(54) as f32 * (1.0 + 1.6 * apart), apart);
-                }
-            }
+
         });
         BitBlt(dc, 0, 0, cw, ch, mem, 0, 0, SRCCOPY);
         SelectObject(mem, old);
@@ -759,43 +747,80 @@ pub(super) fn title_icon(cw: i32, dpi: i32) -> (f32, f32, f32) {
     ((b.right + p(34)) as f32, (b.top + b.bottom) as f32 / 2.0, p(38) as f32)
 }
 
-/// The grid of pages: tiles rise in one after another, lift under the pointer and sink when pressed.
-unsafe fn paint_home(mem: HDC, a: &App, t: &Theme, cw: i32) {
+/// Derive readable accents even for very light (or very dark) custom accent colours.
+fn readable_accent(t: &Theme) -> u32 {
+    let luminance = |c: u32| {
+        let lin = |shift: u32| {
+            let v = (c >> shift & 255) as f32 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(0) + 0.7152 * lin(8) + 0.0722 * lin(16)
+    };
+    let surface = luminance(mix(t.card, t.accent, 0.14));
+    for step in 0..=10 {
+        let ink = mix(t.accent, t.fg, step as f32 / 10.0);
+        let l = luminance(ink);
+        if (l.max(surface) + 0.05) / (l.min(surface) + 0.05) >= 3.0 { return ink; }
+    }
+    t.fg
+}
+
+unsafe fn badge(dc: HDC, t: &Theme, i: usize, r: RECT, corner: i32, ink: u32) {
     unsafe {
-        let p = |v: i32| (v as f64 * (a.dpi as f64 / 96.0)) as i32;
-        let [body, title, ..] = a.fonts;
-        let rd = |v: i32| if t.square { 0 } else { p(v) };
-        let scroll = home::FX.with_borrow_mut(|f| f.scroll(p(a.scroll)));
-        // the cube being glued back is drawn by the pieces, not by its tile
-        let glued = home::FX.with_borrow_mut(|f| f.morph()).filter(|m| !m.2).map(|m| m.0);
-        let head = home::FX.with_borrow_mut(|f| f.appear(0, 0.4));
-        let top = p(22) - scroll - ((1.0 - home::ease_out(head)) * p(16) as f32) as i32;
-        let name = t!("Параметры", "Settings", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定");
-        let hr = RECT { left: 0, top, right: cw, bottom: top + p(56) };
-        text(mem, title, name, hr, mix(t.bg, t.fg, head), DT_CENTER);
+        let s = (r.bottom - r.top) as f32;
+        shape(dc, r, mix(t.card, t.accent, 0.14), if t.square { 0 } else { corner });
+        home::icon(dc, i, (r.left + r.right) as f32 / 2.0, (r.top + r.bottom) as f32 / 2.0, s * 0.60, ink);
+    }
+}
+
+pub(super) unsafe fn page_icon(dc: HDC, i: usize, cx: f32, cy: f32, size: f32, t: &Theme) {
+    let (x, y, h) = (cx.round() as i32, cy.round() as i32, (size / 2.0).round() as i32);
+    unsafe { badge(dc, t, i, RECT { left: x - h, top: y - h, right: x + h, bottom: y + h }, (size * 0.40) as i32, readable_accent(t)); }
+}
+
+/// Draw the overview with a fixed heading, flat category cards and one accent inherited from the shared theme.
+unsafe fn paint_home(mem: HDC, a: &App, t: &Theme, cw: i32, ch: i32) {
+    unsafe {
+        let p = |v: i32| v * a.dpi.max(1) / 96;
+        let (left, right) = home::edges(cw, a.dpi);
+        let top = home::header_height(a.dpi);
+        let max = home::home_max_scroll(a.pages.len(), cw, ch, a.dpi);
+        // Use the same (unanimated) origin as hit testing, including after a resize.
+        let offset = a.scroll.clamp(0, max);
+        let scroll = p(offset);
+        let [body, title, _, small, _, _] = a.fonts;
+        let accent = readable_accent(t);
+        let [br, cr] = if t.square { [0, 0] } else { [p(15), p(18)] };
+        let name = t!("Параметры", "Settings", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定", ko: "설정");
+        badge(mem, t, glyphs::LOGO, RECT { left, top: p(20), right: left + p(46), bottom: p(66) }, br, accent);
+        text(mem, small, "ElevenRust", RECT { left: left + p(60), top: p(16), right, bottom: p(36) }, t.dim, DT_LEFT);
+        text(mem, title, name, RECT { left: left + p(60), top: p(34), right, bottom: p(74) }, t.fg, DT_LEFT);
+        let saved = SaveDC(mem);
+        IntersectClipRect(mem, 0, top, cw, ch);
         for (i, (pg, r)) in a.pages.iter().zip(home::tiles(a.pages.len(), cw, a.dpi)).enumerate() {
-            let (ap, (lit, press)) = home::FX.with_borrow_mut(|f| (f.appear(i, 0.42), f.tile(i, a.hover == Some(i) || a.focus == Some(i))));
-            let e = home::ease_out(ap);
-            let dy = -scroll + ((1.0 - e) * p(40) as f32 - lit * p(6) as f32 + press * p(4) as f32) as i32;
-            let grow = (lit * p(3) as f32 - press * p(7) as f32 - (1.0 - e) * p(12) as f32) as i32;
-            let c = RECT { left: r.left - grow, top: r.top + dy - grow, right: r.right + grow, bottom: r.bottom + dy + grow };
-            let d = rd(18) * 2;
-            // the shadow deepens as the tile lifts
-            for k in [3, 2, 1] {
-                let s = p(4 * k);
-                home::veil(mem, RECT { left: c.left - s / 3, top: c.top + s, right: c.right + s / 3, bottom: c.bottom + s }, 0, 0.09 * lit, d + s);
-            }
-            if a.focus == Some(i) {
-                shape(mem, RECT { left: c.left - p(2), top: c.top - p(2), right: c.right + p(2), bottom: c.bottom + p(2) }, t.accent, d + p(4));
-            }
-            shape(mem, c, mix(t.card, t.fg, 0.055 * lit), d);
-            let size = p(54) as f32 * (1.0 + 0.13 * lit) * (0.6 + 0.4 * home::ease_back(ap));
-            let mx = (c.left + c.right) as f32 / 2.0;
-            if glued != Some(i) {
-                home::icon(mem, i, mx, (c.top + p(48)) as f32 - lit * p(2) as f32, size, 1.0, press, t.square.then_some(mix(t.dim, t.accent, lit)));
-            }
-            text(mem, body, &pg.title, RECT { left: c.left + p(8), top: c.bottom - p(40), right: c.right - p(8), bottom: c.bottom - p(12) }, mix(mix(t.dim, t.fg, 0.75), t.fg, lit), DT_CENTER);
-            home::veil(mem, c, t.bg, 1.0 - e, d);
+            let r = RECT { top: r.top - scroll, bottom: r.bottom - scroll, ..r };
+            if r.bottom <= top { continue; }
+            if r.top >= ch { break; }
+            let (lit, press) = home::FX.with_borrow_mut(|f| f.tile(i, a.hover == Some(i)));
+            let focused = a.focus == Some(i);
+            let border = if focused { accent } else { mix(t.sep, accent, 0.24 * lit) };
+            shape(mem, r, border, cr);
+            let inner = RECT { left: r.left + p(1), top: r.top + p(1), right: r.right - p(1), bottom: r.bottom - p(1) };
+            shape(mem, inner, mix(mix(t.card, t.hover, lit), t.accent, 0.095 * press), (cr - p(2)).max(0));
+            if r.right - r.left < p(94) { continue; }
+            let mark = RECT { left: r.left + p(12), top: r.top + p(10), right: r.left + p(52), bottom: r.top + p(50) };
+            badge(mem, t, i, mark, br, accent);
+            text(mem, body, &pg.title,
+                RECT { left: mark.right + p(12), top: r.top, right: r.right - p(32), bottom: r.bottom }, t.fg, DT_LEFT);
+            home::icon(mem, glyphs::CHEVRON, (r.right - p(17)) as f32,
+                (r.top + r.bottom) as f32 / 2.0, p(15) as f32, mix(t.dim, accent, lit));
+        }
+        RestoreDC(mem, saved);
+        if max > 0 && ch > top + p(28) {
+            let height = ch - top - p(16);
+            let thumb = (height * height / (height + p(max))).clamp(p(26).min(height), height);
+            let y = top + p(4) + (height - thumb) * offset / max;
+            shape(mem, RECT { left: cw - p(9), top: y, right: cw - p(5), bottom: y + thumb }, mix(t.bg, t.dim, 0.65), p(4));
         }
     }
 }
@@ -809,4 +834,67 @@ pub(super) fn bar(cw: i32, ch: i32, dpi: i32) -> (RECT, RECT) {
     let r = RECT { left: l, top: ch - p(78), right: l + w, bottom: ch - p(24) };
     let e = RECT { left: r.left + w * 11 / 20, top: r.top + p(12), right: r.right - p(12), bottom: r.bottom - p(12) };
     (r, e)
+}
+
+#[cfg(test)]
+mod home_render_tests {
+    use super::*;
+    use windows_sys::Win32::Graphics::GdiPlus::*;
+
+    #[test]
+    fn overview_renders_flat_accents_and_bottom_page_without_a_window() {
+        unsafe {
+            let mut token = 0;
+            let input = GdiplusStartupInput { GdiplusVersion: 1, ..std::mem::zeroed() };
+            assert_eq!(GdiplusStartup(&mut token, &input, null_mut()), Ok);
+            for (bg, fg, accent, name) in [(0x201A16, 0xF7F3EF, 0xEDB979, "dark"), (0xF6F4F1, 0x28221D, 0xAB5800, "light")] {
+                let (w, h) = (940, 580);
+                let mut bits = null_mut();
+                let dc = CreateCompatibleDC(null_mut());
+                let desc = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..std::mem::zeroed() }, ..std::mem::zeroed() };
+                let bmp = CreateDIBSection(dc, &desc, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+                assert!(!bmp.is_null());
+                let old = SelectObject(dc, bmp as _);
+                let t = Theme { bg, fg, accent, side: bg, card: mix(bg, fg, 0.035), dim: mix(bg, fg, 0.75), sep: mix(bg, fg, 0.15),
+                    hover: mix(bg, fg, 0.09), off: mix(bg, fg, 0.25), square: false };
+                let font = |h: i32, weight: i32| CreateFontW(-h, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, wide("Segoe UI").as_ptr());
+                let fonts = [font(15, 400), font(28, 600), null_mut(), font(12, 400), null_mut(), null_mut()];
+                let titles = ["Display", "Sound", "Power & storage", "Network", "Bluetooth", "Apps", "Default apps", "Windows Update",
+                    "Personalization", "Right-click menu", "Security", "Shortcuts", "About"];
+                assert_eq!(titles.len(), PAGE_KEYS.len());
+                let mut a = App { home: true, dpi: 96, fonts: fonts.map(|f| f as isize), focus: Some(8),
+                    pages: titles.iter().map(|s| Page { title: (*s).into(), rows: vec![] }).collect(), ..App::default() };
+                a.scroll = home::home_max_scroll(a.pages.len(), w, h, a.dpi);
+                shape(dc, RECT { left: 0, top: 0, right: w, bottom: h }, t.bg, 0);
+                paint_home(dc, &a, &t, w, h);
+                GdiFlush();
+                let pixel = |x, y| { *((bits as *const u32).offset((y * w + x) as isize)) & 0xFF_FFFF };
+                let bgr = |c: u32| (c & 255) << 16 | (c & 0xFF00) | (c >> 16 & 255);
+                let cards = home::tiles(titles.len(), w, 96);
+                let r = cards.last().unwrap();
+                let y = (r.top + r.bottom) / 2 - a.scroll;
+                assert_eq!(pixel(0, y), bgr(t.bg));
+                assert_eq!(pixel(r.left + 90, y + 18), bgr(t.card), "last card must be fully visible");
+                assert_eq!(pixel(r.left + 18, y), bgr(mix(t.card, t.accent, 0.14)), "badge uses the theme's accent, not a hard-coded hue");
+                let icon = readable_accent(&t);
+                assert!((r.left + 20..r.left + 44).any(|x| (y - 11..y + 11).any(|y2| pixel(x, y2) == bgr(icon))), "last outline glyph is drawn");
+                if let Some(dir) = std::env::var_os("ELEVENRUST_SETTINGS_PROOF_DIR") {
+                    let bitmap: &[u8] = std::slice::from_raw_parts(bits as *const u8, (w * h * 4) as usize);
+                    let mut file = b"BM".to_vec();
+                    file.extend_from_slice(&((54 + bitmap.len()) as u32).to_le_bytes());
+                    file.extend_from_slice(&[0; 4]);
+                    file.extend_from_slice(&54u32.to_le_bytes());
+                    file.extend_from_slice(std::slice::from_raw_parts((&desc.bmiHeader as *const BITMAPINFOHEADER).cast(), 40));
+                    file.extend_from_slice(bitmap);
+                    std::fs::write(std::path::Path::new(&dir).join(format!("settings-{name}.bmp")), file).unwrap();
+                }
+                SelectObject(dc, GetStockObject(SYSTEM_FONT));
+                for f in fonts.into_iter().filter(|f| !f.is_null()) { DeleteObject(f as _); }
+                SelectObject(dc, old);
+                DeleteObject(bmp as _);
+                DeleteDC(dc);
+            }
+            GdiplusShutdown(token);
+        }
+    }
 }
