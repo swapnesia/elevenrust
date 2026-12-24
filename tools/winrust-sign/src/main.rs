@@ -3,6 +3,7 @@
 //!   winrust-sign sign <file> <signature out>
 //! The private key never goes into the repository. Lose it and installed copies can no longer be updated automatically
 //! (they would need a new installer with a new public key): keep a backup somewhere offline.
+mod launcher;
 use ed25519_dalek::{Signer, SigningKey};
 use std::{env, fs, path::PathBuf, process::exit};
 
@@ -29,6 +30,9 @@ fn load() -> SigningKey {
 fn main() {
     let a: Vec<String> = env::args().skip(1).collect();
     match a.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["release-public"] => println!("{}", launcher::secret_input(true).unwrap_or_else(|e| fail(&e))),
+        ["release-sign"] => println!("{}", launcher::secret_input(false).unwrap_or_else(|e| fail(&e))),
+        ["release-verify", public, file, sig] => launcher::verify(public, file.as_ref(), sig.as_ref()).unwrap_or_else(|e| fail(&e)),
         ["keygen", out] => {
             let p = key_path();
             if p.exists() {
