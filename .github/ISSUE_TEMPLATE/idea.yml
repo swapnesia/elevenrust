@@ -1,0 +1,16 @@
+name: Feature or design idea
+description: Tell us what would make ElevenRust easier to use
+title: "[Idea]: "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What were you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What would make it easier?
+    validations:
+      required: true

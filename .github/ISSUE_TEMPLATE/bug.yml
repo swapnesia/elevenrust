@@ -1,0 +1,29 @@
+name: Bug report
+description: Report something that went wrong in ElevenRust
+title: "[Bug]: "
+body:
+  - type: input
+    id: build
+    attributes:
+      label: ElevenRust version or commit SHA
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows build, VM software and display scaling
+      placeholder: "Example: Windows 11 (winver), Hyper-V, 150%"
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Include the component, expected result, and steps. Remove local paths, usernames and other private data from screenshots or logs.
+    validations:
+      required: true
+  - type: textarea
+    id: restore
+    attributes:
+      label: Was the stock Windows desktop restored?
+      description: Leave blank if you did not change the Windows shell.

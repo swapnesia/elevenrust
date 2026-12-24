@@ -1,0 +1,681 @@
+//! Static, offline ElevenRust wallpaper gallery. Only a deliberate Apply writes a full image.
+use super::*;
+#[path = "gallery_layout.rs"]
+mod layout;
+pub(super) use layout::Target;
+use layout::{BoxPx, COLUMNS, SLOTS, WALLS};
+use std::{cell::Cell, fs::{self, OpenOptions}, io::{self, Read, Write}, path::{Path, PathBuf}, sync::OnceLock};
+
+struct Asset {
+    id: &'static str,
+    full: &'static [u8],
+    thumbnail: &'static [u8],
+}
+
+macro_rules! originals {
+    ($($id:literal),+ $(,)?) => {
+        &[$(Asset {
+            id: $id,
+            full: include_bytes!(concat!("../../../assets/elevenrust-wallpapers/", $id, ".jpg")),
+            thumbnail: include_bytes!(concat!("../../../assets/elevenrust-wallpapers/thumbs/", $id, ".jpg")),
+        }),+]
+    };
+}
+const ASSETS: &[Asset] = originals!("01", "02", "03", "04", "05", "06");
+const MANIFEST: &str = include_str!("../../../assets/elevenrust-wallpapers/manifest.tsv");
+
+#[derive(Clone, Copy)]
+struct Entry<'a> { title: &'a str, group: &'a str }
+
+fn parse_manifest(data: &str) -> Option<[Entry<'_>; ASSETS.len()]> {
+    let mut ordered = [None; ASSETS.len()];
+    let mut names = std::collections::HashSet::new();
+    for line in data.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let mut fields = line.split('\t').map(str::trim);
+        let (id, title, group) = (fields.next()?, fields.next()?, fields.next()?);
+        if id == "id" && ordered.iter().all(Option::is_none) {
+            continue; // the catalog may have a TSV header
+        }
+        let index = ASSETS.iter().position(|asset| asset.id == id)?;
+        if fields.next().is_some() || title.is_empty() || group.is_empty()
+            || ordered[index].is_some() || !names.insert(title.to_lowercase()) {
+            return None;
+        }
+        ordered[index] = Some(Entry { title, group });
+    }
+    ordered.iter().all(Option::is_some).then(|| ordered.map(Option::unwrap))
+}
+
+fn catalog() -> Option<&'static [Entry<'static>; ASSETS.len()]> {
+    static PARSED: OnceLock<Option<[Entry<'static>; ASSETS.len()]>> = OnceLock::new();
+    PARSED.get_or_init(|| parse_manifest(MANIFEST)).as_ref()
+}
+
+#[derive(Clone, Copy, Default)]
+struct GalleryState {
+    open: bool,
+    pending: Option<usize>,
+}
+impl GalleryState {
+    fn toggle(&mut self) {
+        self.open = !self.open;
+        self.pending = None;
+    }
+    fn select(&mut self, index: usize) {
+        if self.open && index < ASSETS.len() { self.pending = Some(index); }
+    }
+    fn discard_preview(&mut self) { self.pending = None; }
+    fn selection(self) -> Option<usize> {
+        self.pending.filter(|_| self.open)
+    }
+}
+thread_local! {
+    static STATE: Cell<GalleryState> = const { Cell::new(GalleryState { open: true, pending: None }) };
+    static FOCUS: Cell<Option<Target>> = const { Cell::new(None) };
+    static HOVER: Cell<Option<Target>> = const { Cell::new(None) };
+    static FRAME: Cell<Option<Frame>> = const { Cell::new(None) };
+    // The paint pass only reaches visible rows. Cache one native bitmap per preview, not per DPI/paint.
+    static PREVIEWS: RefCell<[Option<Thumbnail>; ASSETS.len()]> = const { RefCell::new([const { None }; ASSETS.len()]) };
+}
+
+pub(super) fn toggle() {
+    STATE.update(|mut state| { state.toggle(); state });
+    FRAME.set(None);
+    HOVER.set(None);
+}
+pub(super) fn select(index: usize) { STATE.update(|mut state| { state.select(index); state }); }
+fn selected(index: usize) -> bool { STATE.get().selection() == Some(index) }
+
+pub(super) fn is_gallery(row: &Row) -> bool {
+    matches!(row, Row::WallpaperGrid(_) | Row::Item(_, _, Cmd::ToggleBuiltinWallpapers | Cmd::ApplyBuiltinWallpaper))
+}
+
+pub(super) fn rows() -> Vec<Row> {
+    let Some(entries) = catalog() else { return vec![] };
+    let state = STATE.get();
+    let mut rows = vec![Row::Item(t!("Обои ElevenRust", "ElevenRust wallpapers").into(),
+        if state.open { t!("Свернуть галерею", "Collapse gallery").into() } else { tf!("{} изображений", "{} images", entries.len()) },
+        Cmd::ToggleBuiltinWallpapers)];
+    if state.open {
+        rows.extend((0..SLOTS).map(Row::WallpaperGrid));
+        rows.push(Row::Item(t!("Применить обои", "Apply wallpaper").into(), String::new(), Cmd::ApplyBuiltinWallpaper));
+    }
+    rows
+}
+
+/// The gallery owns its rows. Do not rebuild other settings on a click.
+pub(super) fn refresh_rows() {
+    let ready = rows();
+    APP.with_borrow_mut(|app| {
+        let page = app.page;
+        let Some(page) = app.pages.get_mut(page) else { return };
+        if let Some(start) = page.rows.iter().position(is_gallery) {
+            let len = page.rows[start..].iter().take_while(|r| is_gallery(r)).count();
+            page.rows.splice(start..start + len, ready);
+            app.hover = None;
+        }
+    });
+}
+
+#[derive(Clone, Copy)]
+struct Frame {
+    page: usize,
+    first: usize,
+    dpi: i32,
+    scroll: i32,
+    left: i32,
+    right: i32,
+    bottom: i32,
+}
+
+fn scale(v: i32, dpi: i32) -> i32 { v * dpi.max(1) / 96 }
+
+impl Frame {
+    fn row(self, slot: usize, span: usize) -> BoxPx {
+        let y = |j: usize| scale(ROWS_TOP + ROW_H * (self.first + j) as i32, self.dpi) - self.scroll;
+        BoxPx { l: self.left, t: y(slot), r: self.right, b: y(slot + span) }
+    }
+
+    fn tile(self, i: usize) -> Option<BoxPx> {
+        layout::tile(self.row(1 + (i / COLUMNS) * 2, 2), self.dpi, i % COLUMNS)
+    }
+
+    fn apply(self) -> BoxPx {
+        let bx = self.row(1 + SLOTS as usize, 1);
+        let p = |v| scale(v, self.dpi);
+        BoxPx { l: (bx.r - p(172)).max(bx.l + p(14)), t: bx.t + p(9),
+            r: bx.r - p(14), b: bx.b - p(9) }
+    }
+}
+
+fn first_row(a: &App) -> Option<usize> {
+    if a.home { return None }
+    a.pages.get(a.page)?.rows.iter().position(is_gallery)
+}
+
+/// Hit testing uses the painted device-pixel position, not the scroll destination.
+pub(super) fn set_frame(a: &App, width: i32, bottom: i32, scroll: i32) {
+    FRAME.set(first_row(a).map(|first| {
+        let (left, right) = col(width, a.dpi);
+        Frame { page: a.page, first, dpi: a.dpi, scroll, left, right, bottom }
+    }));
+    if scroll != scale(a.scroll, a.dpi) { HOVER.set(None); }
+}
+
+/// Outer Some consumes clicks on this surface, including gaps and disabled Apply.
+pub(super) fn target_at(a: &App, x: i32, y: i32) -> Option<Option<Target>> {
+    let f = FRAME.get().filter(|f| !a.home && f.page == a.page && f.dpi == a.dpi)?;
+    if a.pending != 0 || a.prompt.is_some() || a.pick.is_some() || y < scale(ROWS_TOP, f.dpi) || y >= f.bottom {
+        return None;
+    }
+    if f.row(0, 1).contains(x, y) { return Some(Some(Target::Toggle)); }
+    if !STATE.get().open || !f.row(1, SLOTS as usize + 1).contains(x, y) { return None; }
+    if f.apply().contains(x, y) { return Some(STATE.get().selection().map(|_| Target::Apply)); }
+    Some((0..WALLS).find(|&i| f.tile(i).is_some_and(|r| r.contains(x, y))).map(Target::Tile))
+}
+
+pub(super) fn hover_at(x: i32, y: i32) -> bool {
+    let target = APP.with_borrow(|a| target_at(a, x, y).flatten());
+    HOVER.replace(target) != target
+}
+
+pub(super) fn clear_hover() -> bool { HOVER.take().is_some() }
+pub(super) fn has_feedback() -> bool { HOVER.get().is_some() || FOCUS.get().is_some() }
+pub(super) fn clear_focus() -> bool { FOCUS.take().is_some() }
+pub(super) fn leave() { FRAME.set(None); HOVER.set(None); FOCUS.set(None); }
+
+fn outside_target(row: &Row) -> Option<Target> {
+    match row {
+        Row::Cycle(_, _, Op::AppearanceMode) => Some(Target::Mode),
+        Row::Cycle(_, _, Op::AppearanceAccent) => Some(Target::Accent),
+        Row::Item(_, _, Cmd::ApplyAppearance) => Some(Target::ApplyTheme),
+        Row::Item(_, _, Cmd::DiscardAppearance) => Some(Target::DiscardTheme),
+        Row::Item(_, _, Cmd::Wallpaper) => Some(Target::Browse),
+        _ => None,
+    }
+}
+
+pub(super) fn back_focused() -> bool { FOCUS.get() == Some(Target::Back) }
+
+pub(super) fn outside_focused(row: &Row) -> bool {
+    outside_target(row).is_some_and(|target| FOCUS.get() == Some(target))
+}
+
+fn outside_row(a: &App, target: Target) -> Option<usize> {
+    a.pages.get(a.page)?.rows.iter().position(|row| outside_target(row) == Some(target))
+}
+
+unsafe fn reveal(hwnd: HWND, target: Target) {
+    if target == Target::Back { return }
+    let mut rc: RECT = unsafe { std::mem::zeroed() };
+    unsafe { GetClientRect(hwnd, &mut rc) };
+    let by = APP.with_borrow(|a| {
+        let Some(first) = first_row(a) else { return 0 };
+        let (row, span) = match target {
+            Target::Toggle => (first, 1),
+            Target::Tile(i) => (first + 1 + i / COLUMNS * 2, 2),
+            Target::Apply => (first + 1 + SLOTS as usize, 1),
+            _ => {
+                let Some(row) = outside_row(a, target) else { return 0 };
+                (row, 1)
+            }
+        };
+        let top = ROWS_TOP + ROW_H * row as i32;
+        let bottom = top + ROW_H * span;
+        let viewport = rc.bottom * 96 / a.dpi.max(1);
+        if top - a.scroll < ROWS_TOP + 4 {
+            top - ROWS_TOP - 4 - a.scroll
+        } else if bottom - a.scroll > viewport - 12 {
+            bottom - viewport + 12 - a.scroll
+        } else { 0 }
+    });
+    unsafe { input::clamp_scroll(hwnd, by) };
+}
+
+pub(super) unsafe fn activate(hwnd: HWND, target: Target) {
+    FOCUS.set(Some(target));
+    let cmd = match target {
+        Target::Back => { unsafe { input::go_home(hwnd) }; return }
+        Target::Mode | Target::Accent => {
+            let op = if target == Target::Mode { Op::AppearanceMode } else { Op::AppearanceAccent };
+            if let Some(row) = APP.with_borrow(|a| outside_row(a, target)) {
+                unsafe { open_pick(hwnd, op, row); }
+            }
+            return;
+        }
+        Target::ApplyTheme => Cmd::ApplyAppearance,
+        Target::DiscardTheme => Cmd::DiscardAppearance,
+        Target::Browse => Cmd::Wallpaper,
+        Target::Toggle => Cmd::ToggleBuiltinWallpapers,
+        Target::Tile(i) => Cmd::PreviewBuiltinWallpaper(i),
+        Target::Apply if STATE.get().selection().is_some() => Cmd::ApplyBuiltinWallpaper,
+        Target::Apply => return,
+    };
+    let prior = STATE.get().selection();
+    unsafe { input::run_cmd(hwnd, "", cmd) };
+    if target == Target::Apply && STATE.get().selection().is_none() {
+        FOCUS.set(prior.map(Target::Tile));
+    }
+}
+
+fn cancel_drafts() {
+    STATE.update(|mut state| { state.discard_preview(); state });
+    appearance_editor::discard();
+    clear_focus();
+    HOVER.set(None);
+}
+
+pub(super) unsafe fn key(hwnd: HWND, key: u16) -> bool {
+    if !matches!(key, VK_TAB | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_RETURN | VK_SPACE | VK_ESCAPE)
+        || unsafe { GetKeyState(i32::from(VK_CONTROL)) < 0 || GetKeyState(i32::from(VK_MENU)) < 0 }
+        || !APP.with_borrow(|a| first_row(a).is_some() && a.pending == 0 && a.prompt.is_none()
+            && a.pick.as_ref().is_none_or(|pk| key == VK_TAB && matches!(pk.op, Op::AppearanceMode | Op::AppearanceAccent))) {
+        return false;
+    }
+    let state = STATE.get();
+    let ready = state.selection().is_some();
+    let active = FOCUS.get();
+    if key == VK_ESCAPE {
+        if active.is_none() && !ready && !appearance_editor::has_draft() { return false; }
+        cancel_drafts();
+        unsafe { InvalidateRect(hwnd, null(), 0) };
+        return true;
+    }
+    let target = if key == VK_TAB {
+        // Leave a theme dropdown without choosing a value before advancing through the page.
+        APP.with_borrow_mut(|a| a.pick = None);
+        let target = layout::tab(active, unsafe { GetKeyState(i32::from(VK_SHIFT)) < 0 }, state.open, ready);
+        let Some(target) = target else {
+            // Personalization has no dialog tab manager beyond this custom order.
+            // Clear the virtual focus and let the caller handle Tab outside the group.
+            clear_focus();
+            unsafe { InvalidateRect(hwnd, null(), 0) };
+            return false;
+        };
+        target
+    } else if let Some(active) = active {
+        if matches!(key, VK_RETURN | VK_SPACE) {
+            unsafe { activate(hwnd, active) };
+            if let Some(target) = FOCUS.get() { unsafe { reveal(hwnd, target) }; }
+            unsafe { InvalidateRect(hwnd, null(), 0) };
+            return true;
+        }
+        if state.open && matches!(active, Target::Toggle | Target::Tile(_) | Target::Apply) {
+            let (dx, dy) = match key { VK_LEFT => (-1,0), VK_RIGHT => (1,0), VK_UP => (0,-1), _ => (0,1) };
+            layout::step(active, dx, dy, ready)
+        } else { return false }
+    } else { return false };
+    FOCUS.set(Some(target));
+    HOVER.set(None);
+    unsafe { reveal(hwnd, target); InvalidateRect(hwnd, null(), 0); }
+    true
+}
+
+fn rect(r: BoxPx) -> RECT { RECT { left: r.l, top: r.t, right: r.r, bottom: r.b } }
+
+pub(super) unsafe fn paint_row(dc: HDC, r: RECT, row: &Row, fonts: [isize; 3], t: &Theme) {
+    let Some(f) = FRAME.get() else { return };
+    let [body, caption, icon] = fonts;
+    let p = |v| scale(v, f.dpi);
+    let rad = |v| if t.square { 0 } else { p(v) };
+    let focus = FOCUS.get();
+    let hover = HOVER.get();
+    use draw::{mix, shape, text};
+    match row {
+        Row::WallpaperGrid(slot) => {
+            let Some(entries) = catalog() else { return };
+            let saved = unsafe { SaveDC(dc) };
+            if saved == 0 { return }
+            unsafe { IntersectClipRect(dc, r.left, r.top, r.right, r.bottom) };
+            let from = *slot as usize / 2 * COLUMNS;
+            for (i, entry) in entries.iter().enumerate().skip(from).take(COLUMNS) {
+                let Some(bx) = f.tile(i) else { continue };
+                let target = Some(Target::Tile(i));
+                let chosen = selected(i);
+                let active = focus == target;
+                let hot = hover == target;
+                let line = if active || chosen { t.accent } else if hot { t.dim } else { t.sep };
+                let fill = if chosen { mix(t.card, t.accent, 0.13) } else if hot { t.hover } else { t.side };
+                let edge = if active { p(2).max(2) } else { 1 };
+                let inner = RECT { left: bx.l + edge, top: bx.t + edge, right: bx.r - edge, bottom: bx.b - edge };
+                let preview = RECT { left: bx.l + p(5), top: bx.t + p(5), right: bx.r - p(5), bottom: bx.b - p(24) };
+                let label = RECT { left: bx.l + p(8), top: bx.b - p(23), right: bx.r - p(if chosen { 24 } else { 8 }), bottom: bx.b - p(4) };
+                unsafe {
+                    shape(dc, rect(bx), line, rad(12));
+                    shape(dc, inner, fill, rad(10));
+                    draw_thumbnail(dc, preview, rad(6), i);
+                    if label.right > label.left { text(dc, caption, entry.title, label, t.fg, DT_LEFT); }
+                    if chosen { text(dc, icon, "\u{E73E}", RECT { left: bx.r - p(20), right: bx.r - p(7), ..label }, t.accent, DT_RIGHT); }
+                }
+            }
+            unsafe { RestoreDC(dc, saved); }
+        }
+        Row::Item(label, value, Cmd::ToggleBuiltinWallpapers) => {
+            let b = RECT { left: r.left + p(5), right: r.right - p(5), top: r.top + p(4), bottom: r.bottom - p(4) };
+            let r = RECT { left: r.left + p(15), right: r.right - p(15), ..r };
+            let w = (r.right - r.left) * 51 / 100;
+            unsafe {
+                if focus == Some(Target::Toggle) { shape(dc, b, t.accent, rad(12)); }
+                let fill = if hover == Some(Target::Toggle) { t.hover } else { t.card };
+                if focus == Some(Target::Toggle) || hover == Some(Target::Toggle) {
+                    shape(dc, RECT { left:b.left+1, right:b.right-1, top:b.top+1, bottom:b.bottom-1 }, fill, rad(10));
+                }
+                text(dc, body, label, RECT { right: r.left + w, ..r }, t.fg, DT_LEFT);
+                text(dc, caption, value, RECT { left: r.left + w + p(5), right: r.right - p(17), ..r }, t.dim, DT_RIGHT);
+                text(dc, icon, if STATE.get().open { "\u{E70E}" } else { "\u{E70D}" }, r, t.dim, DT_RIGHT);
+            }
+        }
+        Row::Item(label, _, Cmd::ApplyBuiltinWallpaper) => {
+            let b = f.apply();
+            let current = STATE.get().selection().and_then(|i| catalog()?.get(i));
+            let enabled = current.is_some();
+            let status = current.map_or_else(|| t!("Выберите обои", "Choose a wallpaper").into(), |e| format!("{} · {}", e.title, e.group));
+            let active = focus == Some(Target::Apply) && enabled;
+            let hot = hover == Some(Target::Apply) && enabled;
+            unsafe {
+                if active {
+                    shape(dc, RECT { left:b.l-2, top:b.t-2, right:b.r+2, bottom:b.b+2 }, t.accent, rad(12));
+                    shape(dc, RECT { left:b.l-1, top:b.t-1, right:b.r+1, bottom:b.b+1 }, t.bg, rad(11));
+                }
+                let bg = if hot { mix(t.card, t.accent, 0.26) } else if enabled { mix(t.card, t.accent, 0.17) } else { t.side };
+                shape(dc, rect(b), if enabled { t.accent } else { t.sep }, rad(12));
+                shape(dc, RECT { left:b.l+1, top:b.t+1, right:b.r-1, bottom:b.b-1 }, bg, rad(10));
+                let label_rect = RECT { left:b.l+p(5), top:b.t, right:b.r-p(5), bottom:b.b };
+                text(dc, body, label, label_rect, if enabled { t.fg } else { t.dim }, DT_CENTER);
+                if b.l - p(7) > r.left + p(14) {
+                    text(dc, caption, &status, RECT { left:r.left+p(14), right:b.l-p(7), ..r }, t.dim, DT_LEFT);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn cache_image(dir: &Path, asset: &Asset) -> io::Result<PathBuf> {
+    if !asset.full.starts_with(b"\xff\xd8\xff") || !asset.full.ends_with(b"\xff\xd9") {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid bundled JPEG"));
+    }
+    fs::create_dir_all(dir)?;
+    // Retain the file Windows points to. Never overwrite an existing path, including from older editions.
+    for suffix in 0..64 {
+        let path = dir.join(if suffix == 0 { format!("{}.jpg", asset.id) } else { format!("{}-{suffix}.jpg", asset.id) });
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                file.write_all(asset.full)?;
+                file.sync_all()?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() == asset.full.len() as u64) {
+                    let mut previous = Vec::new();
+                    if fs::File::open(&path).and_then(|f| f.take(asset.full.len() as u64 + 1).read_to_end(&mut previous)).is_ok()
+                        && previous == asset.full {
+                        return Ok(path);
+                    }
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "wallpaper cache names already in use"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ApplyOutcome { Confirmed, Unverified }
+
+fn confirmed_apply(
+    state: GalleryState,
+    assets: &[Asset],
+    dir: &Path,
+    allowed: impl Fn() -> io::Result<()>,
+    set: impl FnOnce(&Path) -> io::Result<()>,
+    verify: impl FnOnce(&Path) -> bool,
+) -> io::Result<ApplyOutcome> {
+    let asset = state.selection().and_then(|index| assets.get(index))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "select a wallpaper first"))?;
+    allowed()?; // must be clear before creating even a cache directory
+    let path = cache_image(dir, asset)?;
+    allowed()?; // policy could have refreshed during extraction
+    set(&path)?;
+    Ok(if allowed().is_ok() && verify(&path) { ApplyOutcome::Confirmed } else { ApplyOutcome::Unverified })
+}
+
+pub(super) fn apply_selected() -> io::Result<ApplyOutcome> {
+    let dir = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "local Windows profile unavailable"))?;
+    let outcome = confirmed_apply(STATE.get(), ASSETS, &dir.join("ElevenRust").join("Wallpapers"),
+        sys::check_builtin_wallpaper_policy, sys::set_wallpaper, sys::builtin_wallpaper_is_current)?;
+    if outcome == ApplyOutcome::Confirmed { STATE.update(|mut state| { state.pending = None; state }); }
+    Ok(outcome)
+}
+
+struct Thumbnail { bitmap: HBITMAP, width: i32, height: i32 }
+impl Thumbnail {
+    fn decode(jpg: &[u8]) -> Self {
+        use windows::core::Interface;
+        use windows::Win32::UI::Shell::SHCreateMemStream;
+        use windows_sys::Win32::Graphics::GdiPlus::*;
+        let (mut bitmap, mut w, mut h) = (null_mut(), 0, 0);
+        unsafe {
+            // Keep the stream alive until GDI+ has copied the pixels out and disposed the source.
+            if let Some(stream) = SHCreateMemStream(Some(jpg)) {
+                let mut img = null_mut();
+                if GdipLoadImageFromStream(stream.as_raw(), &mut img) == Ok {
+                    if GdipGetImageWidth(img, &mut w) == Ok && GdipGetImageHeight(img, &mut h) == Ok
+                        && (1..=320).contains(&w) && (1..=180).contains(&h) {
+                        GdipCreateHBITMAPFromBitmap(img.cast(), &mut bitmap, 0);
+                    }
+                    GdipDisposeImage(img);
+                }
+            }
+        }
+        Self { bitmap, width: w as i32, height: h as i32 }
+    }
+}
+
+impl Drop for Thumbnail {
+    fn drop(&mut self) {
+        if !self.bitmap.is_null() { unsafe { DeleteObject(self.bitmap as _) }; }
+    }
+}
+
+pub(super) unsafe fn draw_thumbnail(dc: HDC, area: RECT, corners: i32, index: usize) {
+    let Some(asset) = ASSETS.get(index) else { return };
+    PREVIEWS.with_borrow_mut(|cache| {
+        let thumb = cache[index].get_or_insert_with(|| Thumbnail::decode(asset.thumbnail));
+        if thumb.bitmap.is_null() { return; }
+        unsafe {
+            let mem = CreateCompatibleDC(dc);
+            if mem.is_null() { return; }
+            let old = SelectObject(mem, thumb.bitmap as _);
+            let saved = SaveDC(dc);
+            if saved != 0 {
+                let mask = CreateRoundRectRgn(area.left, area.top, area.right + 1, area.bottom + 1, corners, corners);
+                if !mask.is_null() {
+                    ExtSelectClipRgn(dc, mask, RGN_AND);
+                    DeleteObject(mask as _);
+                }
+                SetStretchBltMode(dc, HALFTONE);
+                let (x, y, w, h) = winrust_common::live_wallpaper::fill_crop(thumb.width, thumb.height,
+                    area.right - area.left, area.bottom - area.top);
+                StretchBlt(dc, area.left, area.top, area.right - area.left, area.bottom - area.top,
+                    mem, x, y, w, h, SRCCOPY);
+                RestoreDC(dc, saved);
+            }
+            SelectObject(mem, old);
+            DeleteDC(mem);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn visible_tile_and_disabled_apply_use_the_last_painted_scroll_at_fractional_dpi() {
+        let a = App { pages: vec![Page { title: String::new(), rows: rows() }], home: false, dpi: 132,
+            scroll: 180, ..Default::default() };
+        set_frame(&a, 1080, 800, 60); // scroll animation has not reached a.scroll
+        let f = FRAME.get().unwrap();
+        let first = f.tile(1).unwrap();
+        assert_eq!(target_at(&a, first.l + 4, first.t + 7), Some(Some(Target::Tile(1))));
+        let gap = first.r;
+        assert_eq!(target_at(&a, gap, first.t + 7), Some(None));
+        let apply = f.apply();
+        assert_eq!(target_at(&a, apply.l + 4, apply.t + 4), Some(None));
+        select(1); // only the draft, no Windows setter or extraction
+        assert_eq!(target_at(&a, apply.l + 4, apply.t + 4), Some(Some(Target::Apply)));
+    }
+
+    #[test]
+    fn cancelling_the_preview_resets_virtual_focus_without_closing_the_gallery() {
+        select(4);
+        FOCUS.set(Some(Target::Tile(4)));
+        assert_eq!(STATE.get().selection(), Some(4));
+        cancel_drafts();
+        assert!(STATE.get().open);
+        assert_eq!(STATE.get().selection(), None);
+        assert_eq!(FOCUS.get(), None);
+        assert!(!appearance_editor::has_draft());
+    }
+
+    fn fixture_apply(state: GalleryState, assets: &[Asset], dir: &Path, set: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<ApplyOutcome> {
+        confirmed_apply(state, assets, dir, || Ok(()), set, |_| true)
+    }
+
+    #[test]
+    fn managed_or_unreadable_policy_blocks_before_any_extraction() {
+        for kind in [io::ErrorKind::PermissionDenied, io::ErrorKind::InvalidData] {
+            let dir = fixture();
+            let state = GalleryState { open: true, pending: Some(0) };
+            let error = confirmed_apply(state, ASSETS, &dir, || Err(kind.into()),
+                |_| panic!("managed Windows policy must block SPI"), |_| panic!("readback before set")).unwrap_err();
+            assert_eq!(error.kind(), kind);
+            assert!(!dir.exists(), "no cache side effects");
+        }
+    }
+
+    #[test]
+    fn policy_refresh_during_extraction_blocks_before_spi() {
+        let dir = fixture();
+        let state = GalleryState { open: true, pending: Some(0) };
+        let calls = Cell::new(0);
+        let result = confirmed_apply(state, ASSETS, &dir, || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 { Ok(()) } else { Err(io::ErrorKind::PermissionDenied.into()) }
+        }, |_| panic!("no set after policy refresh"), |_| panic!("readback before set"));
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn policy_refresh_after_spi_never_confirms_change() {
+        let dir = fixture();
+        let state = GalleryState { open: true, pending: Some(0) };
+        let calls = Cell::new(0);
+        let outcome = confirmed_apply(state, ASSETS, &dir, || {
+            calls.set(calls.get() + 1);
+            if calls.get() < 3 { Ok(()) } else { Err(io::ErrorKind::PermissionDenied.into()) }
+        }, |_| Ok(()), |_| panic!("newly managed wallpaper is not confirmed")).unwrap();
+        assert_eq!(outcome, ApplyOutcome::Unverified);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn spi_acknowledgement_alone_is_not_a_verified_change() {
+        let dir = fixture();
+        let state = GalleryState { open: true, pending: Some(0) };
+        let apply = |confirmed| confirmed_apply(state, ASSETS, &dir, || Ok(()), |_| Ok(()), |_| confirmed);
+        assert_eq!(apply(false).unwrap(), ApplyOutcome::Unverified);
+        assert_eq!(apply(true).unwrap(), ApplyOutcome::Confirmed);
+        assert!(confirmed_apply(state, ASSETS, &dir, || Ok(()),
+            |_| Err(io::ErrorKind::PermissionDenied.into()), |_| panic!("readback after rejected SPI")).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn fixture() -> PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!("elevenrust-gallery-{}-{}-{seq}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()))
+    }
+
+    #[test]
+    fn embedded_catalog_covers_all_ids_with_named_jpeg_pairs() {
+        let entries = catalog().expect("strictly match the packaged gallery TSV");
+        assert_eq!(entries.len(), 6);
+        for asset in ASSETS {
+            assert!(asset.full.starts_with(b"\xff\xd8\xff") && asset.full.ends_with(b"\xff\xd9"), "full {}", asset.id);
+            assert!(asset.thumbnail.starts_with(b"\xff\xd8\xff") && asset.thumbnail.ends_with(b"\xff\xd9"), "thumbnail {}", asset.id);
+        }
+    }
+    #[test]
+    fn windows_decodes_every_bundled_thumbnail_in_memory() {
+        use windows_sys::Win32::Graphics::GdiPlus::*;
+        unsafe {
+            let mut token = 0;
+            let mut startup: GdiplusStartupInput = std::mem::zeroed();
+            startup.GdiplusVersion = 1;
+            assert_eq!(GdiplusStartup(&mut token, &startup, null_mut()), Ok);
+            for asset in ASSETS {
+                let thumbnail = Thumbnail::decode(asset.thumbnail);
+                assert!(!thumbnail.bitmap.is_null(), "thumbnail {}", asset.id);
+                assert_eq!((thumbnail.width, thumbnail.height), (320, 180), "thumbnail {}", asset.id);
+            }
+            GdiplusShutdown(token);
+        }
+    }
+
+    #[test]
+    fn manifest_rejects_missing_or_duplicate_entries() {
+        assert!(parse_manifest("01\tAurora\tSpace").is_none());
+        assert!(parse_manifest(&format!("{MANIFEST}\n01\tShadow\tNature")).is_none());
+    }
+    #[test]
+    fn opening_and_selecting_do_not_apply_or_extract() {
+        let dir = fixture();
+        let mut state = GalleryState::default();
+        state.select(0);
+        assert!(fixture_apply(state, ASSETS, &dir, |_| panic!("apply before opening")).is_err());
+        state.toggle();
+        assert!(fixture_apply(state, ASSETS, &dir, |_| panic!("apply without selection")).is_err());
+        state.select(1);
+        assert_eq!(state.selection(), Some(1));
+        assert!(!dir.exists());
+        state.toggle();
+        assert!(fixture_apply(state, ASSETS, &dir, |_| panic!("apply after collapse")).is_err());
+        assert!(!dir.exists());
+    }
+    #[test]
+    fn explicit_apply_extracts_only_the_selected_image_without_overwriting() {
+        let dir = fixture();
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("02.jpg"), b"foreign").unwrap();
+        let bytes = b"\xff\xd8\xff fixture 02 \xff\xd9";
+        let test_assets = [
+            Asset { id: "01", full: b"not selected", thumbnail: b"" },
+            Asset { id: "02", full: bytes, thumbnail: b"not the original" },
+        ];
+        let state = GalleryState { open: true, pending: Some(1) };
+        for _ in 0..2 {
+            fixture_apply(state, &test_assets, &dir, |file| {
+                assert_eq!(file.file_name().unwrap(), "02-1.jpg");
+                assert_eq!(fs::read(file).unwrap(), bytes);
+                Ok(())
+            }).unwrap();
+        }
+        assert_eq!(fs::read(dir.join("02.jpg")).unwrap(), b"foreign");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn invalid_or_unwritable_cache_never_reaches_windows_setter() {
+        let dir = fixture();
+        fs::write(&dir, b"not a directory").unwrap();
+        let state = GalleryState { open: true, pending: Some(0) };
+        assert!(fixture_apply(state, ASSETS, &dir, |_| panic!("applying from invalid cache")).is_err());
+        assert_eq!(fs::read(&dir).unwrap(), b"not a directory");
+        fs::remove_file(&dir).unwrap();
+    }
+}

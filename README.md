@@ -1,0 +1,50 @@
+# ElevenRust
+
+![ElevenRust’s four-pane mark over a dark blue fold](docs/showcase/masthead.svg)
+
+**A native Windows desktop shell in Rust and Win32.** The taskbar, Start menu, file search and File Explorer use one visual language, while the Windows accent stays the default. Shell replacement is optional.
+
+English · [Русский](README.ru.md)
+[Interface](#interface) · [Preview and recovery](#preview-and-recovery) · [Source and license](#source-and-license)
+
+> [!WARNING]
+> **Windows x64 preview. Use it in a disposable virtual machine only.** Take a VM snapshot first. Setup can replace the Windows shell and taskbar if you choose that option. Live installation and recovery are not verified in this preview.
+
+## What’s inside
+
+| Area | What you can use |
+| --- | --- |
+| Desktop | Taskbar with a background transparency slider, Start menu, application and file search, and a tabbed File Explorer. |
+| Quick controls | Network and sound controls, plus a separate notification center. Windows security alerts stay with Windows. |
+| Personalization | Follow Windows for light/dark mode and accent, choose a custom accent for ElevenRust, and browse six bundled wallpapers before applying one. |
+| Tools and setup | Task Manager, read-only storage analysis, photo viewer and shortcut editor. Setup shows the component plan before it runs. |
+
+## Interface
+
+These images are **approved design concepts**, not captures of the running Rust build. They use sample data. Some controls use a different native layout in the preview.
+
+[![Desktop concept showing Start, search, and File Explorer](docs/showcase/workspace.png)](docs/showcase/workspace.png)
+
+| Quick settings and notifications | Theme editor and six wallpapers |
+| --- | --- |
+| [![Quick settings and notification center concept](docs/showcase/controls.png)](docs/showcase/controls.png) | [![Theme editor concept with six wallpaper thumbnails](docs/showcase/theme.png)](docs/showcase/theme.png) |
+| **Task Manager** | **Storage analysis** |
+| [![Task Manager concept with process rows and resource usage](docs/showcase/task-manager.png)](docs/showcase/task-manager.png) | [![Storage analysis concept with space estimates and exclusions](docs/showcase/storage.png)](docs/showcase/storage.png) |
+
+[Setup, recovery, shortcuts and photo viewer](docs/showcase/setup.png) · [See all six wallpapers](docs/showcase/wallpapers.png)
+
+## Preview and recovery
+
+**Source preview:** no public installer is currently available. Follow [GitHub Releases](https://github.com/swapnesia/elevenrust/releases) for published packages.
+
+- The standalone-apps option does not replace your current shell. The full desktop is a separate choice. Read the exact component plan before confirming.
+- Keep the VM snapshot and your recovery files. **Restore Windows Desktop** is separate from uninstalling all ElevenRust components. After restoration, sign in again and check Start, the taskbar and Explorer; if the result is uncertain, use the snapshot.
+- The preview is unsigned. **Do not disable Windows protection to run it.** Check the SHA‑256 supplied with the exact file, and do not run an unverified copy.
+
+[Build and verification details](docs/showcase/validation.md)
+
+## Source and license
+
+ElevenRust is an independent project based on [HuhDept/WinRust](https://github.com/HuhDept/WinRust), not an official release of WinRust or Microsoft. This repository opens with a source snapshot based on [WinRust v0.8.8](https://github.com/HuhDept/WinRust/tree/adf32f898f7d269e6633189e2aa55e084e3cdb23). Original history is available upstream; [contributor credits](CONTRIBUTORS.md) are preserved here.
+
+The project is dual-licensed under the [MIT License](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE), at your option. The original notices remain in those files.
