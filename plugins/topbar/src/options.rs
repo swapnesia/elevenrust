@@ -33,10 +33,31 @@ fn resolve_island_rest(rest: Option<u32>, slim: Option<u32>, keep_open: Option<u
     ISLAND_REST_LINE
 }
 
+/// The Windows-style home opens on a clean app grid. The inherited mod store
+/// remains available in search and can still be turned on in Taskbar Settings.
+fn opt_default(o: Opt) -> u32 {
+    if matches!(o, Opt::NoStore | Opt::StartGrid | Opt::StartFirst) { 1 } else { 0 }
+}
+
+fn opt_resolve(o: Opt, saved: Option<u32>) -> u32 {
+    saved.unwrap_or_else(|| opt_default(o))
+}
+
+#[cfg(test)]
+#[test]
+fn elevenrust_start_defaults_apply_only_when_no_choice_was_saved() {
+    for o in [Opt::NoStore, Opt::StartGrid, Opt::StartFirst] {
+        assert_eq!(opt_resolve(o, None), 1);
+        assert_eq!(opt_resolve(o, Some(0)), 0);
+    }
+    assert_eq!(opt_resolve(Opt::NoToasts, None), 0);
+    assert_eq!(opt_resolve(Opt::StartRecent, None), 0);
+}
+
 pub(super) fn opt_vals() -> &'static [std::sync::atomic::AtomicU32; OPTS.len()] {
     OPT_VALS.get_or_init(|| {
         let raw = OPTS.map(|(_, f)| read_opt_file(f));
-        let mut vals = raw.map(|v| v.unwrap_or(0));
+        let mut vals: [u32; OPTS.len()] = std::array::from_fn(|idx| opt_resolve(OPTS[idx].0, raw[idx]));
         vals[Opt::IslandRest as usize] = resolve_island_rest(
             raw[Opt::IslandRest as usize],
             raw[Opt::IslandSlim as usize],
@@ -137,7 +158,7 @@ pub(crate) unsafe fn win_title(w: HWND) -> String {
 pub(crate) fn set_opt(o: Opt, v: u32) {
     opt_vals()[o as usize].store(v, Relaxed);
     let f = appdata_file(OPTS[o as usize].1);
-    let _ = if v == 0 { std::fs::remove_file(f) } else { std::fs::write(f, v.to_string()) };
+    let _ = if v == opt_default(o) { std::fs::remove_file(f) } else { std::fs::write(f, v.to_string()) };
     // The global reset uses the same setting path as the explicit Off choice.
     if matches!(o, Opt::StartRecent) && StartRecentLayout::from_opt(v) == StartRecentLayout::Off {
         crate::fly::clear_windows_recent();
