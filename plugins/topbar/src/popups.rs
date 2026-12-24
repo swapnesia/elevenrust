@@ -960,6 +960,7 @@ pub(super) unsafe fn tip_text(h: i32) -> String {
         POW_R | POW_S | POW_H => crate::power_name(h).into(),
         KEYB => t!("Сенсорная клавиатура", "Touch keyboard", ja: "タッチ キーボード", pt: "Teclado virtual", zh: "触摸键盘", es: "Teclado táctil", de: "Touchtastatur", fr: "Clavier tactile", tr: "Dokunmatik klavye", tw: "觸控式鍵盤", ko: "터치 키보드").into(),
         0 => t!("Start", "Start", tw: "開始").into(),
+        MORE_APPS => t!("Другие приложения", "More apps", ja: "その他のアプリ", pt: "Mais aplicativos", zh: "更多应用", tw: "更多應用程式").into(),
         TAPP => t!("Hidden icons", "Hidden icons", tw: "隱藏的圖示").into(),
         GEAR if crate::winrust_settings().is_some() => t!("Настройки ElevenRust", "ElevenRust Settings", ja: "ElevenRust の設定", pt: "Configurações do ElevenRust", zh: "ElevenRust 设置", es: "Configuración de ElevenRust", de: "ElevenRust-Einstellungen", fr: "Paramètres de ElevenRust", tr: "ElevenRust ayarları", tw: "ElevenRust 設定", ko: "ElevenRust 설정").into(),
         GEAR => t!("Настройки панели", "Bar settings", ja: "バーの設定", pt: "Configurações da barra", zh: "任务栏设置", es: "Configuración de la barra", de: "Leisteneinstellungen", fr: "Paramètres de la barre", tr: "Çubuk ayarları", tw: "工作列設定", ko: "작업 표시줄 설정").into(),

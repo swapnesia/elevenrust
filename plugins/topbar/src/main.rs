@@ -189,6 +189,7 @@ const BAR_H: i32 = 48; // Windows 11's taskbar is 48 px at 100%; a button is the
 // hit-test results. Buttons (Start, pins, windows) are >= 0 in left-to-right order; tray apps are TAPP + index.
 const NONE: i32 = -1;
 const SEARCH: i32 = -10;
+const MORE_APPS: i32 = -41; // apps that cannot fit before the tray
 const TRASH: i32 = -40; // Recycle Bin button, right of Task View (#956)
 const TASKVIEW: i32 = -14; // Task View button (virtual desktops), right of search (#83)
 const CLOCK: i32 = -4;
@@ -503,6 +504,8 @@ struct Layout {
     clock: (i32, i32),
     btn_x: Vec<i32>,
     btn_w: Vec<i32>,
+    visible_end: usize, // first hidden app index; Start is index zero
+    more: Option<(i32, i32)>, // axis position and width of the overflow control
     edge: bool, // the row starts at the bar's start end: the first button sits next to the screen edge
 }
 
@@ -510,6 +513,8 @@ impl Layout {
     fn btn_pos(&self, i: i32) -> i32 {
         if i == 0 {
             self.start_x
+        } else if i > 0 && i as usize >= self.visible_end && let Some((at, _)) = self.more {
+            at // grouped previews and the minimize animation can still anchor here
         } else if let Some(&x) = self.btn_x.get(i as usize) {
             x
         } else {
@@ -518,6 +523,7 @@ impl Layout {
     }
 
     fn btn_width(&self, i: i32) -> i32 {
+        if i > 0 && i as usize >= self.visible_end && let Some((_, len)) = self.more { return len; }
         self.btn_w.get(i as usize).copied().unwrap_or(self.bw)
     }
 
@@ -690,6 +696,10 @@ unsafe fn click(h: i32, left: bool, mid: bool) {
             });
         }
         // WinRust Settings, as asked (#852); the bar's own settings are on right-click. Without it: the bar's.
+        MORE_APPS if left => {
+            let hwnd = BAR.load(Relaxed) as HWND;
+            app_overflow_menu(hwnd, &bar_layout(hwnd));
+        }
         GEAR => match winrust_settings().map(|exe| i18n::launch::program(&exe.to_string_lossy())) {
             Some(true) => {}
             _ => bar_settings(),
@@ -846,6 +856,7 @@ unsafe fn tip_cx(l: &Layout, h: i32) -> i32 {
     // along the bar: screen x for a bottom bar, screen y for a side bar
     (if vert() { crate::barmon::top() } else { bar_x_w().0 }) + match h {
         GEAR => l.gear_x + sc(GEAR_X.1 / 2),
+        MORE_APPS => l.more.map_or(l.x0, |(at, len)| at + len / 2),
         TRASH => l.lead_pos(h).unwrap_or(l.x0) + l.bw / 2,
         SEARCH | TASKVIEW if mac_dock() => mac::lead_cx(h),
         BELL if mac_dock() => mac::bell_x(l) + mac::bell_w() / 2,

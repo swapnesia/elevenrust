@@ -428,9 +428,9 @@ pub(super) unsafe fn drag_target(hwnd: HWND, x: i32, y: i32) -> Option<DragButto
     GetClientRect(hwnd, &mut rect);
     let (axis, length) = if vert() { (y, rect.bottom) } else { (x, rect.right) };
     let layout = layout(length);
-    let count = primary_n() as i32;
+    let count = layout.visible_end as i32;
     let lead = layout.lead - i32::from(i18n::style::start_left()); // the same slots as Layout::btn_pos
-    let limit = if mac_dock() { layout.apps.0 - mac::divider_room() } else { layout.apps.0 };
+    let limit = layout.more.map_or_else(|| if mac_dock() { layout.apps.0 - mac::divider_room() } else { layout.apps.0 }, |(x, _)| x);
     let slot = if layout.btn_x.is_empty() {
         drag_slot(axis, layout.x0, layout.bw, layout.gap, count, limit, lead)
     } else if count <= 1 || axis < if mac_dock() { mac::apps_x0() } else { layout.x0 } || axis >= limit {
@@ -464,9 +464,12 @@ pub(super) fn layout(w: i32) -> Layout {
         let a0 = mac::apps_x0();
         let room = (apps.0 - mac::divider_room() - a0).max(0);
         let bw = fit::dock_cell(n - 1, room, start_w, sc(16));
-        let btn_x = (0..n).map(|i| if i == 0 { pad } else { a0 + (i - 1) * bw }).collect();
-        let btn_w = (0..n).map(|i| if i == 0 { start_w } else { bw }).collect();
-        return Layout { lead: 0, gear_x: -100_000, start_x: pad, x0: a0 - bw, bw, gap: 0, power, apps, sys, wid, clock, btn_x, btn_w, edge: false };
+        let view = fit::app_viewport(n.saturating_sub(1).max(0) as usize, room, 0, bw, |_| bw);
+        let visible_end = n.min(1 + view.shown as i32) as usize;
+        let btn_x = (0..visible_end as i32).map(|i| if i == 0 { pad } else { a0 + (i - 1) * bw }).collect();
+        let btn_w = (0..visible_end).map(|i| if i == 0 { start_w } else { bw }).collect();
+        let more = view.more.map(|(at, width)| (a0 + at, width));
+        return Layout { lead: 0, gear_x: -100_000, start_x: pad, x0: a0 - bw, bw, gap: 0, power, apps, sys, wid, clock, btn_x, btn_w, visible_end, more, edge: false };
     }
     let gap = sc(4);
     let clock = (w - sc(6) - clock_w(), w - sc(6));
@@ -500,57 +503,81 @@ pub(super) fn layout(w: i32) -> Layout {
             (0, sc(GEAR_X.0))
         };
         let left_min = gear_x + if opt(Opt::NoGear) != 0 { 0 } else { sc(GEAR_X.1 + 6) };
-        let gaps = (compact_n + labeled_n - 1).max(0) * gap;
-        let row_w = compact_n * bw + labeled_n * lw + gaps;
-        let right_limit = right_edge - row_w;
-        let centered = (w - row_w) / 2;
-        let x0 = if i18n::style::align_left() { left_min } else { centered }.min(right_limit).max(left_min);
-        let edge = x0 == left_min;
-        let start_x = if sl { start_left_x } else { x0 + if opt(Opt::StartFirst) != 0 { 0 } else { lead * (bw + gap) } };
-        let mut btn_x = Vec::with_capacity(labeled.len());
-        let mut btn_w = Vec::with_capacity(labeled.len());
-        if !labeled.is_empty() {
-            btn_x.push(start_x);
-            btn_w.push(bw);
+        let prefix = (lead + i32::from(!sl)) * (bw + gap);
+        let remaining = right_edge - left_min - prefix;
+        // On an exceptionally short bar use compact navigation instead of spending
+        // the last space before the tray on label-mode slots.
+        if labeled.len() <= 1 || remaining >= sc(16) {
+            let view = fit::app_viewport(labeled.len().saturating_sub(1), remaining, gap, bw, |i| if labeled[i + 1] { lw } else { bw });
+            let visible_end = labeled.len().min(1 + view.shown);
+            let row_w = if view.span > 0 { prefix + view.span } else { (prefix - gap).max(0) };
+            let right_limit = right_edge - row_w;
+            let centered = (w - row_w) / 2;
+            let x0 = if i18n::style::align_left() { left_min } else { centered }.min(right_limit).max(left_min);
+            let edge = x0 == left_min;
+            let start_x = if sl { start_left_x } else { x0 + if opt(Opt::StartFirst) != 0 { 0 } else { lead * (bw + gap) } };
+            let mut btn_x = Vec::with_capacity(visible_end);
+            let mut btn_w = Vec::with_capacity(visible_end);
+            if visible_end > 0 {
+                btn_x.push(start_x);
+                btn_w.push(bw);
+            }
+            let mut cur = x0 + prefix;
+            for &on in labeled.iter().take(visible_end).skip(1) {
+                let w_i = if on { lw } else { bw };
+                btn_x.push(cur);
+                btn_w.push(w_i);
+                cur += w_i + gap;
+            }
+            let more = view.more.map(|(at, width)| (x0 + prefix + at, width));
+            return Layout { lead, gear_x, start_x, x0, bw, gap, power, apps, sys, wid, clock, btn_x, btn_w, visible_end, more, edge };
         }
-        let mut cur = x0 + (lead + i32::from(!sl)) * (bw + gap);
-        for &on in labeled.iter().skip(1) {
-            let w_i = if on { lw } else { bw };
-            btn_x.push(cur);
-            btn_w.push(w_i);
-            cur += w_i + gap;
-        }
-        return Layout { lead, gear_x, start_x, x0, bw, gap, power, apps, sys, wid, clock, btn_x, btn_w, edge };
     }
     // A Win 11 taskbar button has one fixed width: the icon plus the same air on both sides. Deriving it from "whatever is
     // left" made the whole row breathe with the tray, the clock and the widgets, so one digit more in "CPU 100%" shrank
     // every icon and slid the row sideways (#466, #436, #346, #235). A row that truly does not fit is compressed instead,
-    // and never below 16 px.
+    // to 16 DIP, then uses overflow instead of straying into the tray.
     let total_n = (btns_len + lead).max(1); // + the search and Task View slots
     let group_n = (total_n - i32::from(sl)).max(1);
     let pitch = fit::compact_width(icon_px(), icon_air()); // the number `fit_content_w()` reserves per compact button
     let gear_air = if opt(Opt::NoGear) != 0 { 0 } else { sc(GEAR_X.1 + 6) };
     let left_min = sc(GEAR_X.0) + if sl { pitch + gap } else { 0 } + gear_air; // clear of the gear (and Start if pinned left)
-    let room = (apps.0 - sc(8) - left_min).max(sc(16)); // from the left end of the row to the tray icons
-    let bw = if fit_mode() || group_n * (pitch + gap) - gap <= room { pitch } else { (((room + gap) / group_n) - gap).clamp(sc(16), pitch) };
-    let group_w = group_n * (bw + gap) - gap;
+    let room = (apps.0 - sc(8) - left_min).max(0);
+    let prefix_n = lead + i32::from(!sl);
+    let count = btns_len.saturating_sub(1).max(0) as usize;
+    let mut bw = if fit_mode() || group_n * (pitch + gap) - gap <= room { pitch } else { (((room + gap) / group_n) - gap).clamp(sc(16).min(pitch), pitch) };
+    if count > 0 && room < prefix_n * (bw + gap) + sc(16) {
+        // Keep the overflow control reachable even on a very short side bar.
+        let nav_width = (room + gap) / (prefix_n + 1) - gap;
+        bw = bw.min(nav_width.max(1));
+    }
+    let prefix = prefix_n * (bw + gap);
+    let view = fit::app_viewport(count, room - prefix, gap, bw, |_| bw);
+    let group_w = if view.span > 0 { prefix + view.span } else { (prefix - gap).max(0) };
+    let visible_end = btns_len.min(1 + view.shown as i32) as usize;
     // ...but never so far right that the windows' buttons run into the tray: then the whole row shifts left
     let right_limit = (apps.0 - sc(8) - group_w).max(left_min);
     let start_left_x = if sl { sc(GEAR_X.0) } else { 0 };
     let gear_x = if sl { sc(GEAR_X.0) + bw + gap } else { sc(GEAR_X.0) };
     let x0 = if i18n::style::align_left() { left_min } else { ((w - group_w) / 2).clamp(left_min, right_limit) };
     let start_x = if sl { start_left_x } else { x0 + if opt(Opt::StartFirst) != 0 { 0 } else { lead * (bw + gap) } };
-    Layout { lead, gear_x, start_x, x0, bw, gap, power, apps, sys, wid, clock, btn_x: Vec::new(), btn_w: Vec::new(), edge: x0 == left_min }
+    let more = view.more.map(|(at, width)| (x0 + prefix + at, width));
+    Layout { lead, gear_x, start_x, x0, bw, gap, power, apps, sys, wid, clock, btn_x: Vec::new(), btn_w: Vec::new(), visible_end, more, edge: x0 == left_min }
 }
 
 pub(super) unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> i32 {
     let mut r: RECT = zeroed();
     GetClientRect(hwnd, &mut r);
     // a side bar runs the same layout along its height
-    let (x, l) = if vert() { (y, layout(r.bottom)) } else { (x, layout(r.right)) };
+    let (axis, l) = if vert() { (y, layout(r.bottom)) } else { (x, layout(r.right)) };
+    hit_axis(axis, l)
+}
+
+unsafe fn hit_axis(x: i32, l: Layout) -> i32 {
     let (sl, gear) = (i18n::style::start_left(), opt(Opt::NoGear) == 0);
+    if l.more.is_some_and(|(at, len)| (at..at + len).contains(&x)) { return MORE_APPS; }
     if mac_dock() {
-        let n = primary_n() as i32;
+        let n = l.visible_end as i32;
         let (sx, sw, _) = mac::search();
         let (tx, tw) = mac::taskview();
         if x < l.start_x + l.btn_width(0) {
@@ -575,13 +602,13 @@ pub(super) unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> i32 {
             return NONE; // a divider's air
         }
     } else if sl {
-        if x < l.start_x + l.bw {
+        if x < l.apps.0 && x < l.start_x + l.bw {
             return 0; // Start reaches all the way to the screen corner
         }
-        if gear && x >= l.gear_x && x < l.gear_x + sc(GEAR_X.1) {
+        if gear && x < l.apps.0 && x >= l.gear_x && x < l.gear_x + sc(GEAR_X.1) {
             return GEAR;
         }
-    } else if gear && x < l.gear_x + sc(GEAR_X.1) {
+    } else if gear && x < l.apps.0 && x < l.gear_x + sc(GEAR_X.1) {
         return GEAR;
     }
     // Start pinned left and the gear already reach the corner. Without them the row's first button takes the padding
@@ -641,7 +668,7 @@ pub(super) unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> i32 {
         }
         return NONE;
     }
-    let n = primary_n() as i32 + l.lead - i32::from(sl);
+    let n = l.visible_end as i32 + l.lead - i32::from(sl);
     let step = (l.bw + l.gap).max(1);
     let (d, i) = (x - l.x0, (x - l.x0) / step);
     if d < 0 && corner && n > 0 { first() } else if d < 0 || d % step >= l.bw || i >= n { NONE } else { slot_key(i, lead_keys(), opt(Opt::StartFirst) != 0, sl) }
@@ -655,5 +682,48 @@ mod seen_tests {
         super::note_seen(&mut seen, &[3, 2, 1]);
         super::note_seen(&mut seen, &[1, 4, 3]); // 1 came to the front, 2 closed, 4 is new
         assert_eq!(seen, [1, 3, 4]);
+    }
+}
+
+#[cfg(test)]
+mod overflow_tests {
+    use super::*;
+
+    #[test]
+    fn crowded_primary_slots_stay_before_tray() {
+        const CHILD: &str = "ELEVENRUST_OVERFLOW_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let profile = std::env::temp_dir().join(format!("elevenrust-overflow-test-{}", std::process::id()));
+            let result = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "buttons::overflow_tests::crowded_primary_slots_stay_before_tray", "--nocapture"])
+                .env(CHILD, "1").env("APPDATA", &profile).env("ProgramData", &profile)
+                .env("WINRUST_STYLE", "win11-light").output().unwrap();
+            assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+            return;
+        }
+        SCALE.set(1.5);
+        SCALE_BITS.store(1.5f32.to_bits(), Relaxed);
+        opt_vals()[Opt::NoGear as usize].store(0, Relaxed);
+        BTNS.set((0..41).map(|_| Btn { pin: None, wins: vec![], icon: null_mut(), mon: 0, title: String::new() }).collect());
+        PRIMARY_N.set(41);
+        for length in [1280, 720] {
+            for labels in [0, 1] {
+                opt_vals()[Opt::NeverCombine as usize].store(labels, Relaxed);
+                let l = layout(length);
+                let limit = l.apps.0 - sc(8);
+                let (more, more_width) = l.more.expect("crowded row should offer overflow");
+                assert!((1..41).contains(&l.visible_end));
+                assert!(more_width > 0 && more + more_width <= limit);
+                for i in 0..41 {
+                    assert!(l.btn_pos(i) + l.btn_width(i) <= limit, "length {length} button {i} crosses the tray bound {limit}");
+                    let id = if i as usize >= l.visible_end { MORE_APPS } else { i };
+                    assert_eq!(unsafe { hit_axis(l.btn_pos(i) + l.btn_width(i) / 2, layout(length)) }, id);
+                }
+                assert_eq!(unsafe { hit_axis(more + more_width / 2, layout(length)) }, MORE_APPS);
+                assert!(unsafe { hit_axis(l.apps.0, layout(length)) } < 0);
+            }
+        }
+        PRIMARY_N.set(4);
+        assert!(layout(1280).more.is_none(), "the normal row does not reserve a dead slot");
     }
 }

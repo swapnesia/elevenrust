@@ -248,6 +248,19 @@ pub(super) unsafe fn count_badge(dc: HDC, x: i32, y: i32, size: i32, label: &str
     DeleteObject(font as HGDIOBJ);
 }
 
+/// Draw the ellipsis as three dots so it does not depend on an installed icon font.
+pub(super) unsafe fn paint_more(dc: HDC, hot: i32, r: RECT) {
+    glow(dc, MORE_APPS, hot == MORE_APPS, r, pal().bg, pal().hover, sc(8));
+    let size = ((r.right - r.left).min(r.bottom - r.top) / 7).min(sc(3));
+    if size <= 0 { return; }
+    let x = (r.left + r.right - size) / 2;
+    let y = (r.top + r.bottom - size) / 2;
+    for offset in [-size * 2, 0, size * 2] {
+        let left = x + offset;
+        fill(dc, RECT { left, top: y, right: left + size, bottom: y + size }, pal().text, size);
+    }
+}
+
 /// The side bar: the same layout as the bottom one, run along the height (top to bottom: gear, search, Start, pins and windows,
 /// tray, system, clock), icons only.
 pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
@@ -261,10 +274,12 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     let active_bg = mix(pal().active, pal().accent, 0.12);
     let cell = |y: i32, len: i32| RECT { left: lft, top: y, right: rgt, bottom: y + len };
 
+    let saved = SaveDC(dc);
+    IntersectClipRect(dc, 0, 0, cr.right, (l.apps.0 - sc(8)).max(0));
     paint_lead(dc, &l, hot, f_glyph, cell);
 
     BTNS.with_borrow(|btns| {
-        for (i, b) in btns.iter().take(PRIMARY_N.get()).enumerate() {
+        for (i, b) in btns.iter().take(l.visible_end).enumerate() {
             let y = l.btn_pos(i as i32);
             let r = cell(y, l.bw);
             let mid = y + l.bw / 2;
@@ -293,13 +308,16 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
             if !b.wins.is_empty() {
                 // the running-app pill stands on the edge facing the screen's border
                 let min = b.wins.iter().all(|&w| IsIconic(w) != 0);
-                let pl = sc(6) + (sc(12) as f32 * ta) as i32;
+                let pl = (sc(6) + (sc(12) as f32 * ta) as i32).min(l.bw);
                 let col = if act || att { pal().accent } else if min { mix(pal().dim, pal().bg, 0.45) } else { pal().dim };
                 let px = if left { sc(1) } else { cr.right - sc(4) };
                 app_mark(dc, RECT { left: px, top: mid - pl / 2, right: px + sc(3), bottom: mid + pl / 2 }, l.bw, &b.wins, col, act || att, true);
             }
         }
     });
+
+    if let Some((at, len)) = l.more { paint_more(dc, hot, cell(at, len)); }
+    RestoreDC(dc, saved);
 
     fill(dc, RECT { left: cx - sc(9), top: l.apps.0 - sc(5), right: cx + sc(9), bottom: l.apps.0 - sc(5) + 1 }, pal().line, 0);
 
@@ -431,6 +449,10 @@ unsafe fn rail_rest(dc: HDC, cr: RECT, l: &Layout, rail: crate::rail_material::M
         if vertical { RECT { left: sc(6), right: cr.right - sc(6), top: at, bottom: at+len } }
         else { RECT { left: at, right: at+len, top: sc(4), bottom: cr.bottom-sc(4) } }
     };
+    let saved = SaveDC(dc);
+    let clip = (l.apps.0 - sc(8)).max(0);
+    if vertical { IntersectClipRect(dc, 0, 0, cr.right, clip); }
+    else { IntersectClipRect(dc, 0, 0, clip, cr.bottom); }
     if opt(Opt::NoGear) == 0 { rail_face(dc, cell(l.gear_x, sc(GEAR_X.1)), rail.tile); }
     let keys = lead_keys();
     let mut i = 0;
@@ -441,12 +463,14 @@ unsafe fn rail_rest(dc: HDC, cr: RECT, l: &Layout, rail: crate::rail_material::M
         i += n;
     }
     BTNS.with_borrow(|buttons| {
-        for (i,b) in buttons.iter().take(PRIMARY_N.get()).enumerate() {
+        for (i,b) in buttons.iter().take(l.visible_end).enumerate() {
             if i == 0 || b.pin.is_some() {
                 rail_face(dc, cell(l.btn_pos(i as i32), l.btn_width(i as i32)), rail.tile);
             }
         }
     });
+    if let Some((at, len)) = l.more { rail_face(dc, cell(at, len), rail.tile); }
+    RestoreDC(dc, saved);
     let status_at = l.sys.0 + sc(lang_slot());
     rail_face(dc, cell(status_at, l.sys.1-status_at), rail.group);
     rail_face(dc, cell(l.power.0, l.power.1-l.power.0), rail.group);
@@ -707,12 +731,15 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     let hot = if dragging.is_some() { -1 } else { HOT.get() };
     let active_bg = mix(pal().active, pal().accent, 0.12); // the focused app's button: a hint of the accent, not plain grey
 
+    let saved = SaveDC(dc);
+    let end = (l.apps.0 - sc(8)).max(0);
+    IntersectClipRect(dc, 0, 0, end, h);
     paint_lead(dc, &l, hot, f_glyph, cell);
 
     // Start, pinned apps, open windows (center)
     SelectObject(dc, f_txt);
     BTNS.with_borrow(|btns| {
-        let n = btns.len().min(PRIMARY_N.get());
+        let n = btns.len().min(l.visible_end);
         let keys: Vec<Option<DragButton>> = (0..n).map(|i| if i == 0 { None } else { key_for_button(&btns[i]) }).collect();
         let mut order: Vec<usize> = (0..n).collect();
         if let Some((d, _)) = &dragging {
@@ -721,12 +748,14 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         for i in order {
             let b = &btns[i];
             let lifted = dragging.as_ref().is_some_and(|(d, _)| keys[i].as_ref() == Some(d));
+            let bw = l.btn_width(i as i32);
+            let app_end = l.more.map_or(end, |(at, _)| at - l.gap);
+            let bound = |x: i32| x.clamp(l.x0, (app_end - bw).max(l.x0));
             let x = if lifted {
-                let x = dragging.as_ref().map_or(0, |d| d.1).clamp(l.x0, (l.apps.0 - l.bw).max(l.x0));
+                let x = bound(dragging.as_ref().map_or(0, |d| d.1));
                 SLIDE.with_borrow_mut(|v| if let Some(e) = v.iter_mut().find(|(k, _)| Some(k) == keys[i].as_ref()) { e.1 = x as f32 }); // dropping glides from here
                 x
-            } else if i == 0 { l.btn_pos(0) } else { slide_x(&keys[i], l.btn_pos(i as i32)) };
-            let bw = l.btn_width(i as i32);
+            } else if i == 0 { l.btn_pos(0) } else { bound(slide_x(&keys[i], l.btn_pos(i as i32))) };
             let r = RECT { left: x, top, right: x + bw, bottom: bot };
             let labeled = show_labels() && i > 0 && !b.wins.is_empty() && bw > l.bw + sc(16);
             let act = b.wins.contains(&fg);
@@ -768,20 +797,25 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 task_icon(dc, ic, x + (bw - isz) / 2, mid - isz / 2 - sc(2) - (sc(1) as f32 * th) as i32, isz, att, &b.wins);
                 if !b.wins.is_empty() {
                     let min = b.wins.iter().all(|&w| IsIconic(w) != 0);
-                    let pw = sc(6) + (sc(12) as f32 * ta) as i32; // the running-app pill stretches when its window is active
+                    let pw = (sc(6) + (sc(12) as f32 * ta) as i32).min(bw); // the active app's pill stretches within its cell
                     let py = bot - sc(4);
                     let col = if act || att { pal().accent } else if min { mix(pal().dim, pal().bg, 0.45) } else { pal().dim };
                     let pill = app_mark(dc, RECT { left: x + (bw - pw) / 2, top: py, right: x + (bw + pw) / 2, bottom: py + sc(3) }, bw, &b.wins, col, act || att, false);
                     if pill && b.wins.len() > 1 {
                         // a second, shorter pill: more than one window behind this button
                         let col = mark_color(&b.wins).map_or(col, |c| if act || att { c } else { mix(pal().bg, c, 0.65) });
-                        fill(dc, RECT { left: x + (bw + pw) / 2 + sc(2), top: py, right: x + (bw + pw) / 2 + sc(5), bottom: py + sc(3) }, col, sc(3));
+                        let start = x + (bw + pw) / 2 + sc(2);
+                        let end = (x + (bw + pw) / 2 + sc(5)).min(x + bw);
+                        if end > start { fill(dc, RECT { left: start, top: py, right: end, bottom: py + sc(3) }, col, sc(3)); }
                     }
                 }
             }
         }
         SLIDE.with_borrow_mut(|v| v.retain(|(k, _)| keys.iter().any(|x| x.as_ref() == Some(k)))); // closed windows leave no entry
     });
+
+    if let Some((at, len)) = l.more { paint_more(dc, hot, cell(at, len)); }
+    RestoreDC(dc, saved);
 
     // a hairline between the app buttons and the tray side
     fill(dc, RECT { left: l.apps.0 - sc(5), top: mid - sc(9), right: l.apps.0 - sc(5) + 1, bottom: mid + sc(9) }, pal().line, 0);

@@ -56,6 +56,58 @@ pub(super) unsafe fn clock_menu(cx: i32) {
     });
 }
 
+/// Keep all off-bar apps reachable, even when there are more than one screen of
+/// them. Windows' popup handles scrolling and keyboard navigation, and selection
+/// follows the same action as a visible button (activate, launch, group preview).
+pub(super) unsafe fn app_overflow_menu(hwnd: HWND, l: &Layout) {
+    if let Some(cell) = l.more
+        && let Some(i) = choose_overflow_app(hwnd, cell, vert(), l.visible_end..primary_n()) {
+        click(i, true, false);
+    }
+}
+
+pub(super) unsafe fn choose_overflow_app(hwnd: HWND, (at, len): (i32, i32), vertical: bool, indices: impl IntoIterator<Item = usize>) -> Option<i32> {
+    let menu = CreatePopupMenu();
+    if menu.is_null() { return None; }
+    let mut keys = Vec::new();
+    for i in indices {
+        let Some(key) = button_key(i as i32) else { continue };
+        let name = tip_text(i as i32);
+        let name = if name.trim().is_empty() { mac::label(i as i32) } else { name };
+        let name = if name.trim().is_empty() { t!("Приложение", "Application").into() } else { name };
+        let label: String = name.chars().take(100).map(|c| if c.is_control() { ' ' } else { c }).collect();
+        if AppendMenuW(menu, MF_STRING, keys.len() + 1, wide(&label.replace('&', "&&")).as_ptr()) != 0 { keys.push(key); }
+    }
+    let center = at + len / 2;
+    let mut cr: RECT = zeroed();
+    GetClientRect(hwnd, &mut cr);
+    let (mut p, align) = if vertical {
+        let left = i18n::style::side() == i18n::style::Side::Left;
+        (POINT { x: if left { cr.right } else { 0 }, y: center }, if left { TPM_LEFTALIGN } else { TPM_RIGHTALIGN })
+    } else {
+        let top = at_top();
+        (POINT { x: center, y: if top { cr.bottom } else { 0 } }, TPM_CENTERALIGN | if top { TPM_TOPALIGN } else { TPM_BOTTOMALIGN })
+    };
+    ClientToScreen(hwnd, &mut p);
+    let picked = if keys.is_empty() { 0 } else {
+        fly::close_now();
+        let old = GetForegroundWindow();
+        // The bar normally never takes focus. Native popup tracking needs a
+        // foreground owner for outside-click dismissal and consecutive opens.
+        SetForegroundWindow(hwnd);
+        let picked = TrackPopupMenu(menu, TPM_NONOTIFY | TPM_RETURNCMD | TPM_RIGHTBUTTON | align, p.x, p.y, 0, hwnd, null());
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        // Preserve the user's current app unless the outside click focused a new one.
+        if old != hwnd && !old.is_null() && GetForegroundWindow() == hwnd && IsWindow(old) != 0 { SetForegroundWindow(old); }
+        picked
+    };
+    DestroyMenu(menu);
+    // The native menu pumps messages. Resolve a stable button key again in case
+    // a window closed or the list was rebuilt while this menu was open.
+    let key = picked.checked_sub(1).and_then(|i| keys.get(i as usize))?;
+    BTNS.with_borrow(|b| b.iter().skip(1).position(|b| key_for_button(b).as_ref() == Some(key))).map(|i| i as i32 + 1)
+}
+
 /// Right-click menu of an app button, like the Windows 11 jump list: the app on top, its windows (when there are several),
 /// open / run as administrator / pin / Start, then close and end process in red.
 pub(super) unsafe fn app_menu(hwnd: HWND, h: i32) {

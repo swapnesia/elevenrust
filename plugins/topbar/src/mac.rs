@@ -988,7 +988,7 @@ pub(crate) unsafe fn paint(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     let saved = SaveDC(dc);
     IntersectClipRect(dc, a0, 0, apps_limit, h);
     BTNS.with_borrow(|btns| {
-        for (i, b) in btns.iter().take(PRIMARY_N.get()).enumerate().skip(1) {
+        for (i, b) in btns.iter().take(l.visible_end).enumerate().skip(1) {
             let k = i as i32;
             let x = l.btn_pos(k);
             if x >= apps_limit {
@@ -1019,8 +1019,10 @@ pub(crate) unsafe fn paint(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
             }
         }
     });
+    if let Some((at, len)) = l.more { crate::paint::paint_more(dc, hot, tile(at, len)); }
     RestoreDC(dc, saved);
-    let apps_right = if n > 1 { (a0 + (n - 1) * l.bw).min(apps_limit) } else { a0 - divider_room() };
+    let apps_right = if let Some((at, len)) = l.more { at + len }
+        else if n > 1 { a0 + (l.visible_end as i32 - 1).max(0) * l.bw } else { a0 - divider_room() };
     divider(dc, apps_right + divider_room() / 2, h);
 
     drop(_a);

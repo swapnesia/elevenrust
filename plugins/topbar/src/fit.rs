@@ -64,3 +64,45 @@ pub(crate) const fn dock_cell(apps_n: i32, room: i32, cell: i32, min_cell: i32) 
         if fit < floor { floor } else if fit > cell { cell } else { fit }
     }
 }
+
+/// Reserve a whole slot for the overflow control before fitting apps. A partial app
+/// is never visible: it would need the same pixels as the tray or overflow hit area.
+pub(super) struct AppViewport {
+    pub shown: usize,
+    pub span: i32,
+    pub more: Option<(i32, i32)>,
+}
+
+pub(super) fn app_viewport(count: usize, room: i32, gap: i32, more_width: i32, width: impl Fn(usize) -> i32) -> AppViewport {
+    let room = room.max(0);
+    let more_width = more_width.min(room);
+    let mut end = 0;
+    let mut shown = 0;
+    let mut more_at = 0;
+    for i in 0..count {
+        end += if i == 0 { width(i) } else { gap + width(i) };
+        if end > room {
+            return AppViewport { shown, span: more_at + more_width, more: (more_width > 0).then_some((more_at, more_width)) };
+        }
+        if end + gap + more_width <= room {
+            shown = i + 1;
+            more_at = end + gap;
+        }
+    }
+    AppViewport { shown: count, span: end, more: None }
+}
+
+#[cfg(test)]
+mod overflow_tests {
+    use super::*;
+
+    #[test]
+    fn overflow_keeps_whole_labeled_apps_and_one_reachable_control() {
+        let view = app_viewport(3, 90, 4, 24, |i| [60, 24, 24][i]);
+        assert_eq!((view.shown, view.span, view.more), (1, 88, Some((64, 24))));
+        let view = app_viewport(3, 29, 4, 22, |_| 42);
+        assert_eq!((view.shown, view.span, view.more), (0, 22, Some((0, 22))));
+        let view = app_viewport(2, 88, 4, 24, |_| 42);
+        assert_eq!((view.shown, view.span, view.more), (2, 88, None));
+    }
+}
