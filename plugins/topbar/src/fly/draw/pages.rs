@@ -769,6 +769,12 @@ unsafe fn draw_pin_tile(dc: HDC, rc: RECT, item: &crate::start_pins::StartItem, 
         crate::start_pins::StartItem::App(path) => {
             let wpath = wide(path);
             let ic = cached_icon(&wpath, px);
+            let center = (rc.left + rc.right) / 2;
+            let badge = (px + sc(8)).min((rc.right - rc.left - sc(6)).max(1));
+            if badge >= px {
+                let b = RECT { left: center - badge / 2, top: rc.top + sc(8), right: center - badge / 2 + badge, bottom: rc.top + sc(8) + badge };
+                surface(dc, b, mix(card, pal().accent, if style().light() { 0.11 } else { 0.18 }), sc(8));
+            }
             if !ic.is_null() {
                 crate::mac::draw_icon(dc, ic, ((rc.left + rc.right - px) / 2) as f32, (rc.top + sc(12)) as f32, px as f32, 0.0);
             }
@@ -878,6 +884,24 @@ unsafe fn draw_start_footer(dc: HDC, w: i32, h: i32, f_glyph: HFONT, f_small: HF
     }
 }
 
+// Horizontal edges of the start surface, text field and keyboard button.
+// Keep the input box separate from the keyboard hit area, including compact Start.
+fn start_chrome(w: i32) -> [i32; 6] {
+    [20, 64, w - 64, w - 58, w - 26, w - 20]
+}
+
+#[cfg(test)]
+mod start_chrome_tests {
+    #[test]
+    fn search_field_and_keyboard_fit_the_outline_without_overlap() {
+        for w in [240, 330, 480, 640, 900] {
+            let c = super::start_chrome(w);
+            assert!(c.windows(2).all(|pair| pair[0] < pair[1]));
+            assert_eq!(c[4] - c[3], 32);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32, f_txt: HFONT, f_small: HFONT, f_glyph: HFONT, f_semi: HFONT, f_title: HFONT, f_label: HFONT) {
     let card = card();
@@ -887,16 +911,20 @@ pub(super) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32, f_txt: HFONT
     let g = |a: Act, rc: RECT, from: u32, to: u32, rad: i32| glow(dc, rc.top * 4096 + rc.left + 1_000_000, hot(a), rc, from, to, rad);
     let q = QUERY.with_borrow(|q| q.clone());
 
-    // Search bar
-    surface(dc, r(20, 20, w - 20, 56), card, sc(36));
+    SelectObject(dc, f_semi);
+    text(dc, t!("Пуск и поиск", "Start and search", ja: "スタートと検索", zh: "开始和搜索", tw: "開始和搜尋"),
+        r(20, 3, w - 20, 19), pal().text, DT_LEFT | DT_END_ELLIPSIS);
+    let c = start_chrome(w);
+    panel(dc, r(c[0], 21, c[5], 57), card, edge(card), sc(7));
+    fill(dc, r(c[0] + 8, 55, c[5] - 8, 57), pal().accent, sc(2));
     SelectObject(dc, f_glyph);
-    text(dc, "\u{E721}", r(28, 20, 56, 56), pal().dim, DT_CENTER);
+    text(dc, "\u{E721}", r(28, 21, 56, 55), pal().accent, DT_CENTER);
     SelectObject(dc, f_txt);
-    let field = r(64, 20, w - 64, 56);
+    let field = r(c[1], 21, c[2], 55);
     if !ime::paint(dc, &q, field) {
         text(dc, t!("Введите для поиска", "Type to search apps", ja: "アプリを検索", pt: "Digite para pesquisar apps", zh: "输入以搜索应用", es: "Escribe para buscar aplicaciones", de: "Zum Suchen nach Apps tippen", fr: "Saisissez du texte pour rechercher des applications", tr: "Uygulama aramak için yaz", tw: "輸入以搜尋應用程式"), field, pal().dim, DT_LEFT);
     }
-    let (kr, ka) = (r(w - 58, 24, w - 26, 52), Act::Keyboard);
+    let (kr, ka) = (r(c[3], 24, c[4], 52), Act::Keyboard);
     g(ka, kr, card, mix(card, pal().text, 0.1), sc(14));
     SelectObject(dc, f_glyph);
     text(dc, "\u{E765}", kr, if hot(ka) { pal().text } else { pal().dim }, DT_CENTER);
@@ -1059,6 +1087,11 @@ pub(super) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32, f_txt: HFONT
     }
 
     RestoreDC(dc, saved);
+    let footer_top = start_vp_bottom();
+    if footer_top < h - 2 {
+        fill(dc, r(1, footer_top + 1, w - 1, h - 2), mix(pal().bg, card, 0.64), sc(7));
+        fill(dc, r(18, footer_top, w - 18, footer_top + 1), edge(card), 0);
+    }
     draw_start_footer(dc, w, h, f_glyph, f_small, over, (!q.is_empty()).then_some(layout.app_count));
 
     if q.is_empty() {
