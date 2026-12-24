@@ -47,6 +47,13 @@ function Api([string]$Endpoint) {
 
 if ((Api 'user').login -ne $owner) { throw 'GitHub CLI is not authenticated as the repository owner.' }
 if ((Api "$base/commits/$Commit").sha -ne $Commit) { throw 'Build commit is not available on GitHub.' }
+# Existing tags override target_commitish at GitHub publish time. Reject drift before upload.
+$existingTag = gh api "$base/git/ref/tags/$Tag" 2>&1
+if ($LASTEXITCODE -eq 0) {
+    if ((Api "$base/commits/$Tag").sha -ne $Commit) { throw 'Release tag already points at a different commit.' }
+} elseif (($existingTag | Out-String) -notmatch 'HTTP 404') {
+    throw 'Could not verify whether the release tag already exists.'
+}
 $current = @(Api "$base/releases?per_page=50") | Where-Object tag_name -eq $Tag
 if (@($current).Count -gt 1) { throw 'Ambiguous release tag.' }
 if (!$current) {
