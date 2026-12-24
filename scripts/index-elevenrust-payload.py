@@ -9,6 +9,7 @@ import struct
 MAGIC = b"ELEVENRUSTINDEX1"
 HEADER = b"elevenrust-payload 1\n"
 INDEX_LIMIT = 16 * 1024
+ENTRY_LIMIT = 64 * 1024 * 1024
 INSTALLER_LIMIT = 128 * 1024 * 1024
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _-]*\.exe")
 TAG = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
@@ -37,10 +38,10 @@ def build_index(linked: bytes, version: str, payloads: dict[str, bytes]) -> byte
         raise ValueError("empty/duplicate payload list or installer is already indexed")
     rows = []
     for name, data in sorted(payloads.items()):
-        if not NAME.fullmatch(name) or not data:
+        if not NAME.fullmatch(name) or not 0 < len(data) <= ENTRY_LIMIT:
             raise ValueError("invalid payload name or empty payload")
         offset = linked.find(data)
-        if offset < 0 or linked.find(data, offset + 1) >= 0:
+        if offset < 64 or linked.find(data, offset + 1) >= 0:
             raise ValueError(f"payload must occur exactly once: {name}")
         rows.append((name, offset, len(data), hashlib.sha256(data).hexdigest()))
     stop = 0

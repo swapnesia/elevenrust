@@ -12,15 +12,15 @@ spec.loader.exec_module(index)
 
 class PayloadIndex(unittest.TestCase):
     def test_canonical_sorted_rows_and_offsets(self):
-        linked = b"HEADappleTAILbearEND"
+        linked = bytes(64) + b"HEADappleTAILbearEND"
         payloads = {"Task manager.exe": b"bear", "Alpha.exe": b"apple"}
         footer = index.build_index(linked, "v0.8.15", payloads)
         self.assertEqual(footer, index.build_index(linked, "v0.8.15", dict(reversed(list(payloads.items())))))
         self.assertTrue(footer.endswith(index.MAGIC))
         size, = struct.unpack_from("<I", footer, len(footer) - len(index.MAGIC) - 4)
         expected = "elevenrust-payload 1\nversion v0.8.15\n"
-        expected += f"Alpha.exe\t4\t5\t{hashlib.sha256(b'apple').hexdigest()}\n"
-        expected += f"Task manager.exe\t13\t4\t{hashlib.sha256(b'bear').hexdigest()}\n"
+        expected += f"Alpha.exe\t68\t5\t{hashlib.sha256(b'apple').hexdigest()}\n"
+        expected += f"Task manager.exe\t77\t4\t{hashlib.sha256(b'bear').hexdigest()}\n"
         self.assertEqual(footer[:size].decode("ascii"), expected)
         self.assertEqual(size + 4 + len(index.MAGIC), len(footer))
 
@@ -34,7 +34,7 @@ class PayloadIndex(unittest.TestCase):
             (b"cat" + index.MAGIC, {"foo.exe": b"cat"}),
         ]:
             with self.subTest(linked=linked, payloads=payloads), self.assertRaises(ValueError):
-                index.build_index(linked, "v0.8.15", payloads)
+                index.build_index(bytes(64) + linked, "v0.8.15", payloads)
 
     def test_manifest_and_release_tag(self):
         self.assertEqual(index.payload_names(" #comment\nb.exe=bin/b.exe\nX y.exe = bin/x.exe\n"), ["X y.exe", "b.exe"])
