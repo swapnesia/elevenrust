@@ -1794,9 +1794,14 @@ impl App {
                 winrust_common::fg::force(h as _);
             }
         }
-        // up to 5 s old from the tray: fresh numbers right away
-        self.last_tick.set(Instant::now());
-        self.tick();
+        // Show the last snapshot immediately. Duplicate activation does not need
+        // a second full scan; the running timer services fresh visible windows.
+        if self.last_tick.get().elapsed() >= Duration::from_millis(900)
+            && let Some(h) = self.win.handle.hwnd()
+        {
+            crate::sample_after_frame(h, || self.tick());
+            self.last_tick.set(Instant::now());
+        }
     }
 
     /// The first close: keep running in the tray, or quit? `None` = cancelled, the window stays.

@@ -191,18 +191,25 @@ fn hist_path() -> PathBuf {
 }
 
 pub fn append_history(line: &str) {
+    static RETENTION: std::sync::Once = std::sync::Once::new();
     let _ = fs::create_dir_all(dir());
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(hist_path()) {
+    append_to(&hist_path(), &RETENTION, 10_080, line);
+}
+
+// The sampler is the only writer. Trim on its first write, not while opening
+// the window; this cannot race a separate trim worker and discard a new row.
+fn append_to(path: &std::path::Path, once: &std::sync::Once, max: usize, line: &str) {
+    once.call_once(|| trim_history(path, max));
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "{line}");
     }
 }
 
-/// Оставляет в файле последние `max` строк (≈ 7 суток при max = 10080).
-pub fn trim_history(max: usize) {
-    let Ok(t) = fs::read_to_string(hist_path()) else { return };
-    let lines: Vec<&str> = t.lines().collect();
+fn trim_history(path: &std::path::Path, max: usize) {
+    let Ok(t) = fs::read_to_string(path) else { return };
+    let lines: Vec<_> = t.lines().collect();
     if lines.len() > max {
-        let _ = fs::write(hist_path(), lines[lines.len() - max..].join("\n") + "\n");
+        let _ = fs::write(path, lines[lines.len() - max..].join("\n") + "\n");
     }
 }
 
@@ -215,6 +222,17 @@ pub fn read_history(limit: usize) -> Vec<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_launch_trims_at_first_append_and_preserves_order() {
+        let path = std::env::temp_dir().join(format!("elevenrust-retention-{}-fixture.csv", std::process::id()));
+        fs::write(&path, "a\nb\nc\n").unwrap();
+        let once = std::sync::Once::new();
+        append_to(&path, &once, 2, "d");
+        append_to(&path, &once, 2, "e");
+        assert_eq!(fs::read_to_string(&path).unwrap().lines().collect::<Vec<_>>(), ["b", "c", "d", "e"]);
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn legacy_rules_load_enabled_and_match_names_case_insensitively() {

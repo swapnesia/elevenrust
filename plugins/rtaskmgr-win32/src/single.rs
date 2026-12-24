@@ -65,8 +65,10 @@ pub fn mark_window(hwnd: HWND) {
     unsafe { SetPropW(hwnd, wide(MARK).as_ptr(), 1 as HANDLE) };
 }
 
-struct Find {
+struct Find<'a> {
+    class: &'a [u16],
     me: u32,
+    property: *const u16,
     found: HWND,
 }
 
@@ -75,7 +77,10 @@ unsafe extern "system" fn find_cb(hwnd: HWND, l: LPARAM) -> BOOL {
         let f = &mut *(l as *mut Find);
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
-        if pid != f.me && !GetPropW(hwnd, wide(MARK).as_ptr()).is_null() {
+        if pid != f.me && GetPropW(hwnd, f.property) == 1 as HANDLE {
+            let mut class = [0u16; 64];
+            let len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) as usize;
+            if class[..len] != *f.class { return TRUE; }
             f.found = hwnd;
             return FALSE; // нашли — обход заканчиваем
         }
@@ -83,14 +88,34 @@ unsafe extern "system" fn find_cb(hwnd: HWND, l: LPARAM) -> BOOL {
     }
 }
 
+fn find_marked(me: u32, property: &[u16], class: &str) -> HWND {
+    let class: Vec<_> = class.encode_utf16().collect();
+    let mut f = Find { me, class: &class, property: property.as_ptr(), found: ptr::null_mut() };
+    unsafe { EnumWindows(Some(find_cb), &mut f as *mut Find as LPARAM) };
+    f.found
+}
+
+// The warm path does not claim the singleton, look up a title, or alter message
+// permissions. If normal activation is not allowed, keep the usual startup path.
+pub fn try_warm_launch(tray_only: bool) -> bool {
+    let hwnd = find_marked(unsafe { GetCurrentProcessId() }, &wide(MARK), "NativeWindowsGuiWindow");
+    if hwnd.is_null() { return false; }
+    if tray_only { return true; }
+    unsafe {
+        if IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && SetForegroundWindow(hwnd) != 0 {
+            return true;
+        }
+        let msg = activate_message();
+        msg != 0 && PostMessageW(hwnd, msg, 0, 0) != 0
+    }
+}
+
 /// Поднимает окно уже запущенного экземпляра: разворачивает из трея/с панели задач и отдаёт фокус.
 /// false — окно не нашлось (например, первый экземпляр ещё стартует) — тогда просто выходим.
 pub fn activate_existing(title: &str) -> bool {
-    let me = unsafe { GetCurrentProcessId() };
-    let mut f = Find { me, found: ptr::null_mut() };
-    unsafe { EnumWindows(Some(find_cb), &mut f as *mut Find as LPARAM) };
-    // помеченного окна нет (экземпляр старой сборки) — берём по заголовку
-    let hwnd = if f.found.is_null() { unsafe { FindWindowW(ptr::null(), wide(title).as_ptr()) } } else { f.found };
+    let marked = find_marked(unsafe { GetCurrentProcessId() }, &wide(MARK), "NativeWindowsGuiWindow");
+    // Only the legacy, post-claim fallback may match older versions by title.
+    let hwnd = if marked.is_null() { unsafe { FindWindowW(ptr::null(), wide(title).as_ptr()) } } else { marked };
     if hwnd.is_null() {
         return false;
     }
@@ -182,6 +207,29 @@ mod tests {
             SetWindowPos(hwnd, ptr::null_mut(), -32000, -32000, 4200, 2500, SWP_NOZORDER | SWP_NOACTIVATE);
             ensure_on_screen(hwnd);
             assert!(!MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL).is_null());
+        }
+    }
+
+
+    #[test]
+    fn fast_launch_only_selects_a_marked_window_never_a_title() {
+        unsafe {
+            let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wide("STATIC").as_ptr(),
+                wide("Task Manager").as_ptr(), WS_OVERLAPPEDWINDOW, 0, 0, 1, 1,
+                ptr::null_mut(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+            assert!(!hwnd.is_null());
+            struct Fixture(HWND);
+            impl Drop for Fixture { fn drop(&mut self) { unsafe { DestroyWindow(self.0); } } }
+            let _fixture = Fixture(hwnd);
+            let mut raw_class = [0u16; 64];
+            let n = GetClassNameW(hwnd, raw_class.as_mut_ptr(), raw_class.len() as i32) as usize;
+            let class = String::from_utf16(&raw_class[..n]).unwrap();
+            let prop = wide(&format!("ElevenRust-Test-{}", std::process::id()));
+            assert!(find_marked(0, &prop, &class).is_null());
+            assert_ne!(SetPropW(hwnd, prop.as_ptr(), 1 as HANDLE), 0);
+            assert!(find_marked(0, &prop, "NativeWindowsGuiWindow").is_null());
+            assert_eq!(find_marked(0, &prop, &class), hwnd);
+            assert!(find_marked(GetCurrentProcessId(), &prop, &class).is_null());
         }
     }
 

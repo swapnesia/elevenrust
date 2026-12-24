@@ -126,6 +126,10 @@ fn main() {
     // Без прав администратора диспетчер не закроет защищённые процессы (Malwarebytes и т.п.): перезапускаемся через
     // задачу планировщика — с правами и без UAC. "--tray" передаём файлом: у задачи нет аргументов.
     let tray_flag = store::dir().join("tray.flag");
+    let tray_only = args.iter().any(|a| a == "--tray");
+    if !tray_flag.exists() && single::try_warm_launch(tray_only) {
+        return;
+    }
     if !sys::is_admin() {
         if args.iter().any(|a| a == "--tray") {
             let _ = std::fs::create_dir_all(store::dir());
@@ -167,7 +171,6 @@ fn main() {
     nwg::Font::builder().family("Segoe UI").size(17).build(&mut font).unwrap();
     nwg::Font::set_global_default(Some(font));
 
-    store::trim_history(10_080);
     let cfg = store::load();
     // `taskmgr /0 /startup` (так «Параметры» открывают автозагрузку) — сразу на эту страницу
     let startup_asked = ifeo.as_deref().is_some_and(|a| a.to_lowercase().contains("/startup"));
@@ -196,7 +199,6 @@ fn main() {
         .unwrap();
     // метка окна: по ней второй запуск находит это окно, не открывая доступ к процессу (UAC-граница)
     if let Some(h) = win.handle.hwnd() {
-        single::mark_window(h);
         single::ensure_on_screen(h);
     }
     let mut search = nwg::TextInput::default();
@@ -266,15 +268,6 @@ fn main() {
         last_tick: Cell::new(Instant::now()),
     });
     app.apply_theme();
-    {
-        let mut d = app.data.borrow_mut();
-        match page {
-            Page::Startup => d.load_startup(),
-            Page::History => d.load_history(),
-            _ => {}
-        }
-    }
-    app.tick();
     app.apply_speed(); // сохранённая частота обновления (в том числе «Приостановлено»)
 
     // global hotkey (default Ctrl+Alt+T), changeable in rust-shortcuts
@@ -458,5 +451,56 @@ fn main() {
         }
     })
     .unwrap();
+    // Paint with the actual configured theme before querying counters, adapters or processes.
+    // The first tick itself loads Startup/History, so do not scan either page twice.
+    single::mark_window(hwnd); // publish only once the activation and paint handlers are bound
+    sample_after_frame(hwnd, || app.tick());
+    app.last_tick.set(Instant::now());
     nwg::dispatch_thread_events();
+}
+
+/// Give WM_PAINT a turn even on paused configurations; hidden startup must still take its first sample.
+fn sample_after_frame(hwnd: winapi::shared::windef::HWND, sample: impl FnOnce()) {
+    unsafe {
+        if IsWindowVisible(hwnd) != 0 {
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+            UpdateWindow(hwnd);
+        }
+    }
+    sample();
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+
+    #[test]
+    fn fast_launch_first_frame_precedes_slow_sampler() {
+        unsafe {
+            use std::ptr::{null, null_mut};
+            let class: Vec<_> = "STATIC".encode_utf16().chain([0]).collect();
+            let hwnd = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, class.as_ptr(), null(),
+                WS_POPUP, -32000, -32000, 2, 2, null_mut(), null_mut(), null_mut(), null_mut());
+            assert!(!hwnd.is_null());
+            struct Fixture(winapi::shared::windef::HWND);
+            impl Drop for Fixture { fn drop(&mut self) { unsafe { DestroyWindow(self.0); } } }
+            let _fixture = Fixture(hwnd);
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            InvalidateRect(hwnd, null(), 0);
+            assert_ne!(GetUpdateRect(hwnd, null_mut(), 0), 0);
+            let start = Instant::now();
+            let mut sampled = false;
+            sample_after_frame(hwnd, || {
+                assert_eq!(GetUpdateRect(hwnd, null_mut(), 0), 0, "first paint still pending");
+                eprintln!("fixture frame delivered before collector at {:?}", start.elapsed());
+                std::thread::sleep(Duration::from_millis(30));
+                sampled = true;
+            });
+            assert!(sampled);
+            ShowWindow(hwnd, SW_HIDE);
+            let mut hidden_samples = 0;
+            sample_after_frame(hwnd, || hidden_samples += 1);
+            assert_eq!(hidden_samples, 1, "hidden/paused launches still obtain data");
+        }
+    }
 }

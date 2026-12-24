@@ -192,18 +192,9 @@ impl Data {
 
     pub fn new(cfg: store::Settings) -> Data {
         let is_admin = sys::is_admin();
-        let mut d = Data::new_inner(cfg, is_admin);
-        d.gpus = gpu::adapters()
-            .into_iter()
-            .map(|a| GpuState { reg: hw::gpu_registry(&a.name), adapter: a, util: 0.0, ded_used: 0, shr_used: 0, temp: None, series: GpuSeries::default() })
-            .collect();
-        d
-    }
-
-    fn new_inner(cfg: store::Settings, is_admin: bool) -> Data {
         Data {
             sys: System::new().expect("sysinfo"),
-            nets: Networks::new_with_refreshed_list().expect("сетевые интерфейсы"),
+            nets: Networks::new().expect("сетевые интерфейсы"),
             procs: vec![],
             ema: HashMap::new(),
             svcs: vec![],
@@ -214,14 +205,14 @@ impl Data {
             rules: cfg.rules.clone(),
             rule_cnt: HashMap::new(),
             acc: HistAcc::default(),
-            etw: if is_admin && cfg.etw { net::start() } else { None },
+            etw: None,
             cfg,
             sig: suspect::SigCache::new(),
             susp_info: HashMap::new(),
             net: HashMap::new(),
-            perf: perf::Perf::new(),
+            perf: None,
             sample: perf::Sample::default(),
-            sysinfo: perf::static_info(),
+            sysinfo: Default::default(),
             meminfo: perf::MemInfo::default(),
             res: ResCache::new(),
             cpu_total: 0.0,
@@ -237,7 +228,7 @@ impl Data {
             efficiency: Default::default(),
             suspended: Default::default(),
             disk_total: 0,
-            hw_mem: hw::memory_hw(),
+            hw_mem: Default::default(),
             gpus: vec![],
             disks: vec![],
             nics: vec![],
@@ -270,6 +261,16 @@ impl Data {
 
     /// Один такт обновления. Возвращает сообщения от правил (их показывает интерфейс).
     pub fn refresh(&mut self) -> Vec<String> {
+        if self.ticks == 0 {
+            self.perf = perf::Perf::new();
+            self.sysinfo = perf::static_info();
+            self.hw_mem = hw::memory_hw();
+            self.gpus = gpu::adapters().into_iter().map(|adapter| GpuState {
+                reg: hw::gpu_registry(&adapter.name), adapter, util: 0.0, ded_used: 0,
+                shr_used: 0, temp: None, series: GpuSeries::default(),
+            }).collect();
+            if self.is_admin && self.cfg.etw { self.etw = net::start(); }
+        }
         let dt = self.prev.elapsed().as_secs_f64().clamp(0.3, 5.0);
         self.prev = Instant::now();
         // whole seconds this tick stands for (rules and history count seconds, not ticks); the remainder carries over, so
