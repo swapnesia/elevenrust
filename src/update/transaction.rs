@@ -241,7 +241,8 @@ pub(crate) fn recover(root: &Path, work: &Path, allowed: &[PathBuf]) -> Result<(
 }
 
 fn apply_with(root: &Path, work: &Path, entries: &[(PathBuf, &[u8])], allowed: &[PathBuf],
-    mv: &impl Fn(&Path, &Path) -> io::Result<()>) -> Result<(), String>
+    mv: &impl Fn(&Path, &Path) -> io::Result<()>,
+    prepare: impl Fn(&Path, &Path) -> io::Result<()>) -> Result<(), String>
 {
     recover(root, work, allowed)?;
     let requested: Vec<_> = entries.iter().map(|(p, _)| p.clone()).collect();
@@ -261,6 +262,7 @@ fn apply_with(root: &Path, work: &Path, entries: &[(PathBuf, &[u8])], allowed: &
         for (i, (name, bytes)) in changed.iter().enumerate() {
             let stage = slot(work, i, "new");
             mapped(&stage, durable_write(&stage, bytes))?;
+            mapped(&stage, prepare(Path::new(name), &stage))?;
             plan.push_str(name);
             plan.push('\n');
         }
@@ -285,8 +287,16 @@ fn apply_with(root: &Path, work: &Path, entries: &[(PathBuf, &[u8])], allowed: &
 }
 
 /// Replace differing existing destinations from verified embedded bytes, as one recoverable batch.
+#[cfg(test)]
 pub(crate) fn apply(root: &Path, work: &Path, entries: &[(PathBuf, &[u8])], allowed: &[PathBuf]) -> Result<(), String> {
-    apply_with(root, work, entries, allowed, &move_file)
+    apply_with_stage(root, work, entries, allowed, |_, _| Ok(()))
+}
+
+/// Prepare metadata (e.g. the downloaded package's Internet zone marker) before sealing the plan.
+pub(crate) fn apply_with_stage(root: &Path, work: &Path, entries: &[(PathBuf, &[u8])], allowed: &[PathBuf],
+    prepare: impl Fn(&Path, &Path) -> io::Result<()>) -> Result<(), String>
+{
+    apply_with(root, work, entries, allowed, &move_file, prepare)
 }
 
 #[cfg(test)]
@@ -384,7 +394,7 @@ mod tests {
         let err = apply_with(&f.0, &f.work(), &entries, &allowed, &|from, to| {
             count.set(count.get() + 1);
             if count.get() < 4 { move_file(from, to) } else { Err(io::Error::other("injected share violation")) }
-        }).unwrap_err();
+        }, |_, _| Ok(())).unwrap_err();
         assert!(err.contains("rollback incomplete"));
         assert!(f.work().join(PLAN).exists());
         assert_eq!(fs::read(slot(&f.work(), 0, "old")).unwrap(), b"old-a");
@@ -393,6 +403,46 @@ mod tests {
         assert_eq!(fs::read(f.path("a.exe")).unwrap(), b"old-a");
         assert_eq!(fs::read(f.path("b.exe")).unwrap(), b"old-b");
         assert!(!f.work().exists());
+    }
+
+    #[test]
+    fn failing_to_prepare_a_staged_file_never_changes_installed_targets() {
+        let f = Fixture::new();
+        let a = PathBuf::from("a.exe");
+        let b = PathBuf::from("b.exe");
+        fs::write(f.path("a.exe"), b"old-a").unwrap();
+        fs::write(f.path("b.exe"), b"old-b").unwrap();
+        let work = f.work();
+        let entries = [(a.clone(), b"new-a".as_slice()), (b.clone(), b"new-b".as_slice())];
+        let r = apply_with_stage(&f.0, &work, &entries, &[a, b], |name, stage| {
+            assert!(stage.starts_with(&work) && !work.join(PLAN).exists());
+            assert_eq!(fs::read(f.0.join(name)).unwrap()[..3], *b"old");
+            if name == Path::new("b.exe") { Err(io::Error::other("injected metadata error")) } else { Ok(()) }
+        });
+        assert!(r.unwrap_err().contains("metadata error"));
+        assert_eq!(fs::read(f.path("a.exe")).unwrap(), b"old-a");
+        assert_eq!(fs::read(f.path("b.exe")).unwrap(), b"old-b");
+        assert!(!work.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn same_volume_publish_preserves_the_launchers_internet_zone_stream() {
+        let f = Fixture::new();
+        let path = PathBuf::from("WinRust.exe");
+        let dst = f.0.join(&path);
+        fs::write(&dst, b"old").unwrap();
+        let stream = |p: &Path| {
+            let mut name = p.as_os_str().to_os_string();
+            name.push(":Zone.Identifier");
+            PathBuf::from(name)
+        };
+        const INTERNET: &[u8] = b"[ZoneTransfer]\r\nZoneId=3\r\n";
+        apply_with_stage(&f.0, &f.work(), &[(path.clone(), b"new")], &[path], |_, stage| {
+            durable_write(&stream(stage), INTERNET)
+        }).unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"new");
+        assert_eq!(fs::read(stream(&dst)).unwrap(), INTERNET);
     }
 
     #[test]
