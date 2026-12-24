@@ -291,7 +291,7 @@ pub unsafe fn open(main: HWND) {
     GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mut mi);
     let wa = mi.rcWork;
     let (w, h) = (((SW as f32 * scale) as i32).min(wa.right - wa.left), ((SH as f32 * scale) as i32).min(wa.bottom - wa.top));
-    let title = wide(t!("Магазин модов WinRust", "WinRust mod store", ja: "WinRust MOD ストア", pt: "Loja de mods da WinRust", zh: "WinRust 模组商店", es: "Tienda de mods de WinRust", de: "WinRust Mod-Store", fr: "Boutique de mods WinRust", tr: "WinRust mod mağazası", tw: "WinRust 模組商店"));
+    let title = wide(t!("Магазин модов ElevenRust", "ElevenRust mod store", ja: "ElevenRust MOD ストア", pt: "Loja de mods da ElevenRust", zh: "ElevenRust 模组商店", es: "Tienda de mods de ElevenRust", de: "ElevenRust Mod-Store", fr: "Boutique de mods ElevenRust", tr: "ElevenRust mod mağazası", tw: "ElevenRust 模組商店"));
     let hw = CreateWindowExW(WS_EX_APPWINDOW, cls.as_ptr(), title.as_ptr(), WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, wa.left + (wa.right - wa.left - w) / 2, wa.top + (wa.bottom - wa.top - h) / 2, w, h, null_mut(), null_mut(), GetModuleHandleW(null()), null());
     if hw.is_null() {
         return;
@@ -635,7 +635,7 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32) {
     GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
     // title bar
     text(dc, fonts[F_GLYPH], acc, rect((SIDE - 14, 0, SIDE + 10, TITLE_H)), "\u{E719}", DT_SINGLELINE | DT_VCENTER | DT_CENTER);
-    text(dc, fonts[F_SMALL], dim, rect((SIDE + 16, 0, SW / 2, TITLE_H)), "WinRust", DT_SINGLELINE | DT_VCENTER);
+    text(dc, fonts[F_SMALL], dim, rect((SIDE + 16, 0, SW / 2, TITLE_H)), "ElevenRust", DT_SINGLELINE | DT_VCENTER);
     if hover == Some(Hit::Close) {
         fill(dc, p(SW - 46), 0, p(SW), p(TITLE_H), (0xE8, 0x11, 0x23));
     } else if hover == Some(Hit::Min) {

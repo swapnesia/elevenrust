@@ -347,7 +347,7 @@ fn rename_look(k: usize, s: &str) -> Result<(), String> {
 
 fn import_code(s: &str) -> Result<(), String> {
     let Some(mut th) = i18n::style::Theme::from_share_code(s) else {
-        return Err(t!("Это не код вида WinRust", "This is not a WinRust look code", ja: "WinRust の外観コードではありません", pt: "Este não é um código de aparência do WinRust", zh: "这不是 WinRust 外观代码", tw: "這不是 WinRust 外觀代碼").to_string());
+        return Err(t!("Это не код вида ElevenRust", "This is not an ElevenRust look code", ja: "ElevenRust の外観コードではありません", pt: "Este não é um código de aparência do ElevenRust", zh: "这不是 ElevenRust 外观代码", tw: "這不是 ElevenRust 外觀代碼").to_string());
     };
     let mut list = i18n::style::themes();
     let name = clean_name(&th.name);
@@ -524,7 +524,7 @@ fn sections() -> [(&'static str, &'static str, &'static str); 10] {
         ("\u{E7F4}", t!("Окна и уведомления", "Windows and notifications", ja: "ウィンドウと通知", pt: "Janelas e notificações", zh: "窗口与通知", es: "Ventanas y notificaciones", de: "Fenster und Benachrichtigungen", fr: "Fenêtres et notifications", tr: "Pencereler ve bildirimler", tw: "視窗與通知", ko: "창 및 알림"), t!("Как ведут себя окна, мониторы и уведомления", "How windows, monitors and notifications behave", ja: "ウィンドウ、モニター、通知の動作", pt: "Como janelas, monitores e notificações se comportam", zh: "窗口、显示器和通知的行为", es: "Cómo se comportan las ventanas, los monitores y las notificaciones", de: "Wie sich Fenster, Monitore und Benachrichtigungen verhalten", fr: "Comportement des fenêtres, des écrans et des notifications", tr: "Pencereler, ekranlar ve bildirimler nasıl davransın?", tw: "視窗、顯示器與通知的運作方式", ko: "창, 모니터 및 알림 동작 설정")),
         ("\u{E7F8}", t!("Динамический остров", "Dynamic Island", ja: "ダイナミック アイランド", pt: "Ilha dinâmica", zh: "灵动岛", tw: "動態島"), t!("Капсула вверху экрана: часы, музыка, батарея", "A pill at the top of the screen: clock, music, battery", ja: "画面上部のピル: 時計、音楽、バッテリー", pt: "Uma cápsula no topo da tela: relógio, música, bateria", zh: "屏幕顶部的胶囊：时钟、音乐、电池", tw: "螢幕頂端的膠囊列：時鐘、音樂、電池")),
         ("\u{E722}", t!("Снимки экрана", "Screenshots", tw: "螢幕擷取畫面"), t!("Клавиша, куда сохранять, формат и загрузка", "Hotkey, where to save, format and upload", tw: "快速鍵、儲存位置、格式與上傳")),
-        ("\u{E774}", t!("Язык", "Language", ja: "言語", pt: "Idioma", zh: "语言", es: "Idioma", de: "Sprache", fr: "Langue", tr: "Dil", tw: "語言", ko: "언어"), t!("Язык всех программ WinRust", "The language of every WinRust program", ja: "すべての WinRust プログラムの言語", pt: "O idioma de todos os programas da WinRust", zh: "所有 WinRust 程序的语言", es: "El idioma de todos los programas de WinRust", de: "Die Sprache aller WinRust-Programme", fr: "Langue de tous les programmes WinRust", tr: "Tüm WinRust programlarının dili", tw: "所有 WinRust 程式的語言", ko: "모든 WinRust 프로그램의 언어")),
+        ("\u{E774}", t!("Язык", "Language", ja: "言語", pt: "Idioma", zh: "语言", es: "Idioma", de: "Sprache", fr: "Langue", tr: "Dil", tw: "語言", ko: "언어"), t!("Язык всех программ ElevenRust", "The language of every ElevenRust program", ja: "すべての ElevenRust プログラムの言語", pt: "O idioma de todos os programas da ElevenRust", zh: "所有 ElevenRust 程序的语言", es: "El idioma de todos los programas de ElevenRust", de: "Die Sprache aller ElevenRust-Programme", fr: "Langue de tous les programmes ElevenRust", tr: "Tüm ElevenRust programlarının dili", tw: "所有 ElevenRust 程式的語言", ko: "모든 ElevenRust 프로그램의 언어")),
         ("\u{E777}", t!("Сброс", "Reset", ja: "リセット", pt: "Restaurar", zh: "重置", es: "Restablecer", de: "Zurücksetzen", fr: "Réinitialiser", tr: "Sıfırla", tw: "重設", ko: "초기화"), t!("Тема, цвета, панель. Сохранённые виды останутся", "Theme, colors, bar. Saved looks stay", ja: "テーマ、色、バー。保存した外観は残ります", pt: "Tema, cores, barra. As aparências salvas permanecem", zh: "主题、颜色、任务栏。已保存的外观保留", es: "Tema, colores, barra. Los aspectos guardados se conservan", de: "Design, Farben, Leiste. Gespeicherte Designs bleiben erhalten", fr: "Thème, couleurs et barre. Les apparences enregistrées sont conservées", tr: "Tema, renkler ve çubuk sıfırlanır. Kayıtlı görünümler kalır", tw: "佈景主題、色彩、工作列。已儲存的外觀會保留", ko: "테마, 색상, 작업 표시줄을 초기화합니다. 저장한 모양은 유지됩니다.")),
         ("\u{E700}", t!("Меню панели", "Bar menu", ja: "バーのメニュー", pt: "Menu da barra", zh: "任务栏菜单", es: "Menú de la barra", de: "Leistenmenü", fr: "Menu de la barre", tr: "Çubuk menüsü", tw: "工作列選單", ko: "작업 표시줄 메뉴"), t!("Что открывает правый клик по панели, и в каком порядке", "What a right click on the bar opens, and in what order", ja: "バーを右クリックしたときの項目とその順序", pt: "O que um clique direito na barra abre, e em que ordem", zh: "右键点击任务栏打开的内容及其顺序", es: "Lo que abre un clic derecho en la barra, y en qué orden", de: "Was ein Rechtsklick auf die Leiste öffnet, und in welcher Reihenfolge", fr: "Ce qu'ouvre un clic droit sur la barre, et dans quel ordre", tr: "Çubuğa sağ tıklamanın açtığı şey ve sırası", tw: "右鍵點擊工作列會開啟的項目及其順序", ko: "작업 표시줄을 오른쪽 클릭했을 때 열리는 항목과 순서")),
     ]
@@ -654,7 +654,7 @@ pub(crate) unsafe fn record_key(vk: u32) -> bool {
 }
 
 const SHOT_TEMPLATE: &str = "\
-# WinRust screenshots. Save the file and the next screenshot uses it.
+# ElevenRust screenshots. Save the file and the next screenshot uses it.
 # folder = D:\\Screenshots
 # name: %Y %m %d %H %M %S, %window (the program in front), %%
 name = Screenshot %Y-%m-%d %H-%M-%S
@@ -1129,7 +1129,7 @@ unsafe fn rows(s: usize) -> Vec<Row> {
                 toggle(t!("Корзина на панели", "Recycle Bin button", ja: "ごみ箱ボタン", pt: "Botão da Lixeira", zh: "回收站按钮", es: "Botón de la Papelera", de: "Papierkorb-Schaltfläche", fr: "Bouton Corbeille", tr: "Geri Dönüşüm Kutusu düğmesi", tw: "資源回收筒按鈕", ko: "휴지통 버튼"), crate::opt(Opt::RecycleBin) != 0, tb(|| flip(Opt::RecycleBin))),
                 head(t!("Параметры", "Settings", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tw: "設定")),
                 choice(t!("Win+I открывает", "Win+I opens", ja: "Win+I で開くもの", pt: "Win+I abre", zh: "Win+I 打开", es: "Win+I abre", de: "Win+I öffnet", fr: "Win+I ouvre", tw: "按下 Win+I 時開啟"),
-                    &[(false, t!("Параметры WinRust", "WinRust Settings", tw: "WinRust 設定").to_string()), (true, t!("Параметры Windows", "Windows Settings", ja: "Windows の設定", pt: "Configurações do Windows", zh: "Windows 设置", es: "Configuración de Windows", de: "Windows-Einstellungen", fr: "Paramètres Windows", tw: "Windows 設定").to_string())],
+                    &[(false, t!("Параметры ElevenRust", "ElevenRust Settings", tw: "ElevenRust 設定").to_string()), (true, t!("Параметры Windows", "Windows Settings", ja: "Windows の設定", pt: "Configurações do Windows", zh: "Windows 设置", es: "Configuración de Windows", de: "Windows-Einstellungen", fr: "Paramètres Windows", tw: "Windows 設定").to_string())],
                     winrust_common::settings::native(), winrust_common::settings::set_native),
                 choice(t!("Сочетание Win+D (рабочий стол)", "Show desktop shortcut (Win+D)", ja: "デスクトップの表示ショートカット (Win+D)", pt: "Atalho Mostrar área de trabalho (Win+D)", zh: "显示桌面快捷键 (Win+D)", cs: "Zkratka Zobrazit plochu (Win+D)", es: "Atajo Mostrar escritorio (Win+D)", de: "Tastenkürzel Desktop anzeigen (Win+D)", fr: "Raccourci Afficher le bureau (Win+D)", tr: "Masaüstünü göster kısayolu (Win+D)", tw: "顯示桌面快速鍵 (Win+D)", ko: "바탕 화면 보기 단축키 (Win+D)"),
                     &[(false, t!("Все мониторы", "All monitors", ja: "すべてのモニター", pt: "Todos os monitores", zh: "所有显示器", cs: "Všechny monitory", es: "Todos los monitores", de: "Alle Monitore", fr: "Tous les écrans", tr: "Tüm monitörler", tw: "所有顯示器", ko: "모든 모니터").to_string()), (true, t!("Только основной монитор", "Primary monitor only", ja: "メイン モニターのみ", pt: "Apenas o monitor principal", zh: "仅主显示器", cs: "Jen hlavní monitor", es: "Solo el monitor principal", de: "Nur Hauptmonitor", fr: "Écran principal uniquement", tr: "Yalnızca ana monitör", tw: "僅主要顯示器", ko: "주 모니터만").to_string())],
@@ -1283,7 +1283,7 @@ unsafe fn rows(s: usize) -> Vec<Row> {
         6 => shot_rows(),
         7 => {
             use i18n::Lang::*;
-            let mut v = vec![head(t!("Язык всех программ WinRust", "The language of every WinRust program", ja: "すべての WinRust プログラムの言語", pt: "O idioma de todos os programas da WinRust", zh: "所有 WinRust 程序的语言", es: "El idioma de todos los programas de WinRust", de: "Die Sprache aller WinRust-Programme", fr: "Langue de tous les programmes WinRust", tr: "Tüm WinRust programlarının dili", tw: "所有 WinRust 程式的語言", ko: "모든 WinRust 프로그램의 언어"))];
+            let mut v = vec![head(t!("Язык всех программ ElevenRust", "The language of every ElevenRust program", ja: "すべての ElevenRust プログラムの言語", pt: "O idioma de todos os programas da ElevenRust", zh: "所有 ElevenRust 程序的语言", es: "El idioma de todos los programas de ElevenRust", de: "Die Sprache aller ElevenRust-Programme", fr: "Langue de tous les programmes ElevenRust", tr: "Tüm ElevenRust programlarının dili", tw: "所有 ElevenRust 程式的語言", ko: "모든 ElevenRust 프로그램의 언어"))];
             v.extend([En, Ru, Ja, Pt, Zh, Cs, Es, De, Fr, Tr, ZhTw, Ko].into_iter().map(|l| {
                 radio(l.name(), l == lang!(), move || {
                     i18n::set_lang(l);
@@ -1392,7 +1392,7 @@ pub(crate) unsafe fn ask_color(owner: HWND, now: u32) -> Option<u32> {
 unsafe fn ask_look_file(save: bool) -> Option<String> {
     use windows_sys::Win32::UI::Controls::Dialogs::{OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW, GetOpenFileNameW, GetSaveFileNameW};
     let mut buf = [0u16; 260];
-    let name = wide(if save { "WinRust looks.txt" } else { "" });
+    let name = wide(if save { "ElevenRust looks.txt" } else { "" });
     buf[..name.len()].copy_from_slice(&name);
     // the filter needs its second 0: `wide` appends one, the text itself carries the first
     let filter = wide("Text (*.txt)\0*.txt\0All files (*.*)\0*.*\0");

@@ -105,6 +105,12 @@ fn sweep() -> Result<(), String> {
     Ok(())
 }
 
+fn sync_arp_brand() {
+    for (name, value) in [("DisplayName", "ElevenRust"), ("Publisher", "swapnesia")] {
+        soft("Installed apps", run("reg", &["add", ARP, "/v", name, "/t", "REG_SZ", "/d", value, "/f"]));
+    }
+}
+
 fn sync_arp_version(version: &str) {
     let v = version.trim().trim_start_matches('v');
     if !v.is_empty() {
@@ -151,8 +157,8 @@ pub(crate) fn autoupdate(approved: Option<&str>) -> Result<String, String> {
     // an older release left WinRust Disk in the real WizTree's folder (#410): move it to its own before anything else
     if wz_old_install() {
         match wz_install() {
-            Ok(()) => log(&format!("autoupdate: WinRust Disk -> {}", wz_dir().display())),
-            Err(e) => log(&format!("autoupdate: WinRust Disk: {e}")),
+            Ok(()) => log(&format!("autoupdate: ElevenRust Disk -> {}", wz_dir().display())),
+            Err(e) => log(&format!("autoupdate: ElevenRust Disk: {e}")),
         }
     }
     let work = home().join(format!("update-{}", std::process::id())); // under Program Files: a normal user cannot swap a file between check and copy
@@ -214,6 +220,8 @@ fn from_self(work: &Path) -> Result<String, String> {
     }
     let msg = if done.is_empty() { String::new() } else { tf!("{own}: обновлено {}", "{own}: updated {}", ja: "{own}: {} を更新しました", pt: "{own}: atualizado {}", zh: "{own}：已更新 {}", es: "{own}: actualizado {}", de: "{own}: {} aktualisiert", fr: "{own} : {} mis à jour", tr: "{own}: {} güncellendi", tw: "{own}：已更新 {}", done.join(", ")) };
     if errs.is_empty() {
+        sync_installed_brand_links();
+        sync_arp_brand();
         let _ = fs::write(home().join("plugins.txt"), &own); // failed files are retried on the next run
         sync_arp_version(&own);
         Ok(msg)
@@ -324,7 +332,8 @@ fn enable() -> Result<(), String> {
     }
     let exe = self_exe().display().to_string();
     let uninstall = format!("\"{exe}\" rollback --yes");
-    let vals = [("DisplayName", "REG_SZ", "WinRust"), ("DisplayVersion", "REG_SZ", env!("CARGO_PKG_VERSION")), ("Publisher", "REG_SZ", "Lemxy"), ("DisplayIcon", "REG_SZ", &exe), ("UninstallString", "REG_SZ", &uninstall), ("NoModify", "REG_DWORD", "1"), ("NoRepair", "REG_DWORD", "1")];
+    sync_arp_brand();
+    let vals = [("DisplayVersion", "REG_SZ", env!("CARGO_PKG_VERSION")), ("DisplayIcon", "REG_SZ", &exe), ("UninstallString", "REG_SZ", &uninstall), ("NoModify", "REG_DWORD", "1"), ("NoRepair", "REG_DWORD", "1")];
     for (name, kind, data) in vals {
         soft(t!("нет записи в «Установленных приложениях»", "no entry in Installed apps", ja: "インストール済みアプリに登録されませんでした", pt: "sem entrada em Aplicativos instalados", zh: "未添加到“已安装的应用”", es: "no hay entrada en Aplicaciones instaladas", de: "kein Eintrag unter „Installierte Apps“", fr: "aucune entrée dans les applications installées", tr: "Yüklü uygulamalar listesinde kayıt yok", tw: "「已安裝的應用程式」中沒有項目"), run("reg", &["add", ARP, "/v", name, "/t", kind, "/d", data, "/f"]));
     }

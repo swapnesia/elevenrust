@@ -65,7 +65,7 @@ fn clear_desktop_run(sid: &str, name: &str, exe: &Path, args: &str) -> Result<()
             .and_then(|stored| String::from_utf16(stored.strip_suffix(&[0]).unwrap_or(stored)).ok())
             .is_some_and(|stored| stored == command);
         if !our_command {
-            Err(format!("Run {name}: command differs from WinRust; left untouched"))
+            Err(format!("Run {name}: command differs from ElevenRust; left untouched"))
         } else {
             let rc = unsafe { RegDeleteValueW(key.0, value.as_ptr()) };
             if rc != ERROR_SUCCESS && !registry_missing(rc) {

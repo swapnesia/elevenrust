@@ -299,7 +299,7 @@ pub(super) fn shortcuts_rows() -> Vec<Row> {
         tf!("Изменено: {}", "Modified: {}", ja: "変更: {}", pt: "Alterados: {}", zh: "已修改：{}", tw: "已修改：{}", custom)
     };
     let action_label = if installed {
-        t!("Открыть настройку клавиш…", "Open WinRust Shortcuts…", ja: "ショートカット設定を開く…", pt: "Abrir Atalhos da WinRust…", zh: "打开快捷键设置工具…", tw: "開啟 WinRust 快速鍵…")
+        t!("Открыть настройку клавиш…", "Open ElevenRust Shortcuts…", ja: "ショートカット設定を開く…", pt: "Abrir Atalhos da ElevenRust…", zh: "打开快捷键设置工具…", tw: "開啟 ElevenRust 快速鍵…")
     } else {
         t!("Открыть shortcuts.txt в Блокноте…", "Edit shortcuts.txt in Notepad…", ja: "メモ帳で shortcuts.txt を編集…", pt: "Editar shortcuts.txt no Bloco de Notas…", zh: "用记事本编辑 shortcuts.txt…", tw: "以記事本編輯 shortcuts.txt…")
     };
@@ -541,7 +541,7 @@ pub(super) fn run_winrust(args: &'static str) {
         sei.lpParameters = args.as_ptr();
         sei.nShow = SW_HIDE;
         let notice = if unsafe { ShellExecuteExW(&mut sei) } == 0 || sei.hProcess.is_null() {
-            Some(t!("Команда не запущена или отменена.", "The command was canceled or could not start.", tw: "已取消操作或無法啟動 WinRust。"))
+            Some(t!("Команда не запущена или отменена.", "The command was canceled or could not start.", tw: "已取消操作或無法啟動 ElevenRust。"))
         } else {
             let mut code = 1;
             let ok = unsafe {
@@ -551,10 +551,10 @@ pub(super) fn run_winrust(args: &'static str) {
                 read != 0 && code == 0
             };
             // Manual checks show their own result. A toggle runs without a console.
-            (toggle && !ok).then(|| t!("Не удалось изменить все параметры обновления. Проверьте задачу WinRust-update.", "The update preference or scheduled task could not be changed. Check WinRust-update.", tw: "更新設定或排程工作未能變更，請檢查 WinRust-update 排程。"))
+            (toggle && !ok).then(|| t!("Не удалось изменить все параметры обновления. Проверьте задачу ElevenRust-update.", "The update preference or scheduled task could not be changed. Check ElevenRust-update.", tw: "更新設定或排程工作未能變更，請檢查 ElevenRust-update 排程。"))
         };
         if let Some(msg) = notice {
-            unsafe { MessageBoxW(std::ptr::null_mut(), wide(msg).as_ptr(), wide("WinRust").as_ptr(), MB_ICONWARNING) };
+            unsafe { MessageBoxW(std::ptr::null_mut(), wide(msg).as_ptr(), wide("ElevenRust").as_ptr(), MB_ICONWARNING) };
         }
         ping();
     });

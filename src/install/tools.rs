@@ -82,6 +82,21 @@ pub(crate) fn db_dir() -> PathBuf {
     program_files().join("debloat")
 }
 
+/// Work only with exact shipped targets/arguments. Do not replace a user's Start menu shortcut on a name collision.
+fn sync_link(exe: &Path, args: &str, icon: usize, preferred: &str, names: &[String], old: &[String], remove: bool) -> Result<(), String> {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    let link = |n: &str| quote(&start_lnk(n).to_string_lossy());
+    let list = |names: &[String]| names.iter().map(|n| link(n)).collect::<Vec<_>>().join(",");
+    let script = format!("& {{\n{}\n}} {} {} {icon} {} @({}) ${remove} @({})", include_str!("wintools-link.ps1"),
+        quote(&exe.to_string_lossy()), quote(args), link(preferred), list(names), list(old));
+    run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script])
+}
+
+fn standalone_link(exe: &Path, name: &str, remove: bool) -> Result<(), String> {
+    let old: Vec<String> = name.strip_prefix("ElevenRust ").map(|s| format!("WinRust {s}")).into_iter().collect();
+    sync_link(exe, "", 0, name, &[name.to_owned()], &old, remove)
+}
+
 /// Copies `exe` out of the payload into `dir` (an update: the running copy is killed first) and adds the Start Menu shortcut `lnk`.
 pub(crate) fn tool_install(exe: &str, dir: &Path, lnk: Option<&str>) -> Result<(), String> {
     with_payload(&[exe], |d| {
@@ -90,7 +105,7 @@ pub(crate) fn tool_install(exe: &str, dir: &Path, lnk: Option<&str>) -> Result<(
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         put(&d.join(exe), &dst)?;
         if let Some(n) = lnk {
-            soft(&tf!("ярлык «{n}» в меню Пуск не создан, поиск его не увидит", "Start menu shortcut '{n}' was not created, search will not find it", ja: "スタート メニューのショートカット '{n}' を作成できませんでした。検索で見つかりません", pt: "O atalho '{n}' do menu Iniciar não foi criado; a pesquisa não o encontrará", zh: "开始菜单快捷方式「{n}」未创建，搜索将找不到它", es: "no se creó el acceso directo «{n}» del menú Inicio; la búsqueda no lo encontrará", de: "Die Startmenü-Verknüpfung „{n}“ wurde nicht erstellt, die Suche findet sie nicht", fr: "le raccourci « {n} » du menu Démarrer n’a pas été créé ; il ne sera pas trouvé par la recherche", tr: "Başlat menüsünde '{n}' kısayolu oluşturulamadı; aramada görünmeyecek", tw: "未建立「開始」功能表捷徑「{n}」，搜尋將找不到它"), shortcut(&start_lnk(n), &dst, ""));
+            soft(&tf!("ярлык «{n}» в меню Пуск не создан, поиск его не увидит", "Start menu shortcut '{n}' was not created, search will not find it", ja: "スタート メニューのショートカット '{n}' を作成できませんでした。検索で見つかりません", pt: "O atalho '{n}' do menu Iniciar não foi criado; a pesquisa não o encontrará", zh: "开始菜单快捷方式「{n}」未创建，搜索将找不到它", es: "no se creó el acceso directo «{n}» del menú Inicio; la búsqueda no lo encontrará", de: "Die Startmenü-Verknüpfung „{n}“ wurde nicht erstellt, die Suche findet sie nicht", fr: "le raccourci « {n} » du menu Démarrer n’a pas été créé ; il ne sera pas trouvé par la recherche", tr: "Başlat menüsünde '{n}' kısayolu oluşturulamadı; aramada görünmeyecek", tw: "未建立「開始」功能表捷徑「{n}」，搜尋將找不到它"), standalone_link(&dst, n, false));
         }
         Ok(())
     })
@@ -100,7 +115,7 @@ pub(crate) fn tool_install(exe: &str, dir: &Path, lnk: Option<&str>) -> Result<(
 /// is reported instead of left behind silently (#422).
 pub(crate) fn tool_remove(exe: &str, dir: &Path, lnk: Option<&str>) {
     if let Some(n) = lnk {
-        let _ = fs::remove_file(start_lnk(n));
+        soft(n, standalone_link(&dir.join(exe), n, true));
     }
     i18n::proc::kill_exe(&dir.join(exe));
     soft(&dir.display().to_string(), retry(|| fs::remove_dir_all(dir)));
@@ -153,14 +168,25 @@ fn wt_restore() -> Result<(), String> {
 
 fn wt_links(remove: bool) {
     let exe = wt_dir().join("wintools.exe");
-    let quote = |p: &Path| format!("'{}'", p.display().to_string().replace('\'', "''"));
     for (i, (ru, en, tool)) in WT_LINKS.into_iter().enumerate() {
-        let preferred = start_lnk(i18n::tables::extra(en, t!(ru, en)));
-        let names = wintools_links::names(ru, en).into_iter().map(|n| quote(&start_lnk(n))).collect::<Vec<_>>().join(",");
-        let script = format!("& {{\n{}\n}} {} '{tool}' {i} {} @({names}) ${remove}",
-            include_str!("wintools-link.ps1"), quote(&exe), quote(&preferred));
-        soft(en, run("powershell", &["-NoProfile", "-NonInteractive", "-Command", &script]));
+        let preferred = i18n::tables::extra(en, t!(ru, en));
+        let names: Vec<String> = wintools_links::names(ru, en).into_iter().map(str::to_owned).collect();
+        let old: Vec<String> = names.iter().map(|s| s.replace("ElevenRust", "WinRust")).collect();
+        soft(en, sync_link(&exe, tool, i, preferred, &names, &old, remove));
     }
+}
+
+/// The updater swaps embedded executables directly; it does not call each plugin's installer.
+pub(crate) fn sync_installed_brand_links() {
+    for (exe, name) in [
+        (st_dir().join("rust-settings.exe"), "ElevenRust Settings"),
+        (ks_dir().join("rust-shortcuts.exe"), "ElevenRust Shortcuts"),
+        (files_dir().join(FILES_EXE), "ElevenRust Explorer"),
+        (wz_dir().join("wiztree.exe"), "ElevenRust Disk"),
+    ] {
+        if exe.is_file() { soft(name, standalone_link(&exe, name, false)); }
+    }
+    if wt_dir().join("wintools.exe").is_file() { wt_links(false); }
 }
 
 /// Shortcuts, then Windows' own programs are redirected to ours.
@@ -187,7 +213,7 @@ fn wt_open_with() -> Result<(), String> {
         add(&format!(r"HKLM\SOFTWARE\Classes\{prog}"), None, what)?;
         add(&format!(r"HKLM\SOFTWARE\Classes\{prog}\shell\open\command"), None, &format!("\"{exe}\" {tool} \"%1\""))?;
         let caps = format!(r"SOFTWARE\WinRust\wintools\{tool}\Capabilities");
-        add(&format!(r"HKLM\{caps}"), Some("ApplicationName"), i18n::tables::extra(app, app))?;
+        add(&format!(r"HKLM\{caps}"), Some("ApplicationName"), i18n::tables::extra(i18n::assoc::display_app(app), i18n::assoc::display_app(app)))?;
         add(&format!(r"HKLM\{caps}"), Some("ApplicationDescription"), what)?;
         for e in exts {
             add(&format!(r"HKLM\{caps}\FileAssociations"), Some(&format!(".{e}")), prog)?;
@@ -218,7 +244,7 @@ pub(crate) fn wt_uninstall() -> Result<(), String> {
 }
 
 pub(crate) fn st_install() -> Result<(), String> {
-    let r = tool_install("rust-settings.exe", &st_dir(), Some("WinRust Settings")).and_then(|_| tool_install("rs-wallpaper.exe", &st_dir(), None));
+    let r = tool_install("rust-settings.exe", &st_dir(), Some("ElevenRust Settings")).and_then(|_| tool_install("rs-wallpaper.exe", &st_dir(), None));
     // the update ended a playing video wallpaper: start it again (it exits at once when none is chosen)
     let player = st_dir().join("rs-wallpaper.exe");
     if player.is_file() {
@@ -236,7 +262,7 @@ pub(crate) fn st_install() -> Result<(), String> {
 pub(crate) fn st_uninstall() -> Result<(), String> {
     i18n::proc::kill_exe(&st_dir().join("rs-wallpaper.exe"));
     let _ = run("reg", &["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "WinRustWallpaper", "/f"]);
-    tool_remove("rust-settings.exe", &st_dir(), Some("WinRust Settings")); // also ends the night-light helper (same exe)
+    tool_remove("rust-settings.exe", &st_dir(), Some("ElevenRust Settings")); // also ends the night-light helper (same exe)
     // what the night-light switch left for the user: its autostart value and its setting
     let _ = run("reg", &["delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v", "WinRustNightLight", "/f"]);
     let _ = run("reg", &["delete", r"HKCU\Software\WinRust\NightLight", "/f"]);
@@ -251,11 +277,11 @@ pub(crate) fn st_uninstall() -> Result<(), String> {
 }
 
 pub(crate) fn ks_install() -> Result<(), String> {
-    tool_install("rust-shortcuts.exe", &ks_dir(), Some("WinRust Shortcuts"))
+    tool_install("rust-shortcuts.exe", &ks_dir(), Some("ElevenRust Shortcuts"))
 }
 
 pub(crate) fn ks_uninstall() -> Result<(), String> {
-    tool_remove("rust-shortcuts.exe", &ks_dir(), Some("WinRust Shortcuts"));
+    tool_remove("rust-shortcuts.exe", &ks_dir(), Some("ElevenRust Shortcuts"));
     Ok(())
 }
 
@@ -273,25 +299,25 @@ pub(crate) fn files_install() -> Result<(), String> {
         i18n::proc::kill_exe(&dst);
         fs::create_dir_all(files_dir()).map_err(|e| e.to_string())?;
         put(&d.join("rust-explorer.exe"), &dst)?;
-        soft("WinRust Explorer", shortcut(&start_lnk("WinRust Explorer"), &dst, ""));
+        soft("ElevenRust Explorer", standalone_link(&dst, "ElevenRust Explorer", false));
         Ok(())
     })
 }
 
 pub(crate) fn files_uninstall() -> Result<(), String> {
-    tool_remove(FILES_EXE, &files_dir(), Some("WinRust Explorer"));
+    tool_remove(FILES_EXE, &files_dir(), Some("ElevenRust Explorer"));
     Ok(())
 }
 
 /// Also moves an old install out of the real WizTree's folder: the shortcut then points at the new place.
 pub(crate) fn wz_install() -> Result<(), String> {
-    tool_install("wiztree.exe", &wz_dir(), Some("WinRust Disk"))?;
+    tool_install("wiztree.exe", &wz_dir(), Some("ElevenRust Disk"))?;
     wz_drop_old();
     Ok(())
 }
 
 pub(crate) fn wz_uninstall() -> Result<(), String> {
-    tool_remove("wiztree.exe", &wz_dir(), Some("WinRust Disk"));
+    tool_remove("wiztree.exe", &wz_dir(), Some("ElevenRust Disk"));
     wz_drop_old();
     Ok(())
 }
@@ -300,9 +326,10 @@ pub(crate) fn wz_uninstall() -> Result<(), String> {
 pub(crate) fn pv_install() -> Result<(), String> {
     tool_install("photoview.exe", &pv_dir(), Some("Photo viewer"))?;
     let exe = pv_dir().join("photoview.exe").display().to_string().replace('\\', r"\\");
+    let pv_display = i18n::assoc::display_app(PV_APP);
     let mut reg = format!(
         "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\{PV_PROG}]\r\n@=\"Picture\"\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\{PV_PROG}\\shell\\open\\command]\r\n@=\"\\\"{exe}\\\" \\\"%1\\\"\"\r\n\r\n\
-         [HKEY_LOCAL_MACHINE\\SOFTWARE\\WinRust\\PhotoView\\Capabilities]\r\n\"ApplicationName\"=\"{PV_APP}\"\r\n\"ApplicationDescription\"=\"Fast picture viewer\"\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\WinRust\\PhotoView\\Capabilities\\FileAssociations]\r\n"
+         [HKEY_LOCAL_MACHINE\\SOFTWARE\\WinRust\\PhotoView\\Capabilities]\r\n\"ApplicationName\"=\"{pv_display}\"\r\n\"ApplicationDescription\"=\"Fast picture viewer\"\r\n\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\WinRust\\PhotoView\\Capabilities\\FileAssociations]\r\n"
     );
     for e in PV_EXTS {
         reg += &format!("\".{e}\"=\"{PV_PROG}\"\r\n");

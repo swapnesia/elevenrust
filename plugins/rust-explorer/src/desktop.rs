@@ -271,7 +271,7 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
             menu::item(m, 46, "\u{E9D9}", calc_all_sizes_label(), false);
         }
         menu::item(m, 4, "\u{E72C}", t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新", es: "Actualizar", de: "Aktualisieren", fr: "Actualiser", tr: "Yenile", tw: "重新整理"), false);
-        if disk.is_some() { menu::item(m, 6, "\u{EDA2}", t!("Занятое место (WinRust Disk)", "Disk usage (WinRust Disk)", ja: "ディスク使用量 (WinRust Disk)", pt: "Uso do disco (WinRust Disk)", zh: "磁盘占用（WinRust Disk）", es: "Uso del disco (WinRust Disk)", de: "Speicherbelegung (WinRust Disk)", fr: "Utilisation du disque (WinRust Disk)", tr: "Disk kullanımı (WinRust Disk)", tw: "磁碟使用量（WinRust Disk）"), false); }
+        if disk.is_some() { menu::item(m, 6, "\u{EDA2}", t!("Занятое место (ElevenRust Disk)", "Disk usage (ElevenRust Disk)", ja: "ディスク使用量 (ElevenRust Disk)", pt: "Uso do disco (ElevenRust Disk)", zh: "磁盘占用（ElevenRust Disk）", es: "Uso del disco (ElevenRust Disk)", de: "Speicherbelegung (ElevenRust Disk)", fr: "Utilisation du disque (ElevenRust Disk)", tr: "Disk kullanımı (ElevenRust Disk)", tw: "磁碟使用量（ElevenRust Disk）"), false); }
         menu::item(m, 5, "\u{E946}", t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性", es: "Propiedades", de: "Eigenschaften", fr: "Propriétés", tr: "Özellikler", tw: "內容"), false);
     } else {
         let sort = CreatePopupMenu();
@@ -290,14 +290,14 @@ pub(super) unsafe fn bg_menu(h: HWND, at: Option<POINT>) {
         let lbl = if icons_hidden() { t!("Показать значки рабочего стола", "Show desktop icons", ja: "デスクトップ アイコンを表示", pt: "Mostrar ícones da área de trabalho", zh: "显示桌面图标", es: "Mostrar íconos del escritorio", de: "Desktopsymbole anzeigen", fr: "Afficher les icônes du bureau", tr: "Masaüstü simgelerini göster", tw: "顯示桌面圖示") } else { t!("Скрыть значки рабочего стола", "Hide desktop icons", ja: "デスクトップ アイコンを非表示", pt: "Ocultar ícones da área de trabalho", zh: "隐藏桌面图标", es: "Ocultar íconos del escritorio", de: "Desktopsymbole ausblenden", fr: "Masquer les icônes du bureau", tr: "Masaüstü simgelerini gizle", tw: "隱藏桌面圖示") };
         menu::item(view, 7, "\u{E7B3}", lbl, false);
         menu::item(view, 45, "\u{E74D}", t!("Показать корзину", "Show Recycle Bin", ja: "ごみ箱を表示", pt: "Mostrar Lixeira", zh: "显示回收站", es: "Mostrar Papelera de reciclaje", de: "Papierkorb anzeigen", fr: "Afficher la Corbeille", tr: "Geri Dönüşüm Kutusu'nu göster", tw: "顯示資源回收筒", ko: "휴지통 표시"), !bin_hidden());
-        menu::item(view, 44, "\u{E790}", t!("Стиль WinRust для меню значков", "Use WinRust theme for icon menus",
-            ja: "アイコンのメニューに WinRust テーマを使う", pt: "Usar o tema WinRust nos menus dos ícones",
-            zh: "图标右键菜单使用 WinRust 主题", tw: "圖示選單使用 WinRust 佈景主題"), desktop_menu_theme().exists());
+        menu::item(view, 44, "\u{E790}", t!("Стиль ElevenRust для меню значков", "Use ElevenRust theme for icon menus",
+            ja: "アイコンのメニューに ElevenRust テーマを使う", pt: "Usar o tema ElevenRust nos menus dos ícones",
+            zh: "图标右键菜单使用 ElevenRust 主题", tw: "圖示選單使用 ElevenRust 佈景主題"), desktop_menu_theme().exists());
         menu::submenu(m, "\u{E890}", t!("Просмотр", "View", ja: "表示", pt: "Exibir", zh: "查看", es: "Ver", de: "Ansicht", fr: "Affichage", tr: "Görünüm", tw: "檢視"), view);
         layouts_menu.append(m, layouts::Store::local());
         menu::sep(m);
         menu::item(m, 4, "\u{E72C}", t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新", es: "Actualizar", de: "Aktualisieren", fr: "Actualiser", tr: "Yenile", tw: "重新整理"), false);
-        if disk.is_some() { menu::item(m, 6, "\u{EDA2}", t!("Занятое место (WinRust Disk)", "Disk usage (WinRust Disk)", ja: "ディスク使用量 (WinRust Disk)", pt: "Uso do disco (WinRust Disk)", zh: "磁盘占用（WinRust Disk）", es: "Uso del disco (WinRust Disk)", de: "Speicherbelegung (WinRust Disk)", fr: "Utilisation du disque (WinRust Disk)", tr: "Disk kullanımı (WinRust Disk)", tw: "磁碟使用量（WinRust Disk）"), false); }
+        if disk.is_some() { menu::item(m, 6, "\u{EDA2}", t!("Занятое место (ElevenRust Disk)", "Disk usage (ElevenRust Disk)", ja: "ディスク使用量 (ElevenRust Disk)", pt: "Uso do disco (ElevenRust Disk)", zh: "磁盘占用（ElevenRust Disk）", es: "Uso del disco (ElevenRust Disk)", de: "Speicherbelegung (ElevenRust Disk)", fr: "Utilisation du disque (ElevenRust Disk)", tr: "Disk kullanımı (ElevenRust Disk)", tw: "磁碟使用量（ElevenRust Disk）"), false); }
         menu::item(m, 5, "\u{E946}", t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性", es: "Propiedades", de: "Eigenschaften", fr: "Propriétés", tr: "Özellikler", tw: "內容"), false);
         menu::sep(m);
         menu::item(m, 35, "\u{E7F4}", t!("Параметры экрана", "Display settings", ja: "ディスプレイ設定", pt: "Configurações de exibição", zh: "显示设置", es: "Configuración de pantalla", de: "Anzeigeeinstellungen", fr: "Paramètres d’affichage", tr: "Ekran ayarları", tw: "顯示設定"), false);

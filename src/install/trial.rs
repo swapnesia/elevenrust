@@ -5,7 +5,7 @@ use crate::*;
 
 
 fn title() -> &'static str {
-    t!("WinRust: пробный режим", "WinRust trial", ja: "WinRust: 試用", pt: "WinRust: teste", zh: "WinRust 试用", es: "Prueba de WinRust", de: "WinRust-Test", fr: "Essai WinRust", tr: "WinRust deneme sürümü", tw: "WinRust 試用")
+    t!("ElevenRust: пробный режим", "ElevenRust trial", ja: "ElevenRust: 試用", pt: "ElevenRust: teste", zh: "ElevenRust 试用", es: "Prueba de ElevenRust", de: "ElevenRust-Test", fr: "Essai ElevenRust", tr: "ElevenRust deneme sürümü", tw: "ElevenRust 試用")
 }
 
 pub(crate) fn trial(minutes: u64) -> Result<String, String> {

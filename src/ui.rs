@@ -827,7 +827,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             }
             ui.text(&msg, [X0, NOTE_Y, X1, FOOT_Y - 8.0], 12.0, 400, if ok { DIM } else { BAD }, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
             if show_default_link() {
-                ui.text(t!("Сделать Блокнот WinRust программой по умолчанию…", "Make WinRust Notepad the default app…", ja: "WinRust メモ帳を既定のアプリにする…", pt: "Definir o Bloco de Notas WinRust como padrão…", zh: "将 WinRust 记事本设为默认应用…", es: "Hacer de WinRust Bloc de notas la app predeterminada…", de: "WinRust Editor als Standard-App festlegen…", fr: "Faire de WinRust Bloc-notes l’app par défaut…", tr: "WinRust Not Defteri'ni varsayılan uygulama yap…", tw: "將 WinRust 記事本設為預設應用程式…"), default_apps_box(), 13.0, 600, if hot(ID_DEFAULT_APPS) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+                ui.text(t!("Сделать Блокнот ElevenRust программой по умолчанию…", "Make ElevenRust Notepad the default app…", ja: "ElevenRust メモ帳を既定のアプリにする…", pt: "Definir o Bloco de Notas ElevenRust como padrão…", zh: "将 ElevenRust 记事本设为默认应用…", es: "Hacer de ElevenRust Bloc de notas la app predeterminada…", de: "ElevenRust Editor als Standard-App festlegen…", fr: "Faire de ElevenRust Bloc-notes l’app par défaut…", tr: "ElevenRust Not Defteri'ni varsayılan uygulama yap…", tw: "將 ElevenRust 記事本設為預設應用程式…"), default_apps_box(), 13.0, 600, if hot(ID_DEFAULT_APPS) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             }
             button(&ui, back_box(), t!("К параметрам", "Options", ja: "オプション", pt: "Opções", zh: "选项", es: "Opciones", de: "Zu den Optionen", tr: "Seçenekler", tw: "選項"), 1, hot(ID_BACK));
             button(&ui, primary_box(), t!("Закрыть", "Close", ja: "閉じる", pt: "Fechar", zh: "关闭", es: "Cerrar", de: "Schließen", fr: "Fermer", tr: "Kapat", tw: "關閉"), 0, hot(ID_MAIN));
@@ -1549,11 +1549,11 @@ pub(crate) fn lang_changed(hwnd: HWND, written: bool) {
     let (text, ok) = if written {
         (
             t!(
-                "Язык изменён во всех программах WinRust.",
-                "Language changed in every WinRust program.",
-                ja: "すべての WinRust プログラムの言語を変更しました。",
-                pt: "Idioma alterado em todos os programas da WinRust.",
-                zh: "所有 WinRust 程序的语言都已切换。", es: "Idioma cambiado en todos los programas de WinRust.", de: "Die Sprache wurde in allen WinRust-Programmen geändert.", fr: "La langue a été changée dans tous les programmes WinRust.", tr: "Dil bütün WinRust programlarında değiştirildi.", tw: "所有 WinRust 程式的語言均已切換。", ko: "모든 WinRust 프로그램의 언어가 변경되었습니다."
+                "Язык изменён во всех программах ElevenRust.",
+                "Language changed in every ElevenRust program.",
+                ja: "すべての ElevenRust プログラムの言語を変更しました。",
+                pt: "Idioma alterado em todos os programas da ElevenRust.",
+                zh: "所有 ElevenRust 程序的语言都已切换。", es: "Idioma cambiado en todos los programas de ElevenRust.", de: "Die Sprache wurde in allen ElevenRust-Programmen geändert.", fr: "La langue a été changée dans tous les programmes ElevenRust.", tr: "Dil bütün ElevenRust programlarında değiştirildi.", tw: "所有 ElevenRust 程式的語言均已切換。", ko: "모든 ElevenRust 프로그램의 언어가 변경되었습니다."
             ),
             true,
         )

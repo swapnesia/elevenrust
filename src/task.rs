@@ -94,7 +94,7 @@ pub fn delete(name: &str) -> Result<(), String> {
 /// Inspect the known root task names without deleting anything or claiming ownership.
 pub fn desktop_task_present(name: &str) -> Result<bool, String> {
     if !desktop_task_name(name) {
-        return Err(format!("task {name}: unknown WinRust desktop task name"));
+        return Err(format!("task {name}: unknown ElevenRust desktop task name"));
     }
     let folder = root().map_err(|e| format!("task {name}: {e}"))?;
     match unsafe { folder.GetTask(&BSTR::from(name)) } {
@@ -161,7 +161,7 @@ fn matches_desktop_logon(task: &IRegisteredTask, expected: &Task<'_>, resolve_si
 pub fn delete_desktop_logon(expected: &Task<'_>, resolve_sid: impl Fn(&str) -> Option<String>) -> Result<(), String> {
     let name = expected.name;
     if expected.when != When::Logon || expected.user.is_none() || !desktop_task_name(name) || !expected.exe.is_absolute() {
-        return Err(format!("task {name}: not a WinRust desktop logon task"));
+        return Err(format!("task {name}: not an ElevenRust desktop logon task"));
     }
     let folder = root().map_err(|e| format!("task {name}: {e}"))?;
     let path = BSTR::from(name);
@@ -171,7 +171,7 @@ pub fn delete_desktop_logon(expected: &Task<'_>, resolve_sid: impl Fn(&str) -> O
         Err(e) => return Err(format!("task {name}: could not read task: {e}")),
     };
     if !matches_desktop_logon(&task, expected, resolve_sid).map_err(|e| format!("task {name}: could not check definition: {e}"))? {
-        return Err(format!("task {name}: owner or definition differs from WinRust; left untouched"));
+        return Err(format!("task {name}: owner or definition differs from ElevenRust; left untouched"));
     }
     if let Err(e) = unsafe { folder.DeleteTask(&path, 0) } {
         if !task_missing(e.code()) {

@@ -333,7 +333,7 @@ impl Glass {
                 ui.space(8.0);
             }
             ui.heading("Oxid");
-            ui.secondary(t!("Liquid Glass для WinRust", "Liquid Glass for WinRust", tw: "適用於 WinRust 的液態玻璃"));
+            ui.secondary(t!("Liquid Glass для ElevenRust", "Liquid Glass for ElevenRust", tw: "適用於 ElevenRust 的液態玻璃"));
             ui.space(14.0);
             nav_list(ui, &mut self.page, &[(Icon::Drop, t!("Оформление", "Appearance", tw: "外觀")), (Icon::Grid, t!("Док", "Dock", tw: "Dock")), (Icon::Home, t!("Пуск и часы", "Start & Clock", tw: "開始與時鐘"))]);
             ui.space(10.0);
@@ -410,9 +410,9 @@ impl Glass {
                         if font == 3 {
                             let name = st::custom_ui_font().unwrap_or_default();
                             if name.is_empty() {
-                                ui.caption(t!("Выберите шрифт в настройках WinRust (Персонализация → Оформление).", "Choose a custom font in WinRust Settings (Personalization → Appearance).", tw: "請在 WinRust 設定（個人化 → 外觀）中選擇自訂字型。"));
+                                ui.caption(t!("Выберите шрифт в настройках ElevenRust (Персонализация → Оформление).", "Choose a custom font in ElevenRust Settings (Personalization → Appearance).", tw: "請在 ElevenRust 設定（個人化 → 外觀）中選擇自訂字型。"));
                             } else {
-                                let note = format!("{}: {name}", t!("Выбрано в настройках WinRust", "Selected in WinRust Settings", tw: "已於 WinRust 設定中選取"));
+                                let note = format!("{}: {name}", t!("Выбрано в настройках ElevenRust", "Selected in ElevenRust Settings", tw: "已於 ElevenRust 設定中選取"));
                                 ui.caption(&note);
                             }
                         } else {
@@ -515,7 +515,7 @@ impl Glass {
                         SettingsRow::new(t!("Магазин модов", "Mod store", tw: "模組商店")).icon(Icon::Download, Color::PURPLE).show(ui, |ui| {
                             ui.add(Toggle::new(&mut cfg.store));
                         });
-                        ui.caption(t!("Строка магазина модов WinRust вверху меню Пуск. Требует поиск WinRust.", "A row for WinRust's mod store at the top of Start. It needs WinRust's search.", tw: "在「開始」頂端顯示 WinRust 模組商店列。需搭配 WinRust 搜尋使用。"));
+                        ui.caption(t!("Строка магазина модов ElevenRust вверху меню Пуск. Требует поиск ElevenRust.", "A row for ElevenRust's mod store at the top of Start. It needs ElevenRust's search.", tw: "在「開始」頂端顯示 ElevenRust 模組商店列。需搭配 ElevenRust 搜尋使用。"));
                     });
                     section(ui, t!("Боковой список", "Side list", tw: "側邊清單"), |ui| {
                         ui.spacing = 4.0;
