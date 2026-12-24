@@ -226,6 +226,75 @@ fn page_buttons(p: Page) -> Vec<(Btn, &'static str, char)> {
     }
 }
 
+struct Header {
+    band: R,
+    title: R,
+    search: R,
+    actions: Vec<R>,
+}
+
+// Allocate the title, search and actions from the same space. Keep full localized
+// labels where possible; each additional row pushes the body below its hit targets.
+fn header_layout(left: i32, right: i32, scale: f64, title_text: i32, has_search: bool, labels: &[i32]) -> Header {
+    let px = |v: f64| (v * scale).round() as i32;
+    let available = (right - left).max(0);
+    let start = left + px(16.0).min(available / 8);
+    let end = right - px(12.0).min(available / 8);
+    let inner = (end - start).max(0);
+    let gap = px(8.0);
+    let height = px(32.0);
+    let top = px(10.0);
+    let step = height + gap;
+    let title_w = (title_text + px(4.0)).min(inner);
+    let search_min = px(160.0).min(inner);
+    let widths: Vec<_> = labels.iter().map(|&w| (if w == 0 { px(36.0) } else { w + px(48.0) }).min(inner)).collect();
+    let actions_w = widths.iter().sum::<i32>() + gap * widths.len().saturating_sub(1) as i32;
+    let first_end = if widths.is_empty() { end } else { end - actions_w - gap };
+    let title_and_search = title_w + if has_search { gap + search_min } else { 0 };
+    let inline = title_and_search <= first_end - start;
+    let title = R::new(start, top, start + title_w, top + height);
+    let mut y = top;
+    let search = if has_search {
+        let limit = if inline { first_end } else { end };
+        let after_title = title.r + gap;
+        let search_left = if limit - after_title >= search_min { after_title } else {
+            y += step;
+            start
+        };
+        let room = (limit - search_left).max(0);
+        let width = room.min(px(440.0));
+        let x = search_left + (room - width) / 2;
+        R::new(x, y, x + width, y + height)
+    } else {
+        R::new(0, 0, 0, 0)
+    };
+    let mut actions = Vec::with_capacity(widths.len());
+    let mut rest = widths.as_slice();
+    if !rest.is_empty() && !inline {
+        y += step;
+    }
+    while let Some((&first, others)) = rest.split_first() {
+        let (mut used, mut n) = (first, 1);
+        for &w in others {
+            if used + gap + w > inner {
+                break;
+            }
+            used += gap + w;
+            n += 1;
+        }
+        let mut x = end - used;
+        for &w in &rest[..n] {
+            actions.push(R::new(x, y, x + w, y + height));
+            x += w + gap;
+        }
+        rest = &rest[n..];
+        if !rest.is_empty() {
+            y += step;
+        }
+    }
+    Header { band: R::new(left, 0, right, px(BAND_H) + (y - top)), title, search, actions }
+}
+
 impl App {
     // ================= раскладка =================
     pub fn compute_layout(&self, g: &G, ui: &Ui, d: &Data, w: i32, h: i32) -> Lay {
@@ -235,22 +304,11 @@ impl App {
         let nav = R::new(0, 0, nav_w, h);
         let nav_toggle = R::new(0, px(6.0), px(NAV_W), px(6.0 + 44.0));
         let nav_items: Vec<R> = (0..NAV.len()).map(|i| R::new(0, px(56.0 + i as f64 * 44.0), nav_w, px(56.0 + i as f64 * 44.0 + 44.0))).collect();
-        let band = R::new(nav_w, 0, w, px(BAND_H));
-        let title = R::new(band.l + px(20.0), 0, band.l + px(320.0), band.b);
         // кнопки справа налево
-        let mut buttons = vec![];
-        let mut right = band.r - px(12.0);
-        for (btn, label, glyph) in page_buttons(ui.page).into_iter().rev() {
-            let bw = if label.is_empty() { px(36.0) } else { g.text_w(label, Font::Ui) + px(48.0) };
-            let r = R::new(right - bw, px(10.0), right, px(10.0 + 32.0));
-            buttons.push((r, btn, label, glyph));
-            right -= bw + px(4.0);
-        }
-        buttons.reverse();
-        let btn_left = buttons.first().map_or(band.r, |b| b.0.l);
-        let sw = px(440.0).min((btn_left - title.l - px(220.0)).max(px(160.0)));
-        let sx = (band.l + btn_left) / 2 - sw / 2 + px(60.0);
-        let search = R::new(sx.max(title.l + px(190.0)), px(10.0), (sx.max(title.l + px(190.0))) + sw, px(10.0 + 32.0));
+        let routes = page_buttons(ui.page);
+        let labels: Vec<_> = routes.iter().map(|&(_, label, _)| g.text_w(label, Font::Ui)).collect();
+        let Header { band, title, search, actions } = header_layout(nav_w, w, s, g.text_w(page_title(ui.page), Font::Title), ui.page_has_search(), &labels);
+        let buttons = actions.into_iter().zip(routes).map(|(r, (btn, label, glyph))| (r, btn, label, glyph)).collect();
         let body = R::new(nav_w, band.b, w, h);
         let mut lay = Lay {
             client: R::new(0, 0, w, h),
@@ -1990,6 +2048,51 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn process_header_reserves_distinct_hit_areas_at_every_width() {
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            let px = |v: f64| (v * scale).round() as i32;
+            for nav in [NAV_W, NAV_W_OPEN] {
+                for width in [430.0, 620.0, 843.0, 900.0, 1000.0, 1100.0, 1500.0] {
+                    // Russian-width labels and an intentionally longer localization. Zero is the More icon.
+                    for labels in [[136.0, 92.0, 162.0, 0.0], [211.0, 171.0, 226.0, 0.0]] {
+                        let labels = labels.map(px);
+                        let layout = header_layout(px(nav), px(width), scale, px(157.0), true, &labels);
+                        assert_eq!(layout.actions.len(), labels.len());
+                        assert!(layout.search.w() >= px(160.0), "unusable search at {scale}x / {width}");
+                        let items = [layout.title, layout.search].into_iter().chain(layout.actions).collect::<Vec<_>>();
+                        for (i, r) in items.iter().enumerate() {
+                            assert!(r.l >= layout.band.l && r.r <= layout.band.r && r.b <= layout.band.b, "item {i} outside header at {scale}x / {width}");
+                            assert!(r.w() > 0 && r.h() > 0);
+                            for (j, s) in items[..i].iter().enumerate() {
+                                let gap = px(8.0);
+                                assert!(r.r + gap <= s.l || s.r + gap <= r.l || r.b + gap <= s.t || s.b + gap <= r.t,
+                                    "item {i} overlaps item {j} at {scale}x / {width} with nav={nav}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn header_uses_one_row_when_content_fits_and_wraps_in_action_order_when_it_does_not() {
+        let widths = [130, 90, 170, 0];
+        let compact = header_layout(220, 530, 1.0, 142, true, &widths);
+        let normal = header_layout(220, 1680, 1.0, 142, true, &widths);
+        assert_eq!(normal.band.h(), BAND_H as i32);
+        assert!(normal.actions.iter().all(|a| a.t == normal.search.t));
+        assert!(compact.band.h() > normal.band.h());
+        assert!(compact.actions.iter().all(|a| a.t >= compact.search.b + 8));
+        assert!(compact.actions.windows(2).all(|a| (a[0].t, a[0].l) < (a[1].t, a[1].l)));
+
+        let no_search = header_layout(220, 843, 1.0, 192, false, &[134, 142]);
+        assert_eq!(no_search.band.h(), BAND_H as i32);
+        assert_eq!(no_search.search.w(), 0);
+        assert!(no_search.title.r + 8 <= no_search.actions[0].l);
+    }
 
     #[test]
     fn priority_rule_selection_requires_one_noncritical_executable() {
