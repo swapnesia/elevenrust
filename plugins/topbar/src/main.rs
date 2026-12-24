@@ -940,7 +940,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             i18n::style::broadcast();
         }
     }
-    if (msg == WM_THEMECHANGED || (msg == WM_SETTINGCHANGE && wp == 0)) && i18n::style::refresh_windows_look() {
+    if (matches!(msg, WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED) || (msg == WM_SETTINGCHANGE && wp == 0)) && i18n::style::refresh_windows_look() {
         // A saved look can change the bar's shape and opacity too, not just its RGB palette.
         if BAR.load(Relaxed) != 0 { relook(true); }
         i18n::style::broadcast();
