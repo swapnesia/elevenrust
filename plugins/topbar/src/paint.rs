@@ -419,7 +419,7 @@ pub(super) unsafe fn rail_base(dc: HDC, cr: RECT, m: crate::rail_material::Mater
 }
 
 pub(super) unsafe fn rail_face(dc: HDC, r: RECT, color: u32) {
-    let [left, top, right, bottom] = crate::rail_material::face([r.left, r.top, r.right, r.bottom], SCALE.get());
+    let [left, top, right, bottom] = crate::rail_material::face([r.left, r.top, r.right, r.bottom], display_scale());
     fill(dc, RECT { left, top, right, bottom }, color, sc(12));
 }
 
@@ -459,7 +459,7 @@ pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT) -> HDC {
     let h = cr.bottom;
     let p = pal();
     let rail = native_rail();
-    let key = key_of((rail.map(|m| (m.paper, m.edge)), cr.right, h, vert(), at_top(), i18n::style::side() == i18n::style::Side::Left, style().light(), format!("{:?}", style()), [p.bg, p.text, p.line, p.accent], SCALE.get().to_bits()));
+    let key = key_of((rail.map(|m| (m.paper, m.edge)), cr.right, h, vert(), at_top(), i18n::style::side() == i18n::style::Side::Left, style().light(), format!("{:?}", style()), [p.bg, p.text, p.line, p.accent], display_scale().to_bits()));
     let (mut dc, mut bmp, k) = BG.get();
     if k == key && !dc.is_null() {
         return dc;
@@ -516,7 +516,7 @@ pub(super) unsafe fn bar_fonts() -> [HFONT; 4] {
     let pct = match opt(Opt::FontPct) { 0 => 100, p => p as i32 }; // text only (#240)
     // the Oxid dock sizes its text and its symbols from its own height; the other styles: fixed text, symbols by the setting
     let (kt, kg) = if mac_dock() { mac::side() } else { (1.0, icon_size as f32 / 100.0) };
-    let key = bar_fonts_key(SCALE.get(), ui_face(), winrust_common::style::icon_face(), icon_size) ^ pct as u64 ^ key_of((kt.to_bits(), kg.to_bits()));
+    let key = bar_fonts_key(display_scale(), ui_face(), winrust_common::style::icon_face(), icon_size) ^ pct as u64 ^ key_of((kt.to_bits(), kg.to_bits()));
     let [recent, older] = FONTS.get();
     if recent.1 == key {
         return recent.0;
@@ -529,7 +529,7 @@ pub(super) unsafe fn bar_fonts() -> [HFONT; 4] {
         DeleteObject(f);
     });
     let (face, gface) = (wide(ui_face()), wide(winrust_common::style::icon_face()));
-    let font = |f: &[u16], px: f32, wt: i32| CreateFontW(-((px * SCALE.get()).round() as i32).max(1), 0, 0, 0, wt, 0, 0, 0, 1, 0, 0, 5, 0, f.as_ptr());
+    let font = |f: &[u16], px: f32, wt: i32| CreateFontW(-((px * display_scale()).round() as i32).max(1), 0, 0, 0, wt, 0, 0, 0, 1, 0, 0, 5, 0, f.as_ptr());
     let (txt, small) = ((13 * pct / 100) as f32 * kt, (12 * pct / 100) as f32 * kt);
     let fonts = [font(&face, txt, 400), font(&face, small, 400), font(&gface, (16.0 * kg).round(), 400), font(&face, txt, 600)];
     FONTS.set([(fonts, key), recent]);
@@ -1080,6 +1080,11 @@ mod rail_proof {
             SetBkMode(dc, TRANSPARENT as i32);
             let [_,small,glyph,bold] = bar_fonts();
             let of = SelectObject(dc,glyph);
+            // A worker without a per-thread DPI must inherit the monitor scale; zero
+            // previously silently created 1px type and made clocks/icons look like dots.
+            let mut lf: LOGFONTW = zeroed();
+            assert_ne!(GetObjectW(glyph, size_of::<LOGFONTW>() as i32, (&mut lf as *mut LOGFONTW).cast()), 0);
+            assert!((-lf.lfHeight) >= 12);
             let cell = |x,len| RECT {left:x,top:4,right:x+len,bottom:h-4};
             rail_base(dc, RECT {left:0,top:0,right:w,bottom:h},m,false,false,false);
             for x in [6,50,94] { rail_face(dc, cell(x,40),m.tile); }
