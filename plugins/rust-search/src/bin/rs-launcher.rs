@@ -2662,8 +2662,8 @@ mod tests {
             assert!(fonts.iter().all(|&font| font != 0));
             let view = View {
                 scale: 1.0, fonts, text: "параметры".encode_utf16().collect(),
-                rows: vec![("Параметры ElevenRust".into(), "Приложение".into(), 0, "\\u{E713}".into()),
-                    ("Параметры Windows".into(), "Приложение".into(), 0, "\\u{E70F}".into())],
+                rows: vec![("Параметры ElevenRust".into(), "Приложение".into(), 0, "\u{E713}".into()),
+                    ("Параметры Windows".into(), "Приложение".into(), 0, "\u{E70F}".into())],
                 total: 2, sel_f: 0.0, caret: false, all: false, renaming: false,
                 menu: None, menu_items: vec![], menu_pinned: false, menu_search_pinned: false, purge: None,
                 run: false, recent: false, searching: false, index_answered: Some(true),
