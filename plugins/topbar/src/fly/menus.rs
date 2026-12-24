@@ -591,7 +591,7 @@ mod inline_tests {
         assert!(rc.bottom - rc.top > next.bottom - next.top);
         assert_eq!(rc.bottom, next.top);
         for percent in [0, 35, 100] {
-            assert_eq!(act_at(Kind::Menu, track.knob_at(percent), y).map(|(_, action)| action), Some(Act::Menu(0)));
+            assert!(act_at(Kind::Menu, track.knob_at(percent), y).map(|(_, action)| action) == Some(Act::Menu(0)));
         }
         assert_eq!(inline_state(0), Some(false));
         assert_eq!(inline_state(1), None);
