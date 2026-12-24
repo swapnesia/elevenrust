@@ -3,8 +3,7 @@
 // `rs-launcher --autostart` registers it to start at logon.
 //
 // Everything is drawn by hand into one back buffer (GDI+ for the anti-aliased shapes, GDI for ClearType
-// text), so the window can animate: fade + slide on show, a selection highlight that glides between
-// rows, and a height that eases as results come and go.
+// text), so the window can animate its selection and height as results come and go.
 #![windows_subsystem = "windows"]
 #![allow(unsafe_op_in_unsafe_fn)]
 #[path = "../common.rs"]
@@ -125,6 +124,36 @@ const RESULT_HEADING_H: i32 = 24;
 const MAX_ROWS: usize = 7;
 const RADIUS: i32 = 14;
 
+// Work area and popup coordinates are read in the same DPI awareness context as its HWND.
+#[derive(Clone, Copy)]
+struct Viewport { x: i32, top: i32, bottom: i32, y: i32, width: i32, scale: f32, rows: usize }
+impl Default for Viewport {
+    fn default() -> Self { Self::fit([0, 0, 1920, 1080], 1.0) }
+}
+impl Viewport {
+    fn fit([l, t, r, b]: [i32; 4], scale: f32) -> Self {
+        let (w, h) = ((r - l).max(1), (b - t).max(1));
+        let gap = |span: i32| px(scale, 8).min((span - 1) / 2);
+        let (gx, gy) = (gap(w), gap(h));
+        let (room_w, room_h) = (w - 2 * gx, h - 2 * gy);
+        // Only exceptionally small work areas shrink type: keep the entry, context menu
+        // and the full destructive-action preview readable before adding spare rails or rows.
+        let scale = scale.min(room_w as f32 / 320.0).min(room_h as f32 / (INPUT_H + PAD + PANEL_H) as f32);
+        let width = ((W as f32 * scale).round() as i32).clamp(1, room_w);
+        let rows = (1..=MAX_ROWS).rev().find(|&rows| search_list_height(scale, rows) <= room_h).unwrap_or(1);
+        let (top, bottom) = (t + gy, b - gy);
+        let y = (t + h / 5).min(bottom - search_list_height(scale, rows)).max(top);
+        Self { x: l + (w - width) / 2, top, bottom, y, width, scale, rows }
+    }
+    fn height(self, wanted: i32) -> i32 { wanted.clamp(1, self.bottom - self.top) }
+    fn origin_y(self, height: i32) -> i32 { self.y.min(self.bottom - height).max(self.top) }
+}
+
+fn px(scale: f32, dip: i32) -> i32 { (dip as f32 * scale).round() as i32 }
+fn search_list_height(scale: f32, rows: usize) -> i32 {
+    result_row_y(scale, rows) + px(scale, FOOT_H)
+}
+
 const T_DEBOUNCE: usize = 1;
 const T_ANIM: usize = 2;
 const T_CARET: usize = 3;
@@ -154,9 +183,7 @@ struct St {
     th: f32, // target height
     alpha: f32,
     ta: f32, // target alpha
-    slide: f32,
-    x: i32,
-    y: i32,
+    viewport: Viewport,
     last: Option<Instant>,
     caret: bool,
     all: bool, // Ctrl+A: the whole field is selected
@@ -240,17 +267,20 @@ fn run_labels(line: &str, src: Option<run::Src>) -> (String, String) {
     }
 }
 
+fn purge_bottom(s: &St) -> i32 { s.viewport.height(px(s.scale, INPUT_H + PAD + PANEL_H)) }
+
 fn target_height(s: &St) -> f32 {
-    let p = |v: i32| v as f32 * s.scale;
-    let rows = s.results.len().clamp(1, MAX_ROWS) as i32;
-    let base = if s.text.is_empty() && s.results.is_empty() { p(INPUT_H) } else { p(INPUT_H + PAD + RESULT_HEADING_H + rows * ROW_H + if s.results.is_empty() { PAD } else { FOOT_H }) };
-    if s.purge.is_some() {
-        p(INPUT_H + PAD + PANEL_H)
-    } else if let Some(m) = &s.menu {
-        base.max(p(INPUT_H + PAD + MENU_PAD * 2 + m.len as i32 * MENU_ITEM_H + 6))
-    } else {
-        base
-    }
+    let rows = s.results.len().clamp(1, s.viewport.rows);
+    let p = |v| px(s.scale, v);
+    let base = if s.text.is_empty() && s.results.is_empty() { p(INPUT_H) }
+        else if s.results.is_empty() { result_row_y(s.scale, 1) + p(PAD) }
+        else { search_list_height(s.scale, rows) };
+    let want = if s.purge.is_some() { purge_bottom(s) }
+        else if let Some(m) = &s.menu {
+            // A context menu floats over the rows; it does not need an extra input-height strip.
+            base.max(p(MENU_PAD) * 2 + m.len as i32 * p(MENU_ITEM_H) + p(6))
+        } else { base };
+    s.viewport.height(want) as f32
 }
 
 unsafe fn start_anim(h: HWND) {
@@ -279,21 +309,38 @@ fn refresh_programs(h: HWND) {
     }).is_err() { BUSY.store(false, Relaxed); }
 }
 
+unsafe fn search_viewport(h: HWND, cursor: bool) -> Viewport {
+    let mut pt: POINT = zeroed();
+    let monitor = if cursor && GetCursorPos(&mut pt) != 0 {
+        MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY)
+    } else {
+        MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST)
+    };
+    let mut mi: MONITORINFO = zeroed();
+    mi.cbSize = size_of::<MONITORINFO>() as u32;
+    let mut work = RECT { left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN) };
+    if GetMonitorInfoW(monitor, &mut mi) != 0 {
+        work = mi.rcWork;
+    }
+    Viewport::fit([work.left, work.top, work.right, work.bottom], search_scale())
+}
+
+unsafe fn search_scale() -> f32 {
+    let dc = GetDC(null_mut());
+    let dpi = GetDeviceCaps(dc, LOGPIXELSX as i32);
+    ReleaseDC(null_mut(), dc);
+    if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 }
+}
+
 unsafe fn show(h: HWND, run: bool) {
     load_mods(h);
-    let (x, y) = {
-        let mut pt: POINT = zeroed();
-        GetCursorPos(&mut pt);
-        let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
-        let mut mi: MONITORINFO = zeroed();
-        mi.cbSize = size_of::<MONITORINFO>() as u32;
-        GetMonitorInfoW(mon, &mut mi);
-        let w = st(|s| (W as f32 * s.scale) as i32);
-        (mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2, mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top) / 5)
-    };
+    let viewport = search_viewport(h, true);
     let pins = if run { Vec::new() } else { winrust_common::search::pins() };
     winrust_common::apps::refresh_if_older(std::time::Duration::from_secs(30)); // apps installed or removed since
-    st(|s| {
+    let font_changed = st(|s| {
+        let changed = s.scale != viewport.scale;
+        s.viewport = viewport;
+        s.scale = viewport.scale;
         s.text.clear();
         s.pending_input = None;
         s.pins = pins;
@@ -311,11 +358,13 @@ unsafe fn show(h: HWND, run: bool) {
         s.th = target_height(s);
         // The palette is an input surface: the first presented frame must already be legible.
         // Height and selection still ease on subsequent input when motion is enabled.
-        (s.height, s.alpha, s.ta, s.slide, s.x, s.y, s.last) = (s.th, 1.0, 1.0, 0.0, x, y, None);
+        (s.height, s.alpha, s.ta, s.last) = (s.th, 1.0, 1.0, None);
+        changed
     });
-    let (w, hgt, slide, alpha) = st(|s| ((W as f32 * s.scale) as i32, s.height as i32, s.slide as i32, s.alpha));
-    SetLayeredWindowAttributes(h, 0, (alpha * 255.0).round() as u8, LWA_ALPHA);
-    SetWindowPos(h, HWND_TOPMOST, x, y + slide, w, hgt, SWP_SHOWWINDOW);
+    if font_changed { apply_style(h); }
+    let height = st(|s| s.height as i32);
+    SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA);
+    SetWindowPos(h, HWND_TOPMOST, viewport.x, viewport.origin_y(height), viewport.width, height, SWP_SHOWWINDOW);
     winrust_common::fg::force(h); // a plain SetForegroundWindow may be refused: the card shows, typing goes elsewhere (#72)
     place_ime(h); // before the first keystroke: an IME turned on inside the card must not fall back to (0, 0)
     SetTimer(h, T_CARET, 530, None);
@@ -350,14 +399,14 @@ unsafe fn step(h: HWND) {
         if winrust_common::motion::enabled() {
             ease(&mut s.alpha, s.ta, k, 0.004, &mut moving);
             ease(&mut s.height, s.th, k, 0.6, &mut moving);
-            ease(&mut s.slide, 0.0, k, 0.6, &mut moving);
             ease(&mut s.sel_f, want_row, ks, 0.01, &mut moving);
         } else {
             // no easing: everything is at its target; a hide still runs through here to hide the window and drop the timers
-            (s.alpha, s.height, s.slide, s.sel_f) = (s.ta, s.th, 0.0, want_row);
+            (s.alpha, s.height, s.sel_f) = (s.ta, s.th, want_row);
         }
         let gone = s.ta == 0.0 && s.alpha == 0.0;
-        (s.alpha, s.x, s.y + s.slide as i32, (W as f32 * s.scale) as i32, s.height.round() as i32, moving, gone, s.round_with_region)
+        let height = s.viewport.height(s.height.round() as i32);
+        (s.alpha, s.viewport.x, s.viewport.origin_y(height), s.viewport.width, height, moving, gone, s.round_with_region)
     });
     SetLayeredWindowAttributes(h, 0, (alpha * 255.0).round() as u8, LWA_ALPHA);
     // no z-order change: show() put the card on top, and raising it every frame covered the IME candidate list (#138)
@@ -911,18 +960,20 @@ unsafe fn load_scripts() {
     st(|s| s.scripts = out);
 }
 
+fn keep_selection_visible(s: &mut St) {
+    if s.sel >= s.top + s.viewport.rows {
+        s.top = s.sel + 1 - s.viewport.rows;
+    }
+    s.top = s.top.min(s.sel).min(s.results.len().saturating_sub(s.viewport.rows));
+}
+
 fn move_sel(delta: isize) {
     st(|s| {
         if s.results.is_empty() || s.rename.is_some() {
             return;
         }
         s.sel = (s.sel as isize + delta).clamp(0, s.results.len() as isize - 1) as usize;
-        if s.sel >= s.top + MAX_ROWS {
-            s.top = s.sel + 1 - MAX_ROWS;
-        }
-        if s.sel < s.top {
-            s.top = s.sel;
-        }
+        keep_selection_visible(s);
     });
 }
 
@@ -939,7 +990,7 @@ fn result_slot(y: i32, scale: f32, visible: usize) -> Option<usize> {
 fn row_at(y: i32) -> Option<usize> {
     st(|s| {
         if s.purge.is_some() { return None }
-        result_slot(y, s.scale, s.results.len().saturating_sub(s.top)).map(|i| s.top + i)
+        result_slot(y, s.scale, s.results.len().saturating_sub(s.top).min(s.viewport.rows)).map(|i| s.top + i)
     })
 }
 
@@ -1199,8 +1250,8 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 }
                 VK_DOWN => move_sel(1),
                 VK_UP => move_sel(-1),
-                VK_NEXT => move_sel(MAX_ROWS as isize),
-                VK_PRIOR => move_sel(-(MAX_ROWS as isize)),
+                VK_NEXT => move_sel(st(|s| s.viewport.rows as isize)),
+                VK_PRIOR => move_sel(-st(|s| s.viewport.rows as isize)),
                 VK_BACK => backspace(h, ctrl),
                 // shortcut: no partial selection: copy/cut take the whole field (#289)
                 0x41 if ctrl => {
@@ -1482,7 +1533,7 @@ fn protected(p: &str) -> bool {
 fn menu_rect(s: &St, m: &MenuSt) -> (i32, i32, i32, i32) {
     let p = |v: i32| (v as f32 * s.scale).round() as i32;
     let (w, h) = (p(MENU_W), p(MENU_PAD) * 2 + m.len as i32 * p(MENU_ITEM_H));
-    let l = m.x.min(p(W) - w - p(6)).max(p(6));
+    let l = m.x.min(s.viewport.width - w - p(6)).max(p(6));
     let t = m.y.min(s.height.round() as i32 - h - p(6)).max(0);
     (l, t, l + w, t + h)
 }
@@ -1926,7 +1977,7 @@ unsafe fn close_purge(h: HWND) {
 /// Button rectangles of the panel (client px): [left one, right one]; the right one may be absent.
 fn purge_buttons(s: &St) -> Vec<(i32, i32, i32, i32)> {
     let p = |v: i32| (v as f32 * s.scale).round() as i32;
-    let (w, bottom) = (p(W), p(INPUT_H + PAD + PANEL_H));
+    let (w, bottom) = (s.viewport.width, purge_bottom(s));
     let (bw, bh) = (p(150), p(36));
     let (t, b) = (bottom - p(20) - bh, bottom - p(20));
     let right = (w - p(22) - bw, t, w - p(22), b);
@@ -1968,6 +2019,7 @@ struct View {
 
 /// What the purge panel shows, snapshotted for one paint.
 struct PView {
+    bottom: i32,
     glyph: (&'static str, Rgb),
     title: (String, Rgb),
     path: String,
@@ -1981,6 +2033,7 @@ fn purge_view(s: &St) -> Option<PView> {
     let btn = |labels: &[(&'static str, bool)], hot: usize| rects.iter().zip(labels).enumerate().map(|(i, (r, (l, d)))| (*r, *l, *d, i == hot)).collect::<Vec<_>>();
     Some(match s.purge.as_ref()? {
         Purge::Scanning(path) => PView {
+            bottom: purge_bottom(s),
             glyph: ("\u{E721}", c_dim()),
             title: (winrust_common::t!("Проверяю, что будет удалено…", "Checking what will be removed\u{2026}", ja: "削除される内容を確認しています…", pt: "Verificando o que será removido…", zh: "正在检查要删除的内容…", es: "Comprobando qué se eliminará\u{2026}", de: "Es wird geprüft, was entfernt wird …", fr: "Vérification des éléments à supprimer…", tr: "Nelerin kaldırılacağı kontrol ediliyor…", tw: "正在檢查將移除的項目…").into(), c_text()),
             path: path.clone(),
@@ -1989,6 +2042,7 @@ fn purge_view(s: &St) -> Option<PView> {
             buttons: vec![],
         },
         Purge::Working(path) => PView {
+            bottom: purge_bottom(s),
             glyph: ("\u{E74D}", DANGER),
             title: (winrust_common::t!("Удаляю…", "Deleting\u{2026}", ja: "削除しています…", pt: "Excluindo…", zh: "正在删除…", es: "Eliminando\u{2026}", de: "Wird gelöscht …", fr: "Suppression…", tr: "Siliniyor…", tw: "正在刪除…").into(), c_text()),
             path: path.clone(),
@@ -2008,6 +2062,7 @@ fn purge_view(s: &St) -> Option<PView> {
                 }
             }
             PView {
+                bottom: purge_bottom(s),
                 glyph: ("\u{E74D}", DANGER),
                 title: (winrust_common::t!("Удалить навсегда?", "Delete forever?", ja: "完全に削除しますか?", pt: "Excluir para sempre?", zh: "永久删除？", es: "¿Eliminar para siempre?", de: "Endgültig löschen?", fr: "Supprimer définitivement ?", tr: "Kalıcı olarak silinsin mi?", tw: "永久刪除？").into(), DANGER),
                 path: path.clone(),
@@ -2024,6 +2079,7 @@ fn purge_view(s: &St) -> Option<PView> {
             }
         }
         Purge::Done { path, title, lines, ok, backup, hot } => PView {
+            bottom: purge_bottom(s),
             glyph: if *ok { ("\u{E73E}", c_accent()) } else { ("\u{E7BA}", DANGER) },
             title: (title.clone(), if *ok { c_text() } else { DANGER }),
             path: path.clone(),
@@ -2066,13 +2122,13 @@ unsafe fn draw_purge(dc: HDC, w: i32, v: &View, pv: &PView) {
     text(dc, v.fonts[F_NAME], pv.title.1, RECT { left, top: top + p(12), right: w - p(22), bottom: top + p(40) }, &pv.title.0, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     text(dc, v.fonts[F_PATH], c_dim(), RECT { left, top: top + p(40), right: w - p(22), bottom: top + p(60) }, &pv.path, DT_SINGLELINE | DT_PATH_ELLIPSIS);
     let mut y = top + p(74);
+    let bottom = pv.bottom;
     for (line, c, small) in &pv.lines {
         let hgt = p(if *small { 18 } else { 22 });
         let (font, indent) = if *small { (v.fonts[F_HINT], p(12)) } else { (v.fonts[F_PATH], 0) };
         text(dc, font, *c, RECT { left: left + indent, top: y, right: w - p(22), bottom: y + hgt }, line, DT_SINGLELINE | DT_VCENTER | DT_PATH_ELLIPSIS);
         y += hgt;
     }
-    let bottom = top + p(PANEL_H);
     if !pv.note.is_empty() {
         text(dc, v.fonts[F_HINT], c_dim(), RECT { left: p(22), top: bottom - p(20 + 36 + 30), right: w - p(22), bottom: bottom - p(20 + 36 + 8) }, &pv.note, DT_SINGLELINE | DT_VCENTER | DT_PATH_ELLIPSIS);
     }
@@ -2201,7 +2257,7 @@ unsafe fn ensure_icons(h: HWND) {
     });
     // a pending path is cached as 0 at once, so it is asked for only once even if its worker never returns
     let need: Vec<String> = st(|s| {
-        let need: Vec<String> = s.results.iter().skip(s.top).take(MAX_ROWS).filter(|p| !s.icons.contains_key(*p) && quick::split(p).is_none()).cloned().collect();
+        let need: Vec<String> = s.results.iter().skip(s.top).take(s.viewport.rows).filter(|p| !s.icons.contains_key(*p) && quick::split(p).is_none()).cloned().collect();
         need.iter().for_each(|p| _ = s.icons.insert(p.clone(), 0));
         need
     });
@@ -2255,7 +2311,7 @@ unsafe fn paint(h: HWND) {
         scale: s.scale,
         fonts: s.fonts,
         text: s.text.clone(),
-        rows: s.results.iter().enumerate().skip(s.top).take(MAX_ROWS).map(|(i, p)| {
+        rows: s.results.iter().enumerate().skip(s.top).take(s.viewport.rows).map(|(i, p)| {
             let (a, mut b) = if s.run { run_labels(p, s.run_src.get(i).copied()) } else { labels(p) };
             if !s.run && winrust_common::search::is_pinned(&s.pins, p) {
                 b = format!("{}  \u{00B7}  {b}", winrust_common::t!("Закреплено", "Pinned", ja: "ピン留め済み", pt: "Fixado", zh: "已置顶", es: "Fijado", de: "Angeheftet", fr: "Épinglé", tr: "Sabitlendi", tw: "已置頂", ko: "고정됨"));
@@ -2461,7 +2517,7 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
     }
     if nrows == 0 && v.text.is_empty() { return }
     let section = if v.run { winrust_common::t!("Команды", "Commands") } else if v.recent {
-        winrust_common::t!("Недавние файлы", "Recent files")
+        winrust_common::t!("Недавние", "Recent", ja: "最近", pt: "Recentes", zh: "最近使用", es: "Recientes", de: "Zuletzt verwendet", fr: "Récents", tr: "Son kullanılanlar", tw: "最近使用", ko: "최근 항목")
     } else { winrust_common::t!("Результаты поиска", "Search results") };
     let top = p(INPUT_H + PAD);
     let split = w / 2;
@@ -2580,9 +2636,7 @@ fn main() {
     }
     unsafe {
         SetProcessDPIAware();
-        let dc = GetDC(null_mut());
-        let scale = GetDeviceCaps(dc, LOGPIXELSX as i32) as f32 / 96.0;
-        ReleaseDC(null_mut(), dc);
+        let scale = search_scale();
 
         let (mut token, mut input): (usize, GdiplusStartupInput) = (0, zeroed());
         input.GdiplusVersion = 1;
@@ -2660,13 +2714,20 @@ mod tests {
             assert_eq!(GdiplusStartup(&mut token, &input, null_mut()), 0);
             let fonts = search_fonts(1.0);
             assert!(fonts.iter().all(|&font| font != 0));
+            let recent = std::env::var_os("ELEVENRUST_SEARCH_RECENT_PROOF").is_some();
+            let (text, rows) = if recent {
+                let icon = LoadIconW(null_mut(), IDI_APPLICATION) as isize;
+                (Vec::new(), vec![("Discord".into(), "Приложение".into(), icon, String::new()),
+                    ("AyuGram".into(), "Приложение".into(), icon, String::new())])
+            } else {
+                ("параметры".encode_utf16().collect(), vec![("Параметры ElevenRust".into(), "Приложение".into(), 0, "\u{E713}".into()),
+                    ("Параметры Windows".into(), "Приложение".into(), 0, "\u{E70F}".into())])
+            };
             let view = View {
-                scale: 1.0, fonts, text: "параметры".encode_utf16().collect(),
-                rows: vec![("Параметры ElevenRust".into(), "Приложение".into(), 0, "\u{E713}".into()),
-                    ("Параметры Windows".into(), "Приложение".into(), 0, "\u{E70F}".into())],
+                scale: 1.0, fonts, text, rows,
                 total: 2, sel_f: 0.0, caret: false, all: false, renaming: false,
                 menu: None, menu_items: vec![], menu_pinned: false, menu_search_pinned: false, purge: None,
-                run: false, recent: false, searching: false, index_answered: Some(true),
+                run: false, recent, searching: false, index_answered: Some(true),
             };
             let h = result_row_y(1.0, view.rows.len()) + FOOT_H;
             let screen = GetDC(null_mut());
@@ -2706,6 +2767,63 @@ mod tests {
             ReleaseDC(null_mut(), screen);
             for font in fonts { DeleteObject(font as _); }
             GdiplusShutdown(token);
+        }
+    }
+
+    #[test]
+    fn viewport_keeps_search_inside_the_work_area_at_laptop_and_mixed_dpi_sizes() {
+        for (area, dpi, expected_width, expected_rows) in [
+            ([0, 0, 1920, 1032], 1.0, 680, 7),
+            ([0, 0, 1366, 696], 1.5, 1020, 6),
+            ([0, 0, 1280, 624], 2.0, 1017, 5),
+            ([-800, -128, 0, 520], 2.0, 768, 5),
+        ] {
+            let v = Viewport::fit(area, dpi);
+            assert_eq!((v.width, v.rows), (expected_width, expected_rows), "{area:?}");
+            let full = search_list_height(v.scale, v.rows);
+            assert_eq!(v.height(full), full);
+            assert!(v.x >= area[0] && v.x + v.width <= area[2]);
+            assert!(v.origin_y(full) >= area[1] && v.origin_y(full) + full <= area[3]);
+            assert_eq!(v.origin_y(px(v.scale, INPUT_H)), v.origin_y(full), "rows grow without shifting entry");
+            if v.rows < MAX_ROWS {
+                assert!(search_list_height(v.scale, v.rows + 1) > v.bottom - v.top);
+            }
+        }
+    }
+
+    #[test]
+    fn viewport_shows_the_final_result_and_never_hits_the_footer() {
+        let viewport = Viewport::fit([0, 0, 1280, 624], 2.0);
+        st(|s| *s = St { scale: viewport.scale, viewport, results: (0..31).map(|i| i.to_string()).collect(), ..St::default() });
+        move_sel(30);
+        st(|s| assert_eq!(s.top, s.results.len() - s.viewport.rows));
+        let end = result_row_y(viewport.scale, viewport.rows);
+        assert_eq!(row_at(end - 1), Some(30));
+        assert_eq!(row_at(end), None);
+        move_sel(-30);
+        assert_eq!(row_at(result_row_y(viewport.scale, 0)), Some(0));
+    }
+
+    #[test]
+    fn viewport_retains_a_complete_context_menu_on_an_exceptionally_short_monitor() {
+        let viewport = Viewport::fit([0, 0, 320, 230], 2.0);
+        let menu = MenuSt { x: 1000, y: 1000, hot: 0, path: String::new(), len: 9, items: vec![] };
+        let mut state = St { viewport, scale: viewport.scale, menu: Some(menu), ..St::default() };
+        state.height = target_height(&state);
+        let (l, t, r, b) = menu_rect(&state, state.menu.as_ref().unwrap());
+        assert!(l >= 0 && t >= 0 && r <= viewport.width && b <= state.height as i32);
+    }
+
+    #[test]
+    fn viewport_reserves_every_preview_line_before_destructive_actions() {
+        for screen in [[0, 0, 320, 230], [0, 0, 1280, 624], [0, 0, 1920, 984]] {
+            let viewport = Viewport::fit(screen, 2.0);
+            let s = St { viewport, scale: viewport.scale, ..St::default() };
+            let p = |n| px(s.scale, n);
+            // File/registry counts, all previewed names, hidden-entry count, the warning, both buttons.
+            let last_detail = p(INPUT_H + PAD) + p(74) + 2 * p(22) + (LIST_MAX as i32 + 1) * p(18);
+            assert!(last_detail <= purge_bottom(&s) - p(20 + 36 + 30));
+            assert_eq!(purge_bottom(&s), p(INPUT_H + PAD + PANEL_H));
         }
     }
 
