@@ -69,7 +69,7 @@ fn mixc(a: u32, b: u32, t: f32) -> u32 {
 }
 // Resolve the shell chrome once per appearance change, not for every row or caret blink.
 // Custom surface colours and intentionally retro themes remain authoritative.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct SearchInk { surface: Rgb, field: Rgb, border: Rgb, tone: Rgb, accent: Rgb, text: Rgb, dim: Rgb }
 fn search_ink() -> SearchInk {
     use winrust_common::style::{Style, custom_colors};
@@ -333,6 +333,13 @@ unsafe fn search_scale() -> f32 {
 }
 
 unsafe fn show(h: HWND, run: bool) {
+    // Catch a missed broadcast once before showing a new card. Never re-read files on the
+    // paint, caret, animation, or query paths, or when swapping Search and Run in an open card.
+    let reopening = IsWindowVisible(h) == 0 || st(|s| s.ta <= 0.0);
+    let ink = reopening.then(|| {
+        winrust_common::style::reload();
+        search_ink()
+    });
     load_mods(h);
     let viewport = search_viewport(h, true);
     let pins = if run { Vec::new() } else { winrust_common::search::pins() };
@@ -361,7 +368,9 @@ unsafe fn show(h: HWND, run: bool) {
         (s.height, s.alpha, s.ta, s.last) = (s.th, 1.0, 1.0, None);
         changed
     });
-    if font_changed { apply_style(h); }
+    if font_changed || ink.is_some_and(|ink| INK.with(|cached| cached.get() != ink)) {
+        apply_style_ink(h, ink.unwrap_or_else(search_ink));
+    }
     let height = st(|s| s.height as i32);
     SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA);
     SetWindowPos(h, HWND_TOPMOST, viewport.x, viewport.origin_y(height), viewport.width, height, SWP_SHOWWINDOW);
@@ -1102,7 +1111,11 @@ unsafe fn search_fonts(scale: f32) -> [isize; 5] {
 }
 
 unsafe fn apply_style(main: HWND) {
-    INK.with(|c| c.set(search_ink()));
+    apply_style_ink(main, search_ink());
+}
+
+unsafe fn apply_style_ink(main: HWND, ink: SearchInk) {
+    INK.with(|c| c.set(ink));
     let fonts = search_fonts(st(|s| s.scale));
     for f in st(|s| std::mem::replace(&mut s.fonts, fonts)) {
         if f != 0 {
@@ -1121,12 +1134,35 @@ unsafe fn apply_style(main: HWND) {
     }
 }
 
+fn windows_appearance_message(m: u32, wp: WPARAM) -> bool {
+    m == WM_THEMECHANGED || m == WM_DWMCOLORIZATIONCOLORCHANGED || (m == WM_SETTINGCHANGE && wp == 0)
+}
+
+unsafe fn allow_saved_appearance_message(h: HWND) {
+    let change = winrust_common::style::msg();
+    if change != 0 {
+        // Only this parameterless repaint signal crosses integrity levels. The receiving window reads
+        // its own saved palette; no sender-provided colours, commands, paths, pointers or files are accepted.
+        ChangeWindowMessageFilterEx(h, change, MSGFLT_ALLOW, null_mut());
+    }
+}
+
 unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if m == winrust_common::style::msg() {
         winrust_common::style::reload();
         apply_style(h);
         InvalidateRect(h, null(), 0);
         return 0;
+    }
+    if windows_appearance_message(m, wp) {
+        // Ignore message payloads: the same shared source resolves System, explicit mode/accent
+        // and the Windows theme pair for both the bar and search.
+        let changed = winrust_common::style::refresh_windows_look();
+        let ink = search_ink();
+        if changed || INK.with(|current| current.get() != ink) {
+            apply_style_ink(h, ink);
+            InvalidateRect(h, null(), 0);
+        }
     }
     if m == winrust_common::shortcuts::msg() {
         reload_hotkeys(h);
@@ -2656,6 +2692,7 @@ fn main() {
             return;
         }
 
+        allow_saved_appearance_message(main);
         winrust_common::shortcuts::allow_broadcast(main as _);
         SetTimer(main, T_SHORTCUTS, 30_000, None);
         st(|s| s.scale = scale);
@@ -2695,6 +2732,95 @@ fn purge_working_hint(open: winrust_common::shortcuts::Shortcut, alt: winrust_co
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn windows_appearance_notices_are_distinct_from_work_area_and_input_messages() {
+        for (msg, wparam) in [(WM_THEMECHANGED, 0), (WM_DWMCOLORIZATIONCOLORCHANGED, 0xff112233), (WM_SETTINGCHANGE, 0)] {
+            assert!(windows_appearance_message(msg, wparam));
+        }
+        assert!(!windows_appearance_message(WM_HOTKEY, 0));
+        assert!(!windows_appearance_message(WM_SETTINGCHANGE, SPI_SETWORKAREA as _));
+    }
+
+    #[test]
+    fn appearance_messages_invalidate_an_existing_search_without_touching_its_selection() {
+        // Only the dedicated test process receives synthetic messages and sees these local settings.
+        // Never broadcast to the real desktop or change the real Windows theme.
+        const CHILD: &str = "ELEVENRUST_APPEARANCE_FIXTURE";
+        if std::env::var_os(CHILD).is_none() {
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            let root = std::env::temp_dir().join(format!("elevenrust-look-{}-{stamp}", std::process::id()));
+            let user = root.join("user");
+            fs::create_dir_all(user.join("WinRust")).unwrap();
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["tests::appearance_messages_invalidate_an_existing_search_without_touching_its_selection", "--exact", "--nocapture"])
+                .env(CHILD, &user).env("LOCALAPPDATA", &user).env("ProgramData", root.join("machine"))
+                .env_remove("WINRUST_STYLE").output().unwrap();
+            let _ = fs::remove_file(user.join("WinRust").join("appearance.txt"));
+            let _ = fs::remove_dir(user.join("WinRust"));
+            let _ = fs::remove_dir(user);
+            let _ = fs::remove_dir(root);
+            assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+            return;
+        }
+        let user = std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
+        assert_eq!(Some(user.as_os_str()), std::env::var_os("LOCALAPPDATA").as_deref());
+        assert!(user.starts_with(std::env::temp_dir()) && user.parent().and_then(std::path::Path::file_name)
+            .is_some_and(|n| n.to_string_lossy().starts_with("elevenrust-look-")));
+        let config = user.join("WinRust").join("appearance.txt");
+        fs::write(&config, "mode=dark\naccent=#CC4422\n").unwrap();
+        unsafe {
+            let instance = GetModuleHandleW(null());
+            let name = wide("elevenrust_search_appearance_fixture");
+            let class = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: instance, lpszClassName: name.as_ptr(), ..zeroed() };
+            assert_ne!(RegisterClassW(&class), 0);
+            let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                name.as_ptr(), null(), WS_POPUP, 0, 0, 680, 250, null_mut(), null_mut(), instance, null());
+            assert!(!hwnd.is_null());
+            // A hidden Win32 window suppresses update regions. Use transparent, non-activating
+            // bounds instead: nothing is shown to the user and focus stays in their application.
+            assert_ne!(SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA), 0);
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            assert_ne!(IsWindowVisible(hwnd), 0);
+            let query: Vec<_> = "параметры".encode_utf16().collect();
+            st(|s| {
+                s.scale = 1.0;
+                s.text = query.clone();
+                s.results = vec!["first".into(), "second".into()];
+                s.sel = 1;
+                s.ta = 1.0; // emulate the currently open card on the transparent test HWND
+            });
+            let saved = winrust_common::style::msg();
+            SendMessageW(hwnd, saved, 0, 0);
+            assert_eq!((c_bg(), c_accent()), ((32, 36, 45), (0xcc, 0x44, 0x22)));
+            ValidateRect(hwnd, null());
+            fs::write(&config, "mode=light\naccent=#1177AA\n").unwrap();
+            SendMessageW(hwnd, saved, 0, 0);
+            assert_ne!(GetUpdateRect(hwnd, null_mut(), 0), 0);
+            assert_eq!((c_bg(), c_accent()), ((247, 248, 251), (0x11, 0x77, 0xaa)));
+            SendMessageW(hwnd, WM_DWMCOLORIZATIONCOLORCHANGED, 0xffff0000, 0);
+            assert_eq!(c_accent(), (0x11, 0x77, 0xaa), "Windows may not override a saved accent");
+
+            fs::write(&config, "mode=system\n").unwrap();
+            SendMessageW(hwnd, saved, 0, 0);
+            let windows = cr(winrust_common::style::system_accent());
+            let actual = search_ink();
+            assert_eq!(c_accent(), windows);
+            ValidateRect(hwnd, null());
+            // Simulate a stale view and a native DWM update without changing machine settings.
+            INK.with(|cache| cache.set(SearchInk { accent: (windows.0 ^ 255, windows.1, windows.2), ..actual }));
+            SendMessageW(hwnd, WM_DWMCOLORIZATIONCOLORCHANGED, 0xffff0000, 0);
+            assert_eq!((c_bg(), c_accent()), (actual.surface, windows));
+            assert_ne!(GetUpdateRect(hwnd, null_mut(), 0), 0);
+            st(|s| {
+                assert_eq!((&s.text, s.sel, s.results.len(), s.ta), (&query, 1, 2, 1.0));
+                for font in std::mem::take(&mut s.fonts) { if font != 0 { DeleteObject(font as _); } }
+                s.ta = 0.0;
+            });
+            DestroyWindow(hwnd);
+            UnregisterClassW(name.as_ptr(), instance);
+        }
+    }
 
     // Exercise the production painter without creating a window, starting a service, or reading actual results.
     #[test]
@@ -2740,6 +2866,7 @@ mod tests {
             GdiFlush();
             assert_eq!(GetPixel(dc, W / 2, 7), rgb(c_bg()));
             assert_eq!(GetPixel(dc, W - 125, 34), rgb(c_menu_bg()));
+            assert_eq!(GetPixel(dc, W - 125, 53), rgb(c_accent()), "the entry underline uses the effective accent");
             assert_eq!(GetPixel(dc, W / 2, result_row_y(1.0, 0) + 12), rgb(c_sel()));
             assert_eq!(GetPixel(dc, W / 2, result_row_y(1.0, 1) + 12), rgb(c_bg()));
             assert_eq!(GetPixel(dc, W / 2, result_row_y(1.0, 2) + 1), rgb(c_border()));
