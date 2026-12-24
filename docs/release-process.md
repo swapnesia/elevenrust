@@ -2,7 +2,11 @@
 
 The only project release channel is [swapnesia/elevenrust](https://github.com/swapnesia/elevenrust/releases). The open-source preview does not ship a signed installer until it passes the release checks below. The signing key for upstream WinRust is not valid for ElevenRust releases.
 
-## Release gate
+## Manual VM previews
+
+A manual pre-release may ship an unsigned installer only when the release is clearly labeled for disposable x64 Windows VMs, attached assets match their recorded SHA-256, and the tagged sources and verification limits are disclosed. A manual preview is never latest and does not include an automatic-update manifest. Do not publish binaries with local workstation paths, credentials or other private data.
+
+## Stable and signed release gate
 
 1. Build from a clean checkout at the release commit. Match the package version and signed manifest version to the intended release. Use the same payload for testing and publishing.
 2. Check the embedded Windows x64 components and record the SHA-256 of the final installer.

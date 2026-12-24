@@ -5,10 +5,7 @@
 **A native Windows desktop shell in Rust and Win32.** The taskbar, Start menu, file search and File Explorer use one visual language, while the Windows accent stays the default. Shell replacement is optional.
 
 English · [Русский](README.ru.md)
-[Interface](#interface) · [Preview and recovery](#preview-and-recovery) · [Source and license](#source-and-license)
-
-> [!WARNING]
-> **Windows x64 preview. Use it in a disposable virtual machine only.** Take a VM snapshot first. Setup can replace the Windows shell and taskbar if you choose that option. Live installation and recovery are not verified in this preview.
+[Download preview](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.8-preview.1) · [Interface](#interface) · [Preview and recovery](#preview-and-recovery) · [Source and license](#source-and-license)
 
 ## What’s inside
 
@@ -41,7 +38,7 @@ Rendered off-screen with test data. This shows the native card, not its placemen
 
 ## Preview and recovery
 
-**Source preview:** no public installer is currently available. Follow [GitHub Releases](https://github.com/swapnesia/elevenrust/releases) for published packages.
+**[Download ElevenRust Windows x64 Preview 1](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.8-preview.1).** Use a disposable virtual machine with a snapshot. The installer is unsigned; live installation and recovery are not yet verified.
 
 - The standalone-apps option does not replace your current shell. The full desktop is a separate choice. Read the exact component plan before confirming.
 - Keep the VM snapshot and your recovery files. **Restore Windows Desktop** is separate from uninstalling all ElevenRust components. After restoration, sign in again and check Start, the taskbar and Explorer; if the result is uncertain, use the snapshot.
@@ -51,7 +48,7 @@ Rendered off-screen with test data. This shows the native card, not its placemen
 
 ### Check for a new installer
 
-**Check again** (F5) in Setup checks ElevenRust Releases, verifies a newer signed x64 installer and saves it without running it. The current source preview has no release key configured, so the button reports that downloads are not available yet. It never switches to the upstream WinRust channel.
+**Check again** (F5) in Setup checks ElevenRust Releases, verifies a newer signed x64 installer and saves it without running it. This manual preview does not use the signed update channel, so the button reports that automatic downloads are not available yet. It never switches to the upstream WinRust channel.
 
 ## Feedback
 
