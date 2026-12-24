@@ -360,7 +360,7 @@ pub(super) unsafe fn paint_vert(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
     let nb = cell(bell_left(l.clock.0), sc(BELL_W));
     glow(dc, BELL, hot == BELL || fly::is_open(fly::Kind::Notifications), nb, pal().bg, pal().hover, sc(8));
     SelectObject(dc, f_glyph);
-    text(dc, "\\u{EA8F}", nb, pal().text, DT_CENTER);
+    notif::bell(dc, nb, sc(17), pal().text);
     let cb = cell(l.clock.0, l.clock.1 - l.clock.0);
     glow(dc, CLOCK, hot == CLOCK || fly::is_open(fly::Kind::Cal) && !fly::month_only(), cb, pal().bg, pal().hover, sc(8));
     let (tm, dt) = clock_texts();
@@ -862,7 +862,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
     let nb = cell(bell_left(l.clock.0), sc(BELL_W));
     glow(dc, BELL, hot == BELL || fly::is_open(fly::Kind::Notifications), nb, pal().bg, pal().hover, sc(8));
     SelectObject(dc, f_glyph);
-    text(dc, "\\u{EA8F}", nb, pal().text, DT_CENTER);
+    notif::bell(dc, nb, sc(17), pal().text);
     let cb = cell(l.clock.0, l.clock.1 - l.clock.0);
     glow(dc, CLOCK, hot == CLOCK || fly::is_open(fly::Kind::Cal) && !fly::month_only(), cb, pal().bg, pal().hover, sc(8));
     let (tm, dt) = clock_texts();

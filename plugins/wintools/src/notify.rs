@@ -32,6 +32,20 @@ fn quiet() -> bool {
     quiet_flag().is_some_and(|p| p.exists())
 }
 
+/// A locally drawn ElevenRust banner must not defeat Windows Do Not Disturb, lock or presentation.
+fn accepts_banner() -> bool {
+    use windows::{UI::Notifications::{ToastNotificationManager, ToastNotificationMode},
+        Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED}};
+    use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS};
+    let mut state = 0;
+    if unsafe { SHQueryUserNotificationState(&mut state) } < 0 || state != QUNS_ACCEPTS_NOTIFICATIONS { return false }
+    let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let allowed = ToastNotificationManager::GetDefault().and_then(|m| m.NotificationMode()).ok()
+        == Some(ToastNotificationMode::Unrestricted);
+    if init.is_ok() { unsafe { CoUninitialize(); } }
+    allowed
+}
+
 /// (body, what the Open button opens).
 pub fn split_open(args: &[String]) -> (String, Option<String>) {
     match args.iter().position(|a| a == "--open") {
@@ -115,8 +129,6 @@ struct Card {
     since: Instant,
     last: Instant,
     shown: f32, // ms on screen without the pointer over it
-    x: i32,
-    y: i32,
     hover: bool,
     hot: Hot,
     rounded: bool, // Windows 11 rounds and borders it; elsewhere a border is drawn
@@ -158,7 +170,7 @@ fn paint_card(dc: HDC, r: RECT, c: &Card) {
         draw::fill(dc, &RECT { bottom: r.top + 1, ..r }, p.line);
     }
     draw::icon(dc, px(18), px(16), px(16));
-    draw::text(dc, "WinRust", RECT { left: px(42), top: px(12), right: px(260), bottom: px(36) }, p.dim, &sf, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    draw::text(dc, "ElevenRust", RECT { left: px(42), top: px(12), right: px(260), bottom: px(36) }, p.dim, &sf, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     if c.hover {
         if c.hot == Hot::Close {
             draw::round(dc, &c.geo.close, px(10), anim::mix(back, p.text, 0.1), None);
@@ -206,17 +218,17 @@ fn leave(h: HWND) {
 }
 
 fn tick(h: HWND) {
-    let Some((phase, since, last, x, y, hover)) = CARD.with_borrow(|c| c.as_ref().map(|c| (c.phase, c.since, c.last, c.x, c.y, c.hover))) else { return };
+    let Some((phase, since, last, hover)) = CARD.with_borrow(|c| c.as_ref().map(|c| (c.phase, c.since, c.last, c.hover))) else { return };
     let ms = since.elapsed().as_secs_f32() * 1000.0;
     let moving = anim::enabled();
-    let place = |dx: f32, alpha: f32| unsafe {
-        SetWindowPos(h, null_mut(), x + (dx * px(1) as f32) as i32, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    let fade = |alpha: f32| unsafe {
+        // Fade inside the reserved bounds; sliding right crosses a right-hand taskbar.
         SetLayeredWindowAttributes(h, 0, (alpha.clamp(0.0, 1.0) * 255.0) as u8, LWA_ALPHA);
     };
     match phase {
         Phase::In => {
             let t = if moving { anim::ease(ms / IN_MS) } else { 1.0 };
-            place((1.0 - t) * 56.0, t);
+            fade(t);
             if t >= 1.0 {
                 // plain again, so Windows 11 rounds the corners
                 set_layered(h, false, 255);
@@ -243,7 +255,7 @@ fn tick(h: HWND) {
         }
         Phase::Out => {
             let t = if moving { (ms / OUT_MS).min(1.0) } else { 1.0 };
-            place(t * t * 28.0, 1.0 - t);
+            fade(1.0 - t);
             if t >= 1.0 {
                 unsafe { DestroyWindow(h) };
             }
@@ -309,10 +321,28 @@ unsafe extern "system" fn toast_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     0
 }
 
+fn corner(mut work: [i32;4], bar: Option<[i32;4]>, cards: &[[i32;4]], [w,h]: [i32;2], gap: i32) -> Option<[i32;2]> {
+    if let Some([l,t,r,b]) = bar.filter(|&[l,t,r,b]| l < work[2] && r > work[0] && t < work[3] && b > work[1]) {
+        if r-l >= b-t {
+            if t-work[1] < work[3]-b { work[1] = work[1].max(b); } else { work[3] = work[3].min(t); }
+        } else if l-work[0] < work[2]-r { work[0] = work[0].max(r); } else { work[2] = work[2].min(l); }
+    }
+    let x = work[2] - gap - w;
+    if x < work[0]+gap { return None }
+    let mut y = work[3] - gap - h;
+    while y >= work[1]+gap {
+        let overlap = cards.iter().filter(|&&[l,t,r,b]| x < r+gap && x+w+gap > l && y < b+gap && y+h+gap > t)
+            .map(|r| r[1]).min();
+        match overlap { None => return Some([x,y]), Some(top) => y = top-gap-h }
+    }
+    None
+}
+
 fn toast(title: &str, body: &str, open: Option<String>) {
     // stacked above the cards already on screen
     let class = w("wintools-toast");
-    let mut highest: Option<i32> = None;
+    let mut cards = Vec::new();
+    let rect = |r: RECT| [r.left,r.top,r.right,r.bottom];
     let mut other = null_mut();
     loop {
         other = unsafe { FindWindowExW(null_mut(), other, class.as_ptr(), null()) };
@@ -320,10 +350,17 @@ fn toast(title: &str, body: &str, open: Option<String>) {
             break;
         }
         let mut r: RECT = unsafe { std::mem::zeroed() };
-        unsafe { GetWindowRect(other, &mut r) };
-        highest = Some(highest.map_or(r.top, |t| t.min(r.top)));
+        if unsafe { GetWindowRect(other, &mut r) } != 0 { cards.push(rect(r)); }
     }
     let geo = geometry(body, open.is_some());
+    let bar = unsafe { FindWindowW(w("topbar").as_ptr(), null()) };
+    let monitor = unsafe { MonitorFromWindow(bar, MONITOR_DEFAULTTOPRIMARY) };
+    let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
+    mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    if unsafe { GetMonitorInfoW(monitor, &mut mi) } == 0 { return }
+    let mut br = RECT::default();
+    let exclude = (!bar.is_null() && unsafe { IsWindowVisible(bar) != 0 && GetWindowRect(bar, &mut br) != 0 }).then(|| rect(br));
+    let Some([x,y]) = corner(rect(mi.rcWork), exclude, &cards, [px(WIDTH),geo.height], px(12)) else { return };
     let h = window("wintools-toast", title, WIDTH, 100, toast_proc, WS_POPUP, WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED);
     let p = pal();
     let rounded = unsafe {
@@ -331,19 +368,11 @@ fn toast(title: &str, body: &str, open: Option<String>) {
         DwmSetWindowAttribute(h, 34, (&border as *const u32).cast(), 4);
         DwmSetWindowAttribute(h, 33, (&round as *const u32).cast(), 4) == 0
     };
-    let mut area: RECT = unsafe { std::mem::zeroed() };
-    unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut area as *mut RECT).cast(), 0) };
-    let gap = px(12);
-    let x = area.right - gap - px(WIDTH);
-    let mut y = highest.unwrap_or(area.bottom) - gap - geo.height;
-    if y < area.top {
-        y = area.bottom - gap - geo.height;
-    }
     let now = Instant::now();
-    CARD.set(Some(Card { title: title.into(), body: body.into(), open, geo, phase: Phase::In, since: now, last: now, shown: 0.0, x, y, hover: false, hot: Hot::None, rounded }));
+    CARD.set(Some(Card { title: title.into(), body: body.into(), open, geo, phase: Phase::In, since: now, last: now, shown: 0.0, hover: false, hot: Hot::None, rounded }));
     unsafe {
         SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA);
-        SetWindowPos(h, HWND_TOPMOST, x + px(56), y, px(WIDTH), geo.height, SWP_NOACTIVATE);
+        SetWindowPos(h, HWND_TOPMOST, x, y, px(WIDTH), geo.height, SWP_NOACTIVATE);
         ShowWindow(h, SW_SHOWNOACTIVATE);
         SetTimer(h, 1, 15, None);
         let mut m: MSG = std::mem::zeroed();
@@ -439,7 +468,7 @@ fn paint_centre(h: HWND, dc: HDC, r: RECT) {
         let mid = (px(HEAD) + r.bottom) / 2;
         draw::glyph(dc, "\u{EA8F}", RECT { top: mid - px(90), bottom: mid - px(20), ..r }, mix(p.dim, p.bg, 0.3), 32);
         draw::text(dc, t!("Уведомлений нет", "No notifications", tw: "沒有通知"), RECT { top: mid - px(10), bottom: mid + px(18), ..r }, p.text, &Font::new("Segoe UI", 13, 600), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        let sub = t!("Здесь появятся уведомления WinRust", "WinRust notifications will appear here", tw: "WinRust 通知將會顯示在這裡");
+        let sub = t!("Здесь появятся уведомления ElevenRust", "ElevenRust notifications will appear here", tw: "ElevenRust 通知將會顯示在這裡");
         draw::text(dc, sub, RECT { top: mid + px(20), bottom: mid + px(44), ..r }, p.dim, &ui, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 }
@@ -601,13 +630,23 @@ pub fn run(args: &[String]) {
             let _ = f.write_all(line(&now(), title, &body, open.as_deref()).as_bytes());
         }
     }
-    if !quiet() {
+    if !quiet() && accepts_banner() {
         toast(title, &body, open);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn card_does_not_cross_a_floating_bottom_or_right_bar_or_an_existing_card() {
+        let size = [300,100]; let work = [-1200,0,0,800]; let gap = 12;
+        assert_eq!(super::corner(work,Some([-1090,742,-10,790]),&[],size,gap),Some([-312,630]));
+        assert_eq!(super::corner(work,Some([-49,0,0,800]),&[],size,gap),Some([-361,688]));
+        assert_eq!(super::corner(work,None,&[[-312,680,-12,780]],size,gap),Some([-312,568]));
+        assert_eq!(super::corner(work,None,&[[900,20,1200,120]],size,gap),Some([-312,688]));
+        assert_eq!(super::corner(work,None,&[[-312,50,-12,150]],size,gap),Some([-312,688]));
+        assert_eq!(super::corner([-200,0,0,80],None,&[],size,gap),None);
+    }
     use super::*;
 
     #[test]

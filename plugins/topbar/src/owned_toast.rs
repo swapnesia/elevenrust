@@ -20,7 +20,7 @@ fn native_shell_present() -> bool {
 pub(super) unsafe fn deliver(bar: HWND, notes: &[notif::Note]) {
     let Some(n) = notes.first() else { return };
     let blocked = native_shell_present() || opt(Opt::NoToasts) != 0 || shot::notice_on() || fly::any_open()
-        || FULLSCREEN.load(Relaxed) || fullscreen_now(bar) || quns_fullscreen();
+        || FULLSCREEN.load(Relaxed) || fullscreen_now(bar) || !notif::accepts_banner();
     owned_toast_layout::route(blocked, || {
         // Keep the batch in one card rather than reduce it to one Island line.
         if notes.len() != 1 { return false }

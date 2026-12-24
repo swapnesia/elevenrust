@@ -295,8 +295,9 @@ pub(super) fn refresh_status() {
             // The empty-tray check below misses this when some icons already reached the bar.
             announce();
         }
-        if !up && n % 4 == 1 && opt(Opt::NoToasts) == 0 {
-            notif::poll(); // Explorer shows the pop-ups itself when it is there (#223)
+        if n % 4 == 1 {
+            if !system_switcher() && opt(Opt::NoToasts) == 0 { notif::poll(); }
+            else { notif::forget(); } // never replay history when the shell/quiet settings change
         }
         // Back off during startup, then retry once a minute only if the tray is empty.
         if announce_due(n, TAPPS.with_borrow(|t| t.len())) {

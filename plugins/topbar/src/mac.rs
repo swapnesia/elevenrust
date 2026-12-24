@@ -481,7 +481,7 @@ pub(crate) unsafe fn tick(hwnd: HWND) {
         if n % 5 == 1 {
             notif::refresh();
         }
-        let count = notif::LIST.lock().map(|l| l.as_ref().map_or(0, |v| v.len())).unwrap_or(0);
+        let count = notif::LIST.lock().map(|l| l.entries.len()).unwrap_or(0);
         if NOTES.replace(count) != count {
             InvalidateRect(hwnd, null(), 0);
         }
@@ -1109,7 +1109,7 @@ pub(crate) unsafe fn paint(dc: HDC, cr: RECT, fonts: [HFONT; 4]) {
         wash(dc, b, lit(BELL, hot == BELL || fly::is_open(fly::Kind::Notifications)), sc(8));
         SelectObject(dc, f_glyph);
         let gl = RECT { right: if count > 0 { b.left + sc(30) } else { b.right }, ..b };
-        text(dc, if count > 0 { "\u{EA8F}" } else { "\u{EA8F}" }, gl, if count > 0 { ink } else { mix(ink, pal().dim, 0.5) }, DT_CENTER);
+        notif::bell(dc, gl, sc(17), if count > 0 { ink } else { mix(ink, pal().dim, 0.5) });
         if count > 0 {
             // the number in a small accent capsule
             let s = if count > 9 { "9+".to_string() } else { count.to_string() };

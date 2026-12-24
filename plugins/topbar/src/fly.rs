@@ -80,6 +80,11 @@ enum Act {
     Note(u32), // dismiss this notification
     NoteOpen(u32), // read it in full (#339)
     NoteClear,
+    NotePage(bool),
+    NoteRequest, // only a deliberate click can present the Windows consent dialog
+    NoteNative, // Windows' own history (Win+N), no notification read permission required
+    NoteOwned, // the optional ElevenRust tools' local notification history
+    NoteTest, // run the same local sender as real ElevenRust messages, with fixed harmless content
     App(usize), // index into the filtered list
     PinItem(usize), // top-level Pinned Start App or Pinned Group index
     PinGroupBackdrop, // dimmed area behind an open Pinned Group card
@@ -1585,6 +1590,23 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
         Act::Note(id) => crate::notif::dismiss(id),
         Act::NoteOpen(id) => crate::notif::open(id),
         Act::NoteClear => crate::notif::clear(),
+        Act::NotePage(forward) => notecenter::turn(forward),
+        Act::NoteRequest => crate::notif::request(),
+        Act::NoteNative => {
+            close();
+            if system_switcher() { keys(&[VK_LWIN, b'N' as u16]); }
+        }
+        Act::NoteOwned | Act::NoteTest => {
+            if let Some(exe) = notecenter::own_tool() {
+                let mut cmd = Command::new(exe);
+                cmd.arg("notify");
+                if a == Act::NoteTest {
+                    cmd.arg("ElevenRust").arg(t!("Проверка доставки уведомлений ElevenRust.", "Testing ElevenRust notification delivery."));
+                }
+                if cmd.creation_flags(NO_WINDOW).spawn().is_ok() { close(); }
+                else { note(t!("Не удалось открыть сообщения ElevenRust", "Could not open ElevenRust messages")); }
+            }
+        }
         Act::CalToday => {
             let t = display_now();
             CAL.set((t.wYear as i32, t.wMonth as i32));
@@ -2054,7 +2076,10 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
         }
         WM_MOUSEWHEEL => {
-            if k == Kind::Start {
+            if k == Kind::Notifications {
+                notecenter::turn((wp >> 16) as i16 <= 0);
+                InvalidateRect(hw, null(), 0);
+            } else if k == Kind::Start {
                 let up = (wp >> 16) as i16 > 0;
                 if crate::mac() {
                     let st = if grid() { GRID_COLS } else { 2 };
