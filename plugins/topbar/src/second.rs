@@ -542,18 +542,37 @@ unsafe fn shown(w: HWND) -> Vec<usize> {
     pick(&entries, own, crate::opt(crate::Opt::SecondNoStart) != 0, crate::opt(crate::Opt::SecondNoPins) != 0)
 }
 
-/// `row`'s `n` buttons as (x, width) each: none for an empty row.
-fn row_slots(w: i32, n: usize, gap: i32, min: i32, max: i32, side: i32, left: bool) -> Vec<(i32, i32)> {
-    let (x0, bw) = row(w, n as i32, gap, min, max, side, left);
-    (0..n).map(|slot| (x0 + slot as i32 * (bw + gap), bw)).collect()
+#[derive(Default)]
+struct ButtonRow {
+    visible: Vec<(i32, i32)>,
+    more: Option<(i32, i32)>,
+}
+
+fn arrange_slots(w: i32, n: usize, gap: i32, side: i32, left: bool, compact_width: i32, width: impl Fn(usize) -> i32) -> ButtonRow {
+    let view = crate::fit::app_viewport(n, w - side - 2 * gap, gap, compact_width, &width);
+    let x0 = if left { gap } else { ((w - view.span) / 2).min(w - side - gap - view.span).max(gap) };
+    let mut x = x0;
+    let visible = (0..view.shown).map(|i| {
+        let bw = width(i);
+        let cell = (x, bw);
+        x += bw + gap;
+        cell
+    }).collect();
+    ButtonRow { visible, more: view.more.map(|(at, len)| (x0 + at, len)) }
+}
+
+/// The compact row shares the same viewport as the never-combine row.
+fn row_slots(w: i32, n: usize, gap: i32, min: i32, max: i32, side: i32, left: bool) -> ButtonRow {
+    let (_, bw) = row(w, n as i32, gap, min, max, side, left);
+    arrange_slots(w, n, gap, side, left, bw, |_| bw)
 }
 
 /// Each button's (x, width) on a bar `width` wide whose right `side` pixels hold the tray and the clock (`Side::width`).
 /// Reserving room for up to 8 tray icons of the whole tray here, as before, squeezed the buttons on bars that show only a
 /// few of them.
-unsafe fn slots(width: i32, list: &[usize], side: i32) -> Vec<(i32, i32)> {
+unsafe fn slots(width: i32, list: &[usize], side: i32) -> ButtonRow {
     if list.is_empty() {
-        return Vec::new();
+        return ButtonRow::default();
     }
     let gap = sc(BTN_GAP);
     if !crate::uncombine() {
@@ -570,25 +589,15 @@ unsafe fn slots(width: i32, list: &[usize], side: i32) -> Vec<(i32, i32)> {
     let avail = (width - side - 2 * gap).max(1);
     let (icon_min, icon_max, label_max) = limits();
     let (bw, lw) = crate::compute_widths(avail, gap, compact_n, labeled_n, icon_min, icon_max, label_max, false);
-    let row_w = compact_n * bw + labeled_n * lw + (labeled.len() as i32 - 1).max(0) * gap;
-    let right_limit = width - side - gap - row_w;
-    let mut cur = if i18n::style::align_left() { gap } else { ((width - row_w) / 2).min(right_limit).max(gap) };
-    labeled
-        .into_iter()
-        .map(|on| {
-            let w_i = if on { lw } else { bw };
-            let out = (cur, w_i);
-            cur += w_i + gap;
-            out
-        })
-        .collect()
+    arrange_slots(width, list.len(), gap, side, i18n::style::align_left(), bw, |i| if labeled[i] { lw } else { bw })
 }
 
 /// The right group's element at `x`, else the button `list[slot]` whose slot holds `x`, else NONE: the hit test of a bar
 /// `width` wide, pure.
-fn classify(side: &Side, width: i32, x: i32, slots: &[(i32, i32)], list: &[usize]) -> i32 {
+fn classify(side: &Side, width: i32, x: i32, row: &ButtonRow, list: &[usize]) -> i32 {
     side.hit(width, x).unwrap_or_else(|| {
-        slots.iter().zip(list).find(|&(&(sx, sw), _)| x >= sx && x < sx + sw).map_or(NONE, |(_, &i)| i as i32)
+        if row.more.is_some_and(|(sx, sw)| (sx..sx + sw).contains(&x)) { return MORE_APPS; }
+        row.visible.iter().zip(list).find(|&(&(sx, sw), _)| x >= sx && x < sx + sw).map_or(NONE, |(_, &i)| i as i32)
     })
 }
 
@@ -641,25 +650,25 @@ unsafe fn paint(hwnd: HWND) {
     let fg = GetForegroundWindow();
     let list = shown(hwnd);
     let (side, kept) = right(hwnd);
-    let slots = slots(cr.right, &list, side.width());
+    let row = slots(cr.right, &list, side.width());
+    let overflow_rect = row.more.map(|(x, w)| RECT { left: x, top, right: x + w, bottom: bot });
     if let Some(m) = rail {
         BTNS.with_borrow(|btns| {
-            for (slot, &i) in list.iter().enumerate() {
+            for (&(x, w), &i) in row.visible.iter().zip(&list) {
                 if i == 0 || btns.get(i).is_some_and(|b| b.pin.is_some()) {
-                    let (x,w) = slots[slot];
                     rail_face(dc, RECT { left:x, top, right:x+w, bottom:bot }, m.tile);
                 }
             }
         });
+        if let Some(r) = overflow_rect { rail_face(dc, r, m.tile); }
         if side.clock {
             rail_face(dc, RECT { left:cr.right-side.clock_w, top, right:cr.right-sc(6), bottom:bot }, m.tile);
         }
     }
     let bg = background(bits, cr.right, cr.bottom);
     BTNS.with_borrow(|btns| {
-        for (slot, &i) in list.iter().enumerate() {
+        for (&(x, bw), &i) in row.visible.iter().zip(&list) {
             let Some(b) = btns.get(i) else { continue };
-            let (x, bw) = slots[slot];
             let r = RECT { left: x, top, right: x + bw, bottom: bot };
             let away = crate::opt(crate::Opt::OwnMonitor) != 0 && b.mon == 0;
             let labeled = crate::uncombine() && i > 0 && !away && !b.wins.is_empty() && bw > sc(60);
@@ -705,6 +714,7 @@ unsafe fn paint(hwnd: HWND) {
         }
     });
 
+    if let Some(r) = overflow_rect { crate::paint::paint_more(dc, hot, r); }
     if side.tray {
         let cell = |k: usize| {
             let left = side.tray_x(cr.right, k);
@@ -754,6 +764,18 @@ unsafe fn press_button(hwnd: HWND, i: i32, msg: u32, wp: WPARAM) {
     match i {
         CLOCK if msg == WM_LBUTTONDOWN => panel(hwnd, fly::Kind::Cal),
         CHEV if msg == WM_LBUTTONDOWN => choose(hwnd),
+        MORE_APPS if msg == WM_LBUTTONDOWN => {
+            let (more, hidden) = at_monitor(hwnd, || {
+                let mut r: RECT = zeroed();
+                GetClientRect(hwnd, &mut r);
+                let mut list = shown(hwnd);
+                let row = slots(r.right, &list, right(hwnd).0.width());
+                (row.more, list.split_off(row.visible.len()))
+            });
+            if let Some(cell) = more && let Some(i) = choose_overflow_app(hwnd, cell, false, hidden) {
+                press_button(hwnd, i, WM_LBUTTONDOWN, 0);
+            }
+        }
         0 if msg == WM_LBUTTONDOWN => panel(hwnd, fly::Kind::Start),
         1.. => {
             if (shift_click(msg, wp) || (msg == WM_MBUTTONDOWN && crate::opt(crate::Opt::MidNew) != 0)) && let Some(button) = button_key(i) {
@@ -802,7 +824,7 @@ unsafe fn button_cx(hwnd: HWND, i: i32) -> Option<i32> {
     }
     let list = shown(hwnd);
     let slot = list.iter().position(|&x| x as i32 == i)?;
-    let (sx, sw) = *slots(r.right, &list, right(hwnd).0.width()).get(slot)?;
+    let (sx, sw) = *slots(r.right, &list, right(hwnd).0.width()).visible.get(slot)?;
     Some(b.left + sx + sw / 2)
 }
 
@@ -1085,12 +1107,34 @@ mod tests {
         assert_eq!((s.icons, s.width()), (0, 0));
         assert!((-10..W + 10).all(|x| s.hit(W, x).is_none()));
         // the row centres on the whole bar, and a crowded one gets the freed room
-        assert_eq!(row_slots(1000, 3, 4, 14, 44, s.width(), false), [(430, 44), (478, 44), (526, 44)]);
-        let free = row_slots(400, 10, 4, 14, 44, 0, false);
-        let kept = row_slots(400, 10, 4, 14, 44, 200, false);
+        assert_eq!(row_slots(1000, 3, 4, 14, 44, s.width(), false).visible, [(430, 44), (478, 44), (526, 44)]);
+        let free = row_slots(400, 10, 4, 14, 44, 0, false).visible;
+        let kept = row_slots(400, 10, 4, 14, 44, 200, false).visible;
         assert!(free[0].1 > kept[0].1);
         let last = free[9];
         assert!(free[0].0 >= 4 && last.0 + last.1 <= 400 - 4);
+    }
+
+    #[test]
+    fn crowded_secondary_buttons_and_overflow_keep_the_tray_clear() {
+        let width = 1280;
+        let side = Side::new(true, true, 2, 72, 36);
+        let list: Vec<usize> = (0..49).collect();
+        for row in [
+            row_slots(width, list.len(), 3, 24, 54, side.width(), false),
+            arrange_slots(width, list.len(), 3, side.width(), true, 24, |i| if i % 2 == 0 { 24 } else { 90 }),
+        ] {
+            let max = width - side.width() - 3;
+            let (x, w) = row.more.expect("overflow must have a reachable control");
+            assert!((1..49).contains(&row.visible.len()));
+            assert!(x + w <= max);
+            for (&(at, len), &id) in row.visible.iter().zip(&list) {
+                assert!(at + len <= x);
+                assert_eq!(classify(&side, width, at + len / 2, &row, &list), id as i32);
+            }
+            assert_eq!(classify(&side, width, x + w / 2, &row, &list), MORE_APPS);
+            assert_eq!(classify(&side, width, side.tray_x(width, 0), &row, &list), CHEV);
+        }
     }
 
     #[test]
@@ -1123,11 +1167,11 @@ mod tests {
     fn an_empty_bar_answers_none() {
         let side = Side::new(false, false, 0, 96, 28);
         let slots = row_slots(W, 0, 2, 16, 36, side.width(), false);
-        assert!(slots.is_empty());
+        assert!(slots.visible.is_empty() && slots.more.is_none());
         assert!((-8..W + 8).all(|x| classify(&side, W, x, &slots, &[]) == NONE));
         // slots and buttons that do not pair up never index past either
-        assert_eq!(classify(&side, W, 10, &[(0, 20)], &[]), NONE);
-        assert_eq!(classify(&side, W, 10, &[], &[3]), NONE);
+        assert_eq!(classify(&side, W, 10, &ButtonRow { visible: vec![(0, 20)], more: None }, &[]), NONE);
+        assert_eq!(classify(&side, W, 10, &ButtonRow::default(), &[3]), NONE);
     }
 
     #[test]
@@ -1164,8 +1208,9 @@ mod tests {
                     let side = Side::new(!no_tray, !no_clock, 2, 96, 28);
                     assert_eq!(side.width(), (if no_clock { 0 } else { 96 }) + (if no_tray { 0 } else { 3 * 28 }), "{at}");
                     let slots = row_slots(W, list.len(), gap, 16, 36, side.width(), false);
-                    assert_eq!(slots.len(), list.len(), "{at}");
-                    for (&(sx, sw), &i) in slots.iter().zip(&list) {
+                    assert_eq!(slots.visible.len(), list.len(), "{at}");
+                    assert!(slots.more.is_none(), "{at}");
+                    for (&(sx, sw), &i) in slots.visible.iter().zip(&list) {
                         assert!(sx >= gap && sx + sw <= W - side.width() - gap, "{at}");
                         assert_eq!(classify(&side, W, sx + sw / 2, &slots, &list), i as i32, "{at}");
                     }
