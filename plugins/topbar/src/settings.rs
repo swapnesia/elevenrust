@@ -1555,6 +1555,9 @@ pub(crate) unsafe fn bar_settings() {
     winrust_common::icons::apply(h, 1);
     ShowWindow(h, SW_SHOW);
     SetForegroundWindow(h);
+    // This is the taskbar's message thread: don't leave the first frame (and its
+    // click targets) queued behind unrelated shell work.
+    UpdateWindow(h);
 }
 
 /// Title bar and border in the style's colours (Windows 11; older Windows keeps its own), as in rust-settings.
@@ -1680,6 +1683,24 @@ unsafe fn key(h: HWND, vk: u16) {
 
 unsafe fn hit(x: i32, y: i32) -> Option<Hit> {
     HITS.with_borrow(|v| pick(v, x, y))
+}
+
+// This particular window composes an opaque GDI back buffer, unlike translucent
+// flyouts. Draw directly into it instead of binding and flushing a Direct2D DC
+// render target separately for each label. Use the same selected font for both
+// measuring and painting so sliders, keyboard focus and ellipses stay aligned.
+unsafe fn text(dc: HDC, s: &str, mut r: RECT, color: u32, flags: u32) {
+    if s.is_empty() || r.right <= r.left || r.bottom <= r.top { return }
+    SetTextColor(dc, color);
+    DrawTextW(dc, wide(s).as_ptr(), -1, &mut r, flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+}
+
+unsafe fn text_size(dc: HDC, font: HFONT, s: &str) -> (i32, i32) {
+    SelectObject(dc, font);
+    if s.is_empty() { return (0, 0) }
+    let mut r: RECT = zeroed();
+    DrawTextW(dc, wide(s).as_ptr(), -1, &mut r, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+    (r.right, r.bottom)
 }
 
 /// What is under (x, y). A chip lies inside its row's rectangle, and the row alone does nothing on a row of choices,
@@ -2294,6 +2315,55 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panel_first_frame_is_ready_before_the_bar_dispatches_other_work() {
+        use std::time::Instant;
+        use windows_sys::Win32::{
+            System::{StationsAndDesktops::*, Threading::{GetCurrentProcessId, GetCurrentThreadId}},
+            UI::Input::Ime::ImmDisableIME,
+        };
+        // Never create a taskbar or switch the interactive desktop. Exercise the real window,
+        // paint, and hit map without dispatching the main shell's timers or touching its settings.
+        unsafe {
+            let tid = GetCurrentThreadId();
+            let old = GetThreadDesktop(tid);
+            let desk = CreateDesktopW(wide(&format!("ElevenRustPanelFixture_{}_{}", GetCurrentProcessId(), tid)).as_ptr(),
+                null(), null(), 0, DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS, null());
+            assert!(!desk.is_null());
+            assert_ne!(SetThreadDesktop(desk), 0);
+            ImmDisableIME(tid);
+            let saved_scale = SCALE.replace(1.0);
+            let mut token = 0;
+            let mut gdi: GdiplusStartupInput = zeroed();
+            gdi.GdiplusVersion = 1;
+            assert_eq!(GdiplusStartup(&mut token, &gdi, null_mut()), 0);
+            let mut all_ready = true;
+            for pass in 0..4 {
+                let start = Instant::now();
+                bar_settings();
+                let h = WIN.get();
+                assert!(!h.is_null());
+                let open = start.elapsed();
+                let before_pump = HITS.with_borrow(|hits| hits.iter().any(|x| x.1 == Hit::Side(0)));
+                all_ready &= before_pump;
+                // Drain only this HWND's pending paint; reports the baseline even when it fails.
+                UpdateWindow(h);
+                assert!(HITS.with_borrow(|hits| hits.iter().any(|x| x.1 == Hit::Side(0))));
+                eprintln!("panel click through first usable client frame, pass {pass}: {:?}; open handler {open:?}; ready on return: {before_pump}", start.elapsed());
+                bar_settings();
+                assert_eq!(WIN.get(), h, "second invocation must reuse the existing window");
+                SendMessageW(h, WM_KEYDOWN, VK_DOWN as _, 0);
+                assert_eq!(SEC.get(), 1, "sidebar responds to keyboard immediately");
+                DestroyWindow(h);
+            }
+            SCALE.set(saved_scale);
+            windows_sys::Win32::Graphics::GdiPlus::GdiplusShutdown(token);
+            SetThreadDesktop(old);
+            CloseDesktop(desk);
+            assert!(all_ready, "the client frame and hit targets must be ready before draining unrelated shell messages");
+        }
+    }
 
     #[test]
     fn the_slide_stays_inside_its_area_and_comes_back() {
