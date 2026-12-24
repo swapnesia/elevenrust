@@ -8,9 +8,11 @@ pub(super) unsafe fn on_mousemove(hwnd: HWND, lp: LPARAM) -> LRESULT {
         if let Some(src) = APP.with_borrow(|a| a.drag) {
             let (mut rc, dpi) = (std::mem::zeroed::<RECT>(), APP.with_borrow(|a| a.dpi));
             GetClientRect(hwnd, &mut rc);
-            let (l, r) = track(rc.right, dpi);
-            audio::set_volume(src, slider_value((lp & 0xFFFF) as i16 as i32, l, r));
-            InvalidateRect(hwnd, null(), 0);
+            let slider = sound_slider::layout(rc.right, dpi, col(rc.right, dpi));
+            if slider.can_adjust() {
+                audio::set_volume(src, slider.value_at((lp & 0xFFFF) as i16 as i32));
+                InvalidateRect(hwnd, null(), 0);
+            }
         }
         if APP.with_borrow(|a| a.arr.is_some()) {
             let mut rc = std::mem::zeroed::<RECT>();

@@ -25,6 +25,7 @@ mod handlers;
 mod home;
 use handlers::*;
 mod audio;
+mod sound_slider;
 mod bt;
 mod default_apps;
 mod disk;
@@ -300,6 +301,7 @@ thread_local! { static APP: RefCell<App> = RefCell::new(App::default()) }
 /// Words that select each page, in the order of `pages()`.
 const PAGE_KEYS: [&[&str]; 13] = [&["display"], &["sound"], &["power", "battery", "storage"], &["network", "wifi", "ethernet"], &["bluetooth", "airplane"], &["apps"], &["defaultapps", "default"], &["update"], &["personal", "color", "theme"], &["contextmenu", "rightclick"], &["security", "defender"], &["shortcut", "hotkey", "keyboard"], &["about"]];
 
+const SOUND_PAGE: usize = 1;
 const NET_PAGE: usize = 3;
 const BT_PAGE: usize = 4;
 const APPS_PAGE: usize = 5;
@@ -818,11 +820,29 @@ mod tests {
     }
 
     #[test]
-    fn slider_maps_position_to_whole_percent() {
-        assert_eq!(slider_value(100, 100, 300), 0.0);
-        assert_eq!(slider_value(200, 100, 300), 0.5);
-        assert_eq!(slider_value(900, 100, 300), 1.0); // dragged past the end
-        assert_eq!(slider_value(-5, 100, 300), 0.0);
+    fn sound_sliders_dispatch_the_visible_row_not_the_scrolled_destination() {
+        let (cw, dpi, painted_scroll) = (320, 192, 32);
+        let previous = APP.replace(App {
+            dpi, page: SOUND_PAGE, home: false, scroll: 70,
+            pages: vec![Page { title: String::new(), rows: Vec::new() }, Page { title: "Sound".into(), rows: vec![
+                Row::Slider("Output".into(), audio::Src::Out),
+                Row::Slider("Microphone".into(), audio::Src::Mic),
+                Row::Slider("A long application name that must not cover the percentage".into(), audio::Src::App(101)),
+            ] }],
+            ..App::default()
+        });
+        let old_scroll = SOUND_SCROLL.replace(painted_scroll);
+        let slider = sound_slider::layout(cw, dpi, col(cw, dpi));
+        let h = sound_slider::px(ROW_H, dpi);
+        let y = |index| sound_slider::px(ROWS_TOP + index * ROW_H, dpi) - painted_scroll;
+        assert!(slider.stacked);
+        assert!(click(slider.track.0, y(1) + 8, cw).is_none()); // text, not the track
+        let cy = slider.center_y(h, dpi);
+        assert!(matches!(click(slider.track.1, y(0) + cy, cw), Some(Act::Volume(v, audio::Src::Out)) if v == 1.0));
+        assert!(matches!(click(slider.track.0, y(1) + cy, cw), Some(Act::Volume(v, audio::Src::Mic)) if v == 0.0));
+        assert!(matches!(click(slider.thumb_x(0.5), y(2) + cy, cw), Some(Act::Volume(v, audio::Src::App(101))) if v == 0.5));
+        SOUND_SCROLL.set(old_scroll);
+        APP.set(previous);
     }
 
     #[test]

@@ -17,7 +17,6 @@ pub(super) fn row_at_scrolled(a: &App, y: i32) -> Option<usize> {
 
 pub(super) fn click(x: i32, y: i32, cw: i32) -> Option<Act> {
     APP.with_borrow(|a| {
-        let p = |v: i32| (v as f64 * (a.dpi as f64 / 96.0)) as i32;
         if a.home {
             return None; // tiles open on button release, see `release_tile`
         }
@@ -32,13 +31,18 @@ pub(super) fn click(x: i32, y: i32, cw: i32) -> Option<Act> {
             return target.map(Act::Wallpaper);
         }
         let rows = &a.pages.get(a.page)?.rows;
-        match rows.get(row_at_scrolled(a, y)?)? {
+        let (index, y_in_row) = if a.page == SOUND_PAGE {
+            sound_slider::row_at(y, SOUND_SCROLL.get(), a.dpi, ROWS_TOP, ROW_H, rows.len())?
+        } else {
+            (row_at_scrolled(a, y)?, 0)
+        };
+        match rows.get(index)? {
             row if gallery::is_gallery(row) => None,
-            Row::Cycle(_, _, op) if listed(*op) => Some(Act::Pick(*op, row_at_scrolled(a, y)?)),
+            Row::Cycle(_, _, op) if listed(*op) => Some(Act::Pick(*op, index)),
             Row::Cycle(_, _, op) => Some(Act::Do(*op)),
             Row::Slider(_, src) => {
-                let (l, r) = track(cw, a.dpi);
-                (x >= l - p(12) && x <= r + p(12)).then(|| Act::Volume(slider_value(x, l, r), *src))
+                let slider = sound_slider::layout(cw, a.dpi, col(cw, a.dpi));
+                slider.hit(x, y_in_row, sound_slider::px(ROW_H, a.dpi), a.dpi).then(|| Act::Volume(slider.value_at(x), *src))
             }
             Row::Item(_, _, cmd) => Some(Act::Cmd(cmd.clone())),
             Row::Arrange(_) => Some(Act::Arr(x, y)),

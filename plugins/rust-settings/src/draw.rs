@@ -80,17 +80,7 @@ pub(super) fn col(cw: i32, dpi: i32) -> (i32, i32) {
     (l, l + w)
 }
 
-/// Left and right end of the volume slider's bar for a client width `cw`.
-pub(super) fn track(cw: i32, dpi: i32) -> (i32, i32) {
-    let p = |v: i32| v * dpi / 96;
-    let (_, r) = col(cw, dpi);
-    (r - p(18 + 220), r - p(18))
-}
-
-/// The volume (0..=1) a click or drag at `x` means.
-pub(super) fn slider_value(x: i32, l: i32, r: i32) -> f32 {
-    (((x - l) as f32 / (r - l).max(1) as f32).clamp(0.0, 1.0) * 100.0).round() / 100.0
-}
+thread_local! { pub(super) static SOUND_SCROLL: std::cell::Cell<i32> = const { std::cell::Cell::new(0) }; }
 
 /// Fits the displays into `bx`, with room around them to drag a display to the other side.
 pub(super) fn arr_map(mons: &[display::Mon], bx: RECT) -> Map {
@@ -312,6 +302,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             };
             let scroll = home::FX.with_borrow_mut(|f| f.scroll(p(target)));
             gallery::set_frame(a, cw, ch, scroll);
+            if a.page == SOUND_PAGE { SOUND_SCROLL.set(scroll); }
             let plain = !matches!(winrust_common::style::style(), Style::Road | Style::Ruby | Style::Win98); // no backdrop to smear
             let shift = SCROLLED.get().filter(|&(page, _)| {
                 kept && plain && !a.home && !sec_home && page == a.page && a.pick.is_none() && a.msg.is_none() && a.prompt.is_none() && a.pending == 0 && a.drag.is_none() && a.arr.is_none() && !gallery::has_feedback() && home::FX.with_borrow(|f| f.settled())
@@ -380,7 +371,8 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 let ap = if gallery::is_gallery(row) { 1.0 } else {
                     home::FX.with_borrow_mut(|f| f.appear(i.saturating_sub(top_row), 0.3))
                 };
-                let y = y + ((1.0 - home::ease_out(ap)) * p(26) as f32) as i32;
+                // Mixer sliders fade in but keep their click targets on the painted row.
+                let y = if matches!(row, Row::Slider(..)) { y } else { y + ((1.0 - home::ease_out(ap)) * p(26) as f32) as i32 };
                 let bottom = if gallery::is_gallery(row) { p(ROWS_TOP + ROW_H * (i + 1) as i32) - scroll } else { y + p(ROW_H) };
                 let r = RECT { left: cl, top: y, right: cr, bottom };
                 if r.bottom <= band.0 {
@@ -630,19 +622,28 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         RestoreDC(mem, sv);
                     }
                     Row::Slider(label, src) => {
-                        text(mem, body, label, inner, t.fg, DT_LEFT);
-                        let (l, rt) = track(cw, a.dpi);
+                        let slider = sound_slider::layout(cw, a.dpi, (r.left, r.right));
+                        let height = r.bottom - r.top;
+                        let text_box = |(left, right)| RECT { left, right, top: r.top, bottom: r.top + slider.text_height(height, a.dpi) };
+                        if slider.label.0 < slider.label.1 {
+                            text(mem, body, label, text_box(slider.label), t.fg, DT_LEFT);
+                        }
                         let v = audio::volume(*src);
-                        let (cy, h) = ((r.top + r.bottom) / 2, p(4));
-                        shape(mem, RECT { left: l, top: cy - h / 2, right: rt, bottom: cy + h / 2 }, t.off, rd(h));
-                        let x = l + ((rt - l) as f32 * v.unwrap_or(0.0)) as i32;
-                        shape(mem, RECT { left: l, top: cy - h / 2, right: x, bottom: cy + h / 2 }, t.accent, rd(h));
-                        if v.is_some() {
-                            shape(mem, RECT { left: x - p(11), top: cy - p(11), right: x + p(11), bottom: cy + p(11) }, t.sep, rd(22));
-                            shape(mem, RECT { left: x - p(10), top: cy - p(10), right: x + p(10), bottom: cy + p(10) }, rgb(255, 255, 255), rd(20));
+                        if slider.can_adjust() {
+                            let (l, rt) = slider.track;
+                            let (cy, h) = (r.top + slider.center_y(height, a.dpi), p(4));
+                            shape(mem, RECT { left: l, top: cy - h / 2, right: rt, bottom: cy + h / 2 }, t.off, rd(h));
+                            if let Some(v) = v {
+                                let x = slider.thumb_x(v);
+                                shape(mem, RECT { left: l, top: cy - h / 2, right: x, bottom: cy + h / 2 }, t.accent, rd(h));
+                                shape(mem, RECT { left: x - p(11), top: cy - p(11), right: x + p(11), bottom: cy + p(11) }, t.sep, rd(22));
+                                shape(mem, RECT { left: x - p(10), top: cy - p(10), right: x + p(10), bottom: cy + p(10) }, rgb(255, 255, 255), rd(20));
+                            }
                         }
                         let pct = v.map_or("—".into(), |v| format!("{}%", (v * 100.0).round() as u32));
-                        text(mem, body, &pct, RECT { right: l - p(16), ..inner }, t.dim, DT_RIGHT);
+                        if slider.percent.0 < slider.percent.1 {
+                            text(mem, body, &pct, text_box(slider.percent), t.dim, DT_RIGHT);
+                        }
                     }
                 }
                 home::veil(mem, r, t.bg, 1.0 - ap, 0);
