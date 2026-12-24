@@ -45,6 +45,7 @@ mod rows;
 mod security;
 mod draw;
 mod input;
+mod instance;
 mod prompts;
 use labels::*;
 use rows::*;
@@ -383,6 +384,23 @@ const EM_SETMARGINS: u32 = 0xD3;
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        if msg != 0 && msg == instance::message() {
+            let Some(request) = instance::Request::from_wire(wp) else { return 0; };
+            if IsIconic(hwnd) != 0 { ShowWindow(hwnd, SW_RESTORE); }
+            SetForegroundWindow(hwnd);
+            // An activation must not discard a Wi-Fi password prompt or an in-flight display change.
+            if APP.with_borrow(|a| a.pending == 0 && a.prompt.is_none() && a.drag.is_none()) {
+                match request {
+                    instance::Request::Home if APP.with_borrow(|a| !a.home) => {
+                        if APP.with_borrow(|a| a.page == SECURITY_PAGE) { security::close_view(); }
+                        go_home(hwnd);
+                    }
+                    instance::Request::Page(page) if APP.with_borrow(|a| a.home || a.page != page) => goto(hwnd, page),
+                    _ => {}
+                }
+            }
+            return 0;
+        }
         if msg == winrust_common::style::msg() {
             winrust_common::style::reload(); // the style or UI font changed: repaint in it
             frame(hwnd);
@@ -661,6 +679,8 @@ fn main() {
             return ext::set_night(k.parse().unwrap_or(0));
         }
     }
+    let request = instance::request(&args);
+    let Some(_claim) = instance::enter(request) else { return; };
     audio::init();
     unsafe {
         let (mut token, mut input): (usize, windows_sys::Win32::Graphics::GdiPlus::GdiplusStartupInput) = (0, std::mem::zeroed());
@@ -668,15 +688,22 @@ fn main() {
         windows_sys::Win32::Graphics::GdiPlus::GdiplusStartup(&mut token, &input, null_mut()); // for the smooth rounded shapes
         SetProcessDPIAware();
         let dpi = GetDpiForSystem() as i32;
-        let start = start_page(std::env::args().nth(1).as_deref());
+        let start = if let instance::Request::Page(page) = request { Some(page) } else { None };
         let (pg, lay) = (pages(), display::layout()); // read before the borrow: COM calls inside can run the window procedure
         APP.with_borrow_mut(|a| (a.pages, a.page, a.dpi, a.layout) = (pg, start.unwrap_or(0), dpi, lay));
         refresh_fonts();
-        let (inst, class) = (GetModuleHandleW(null()), wide("WinRustSettings"));
+        let (inst, class) = (GetModuleHandleW(null()), wide(instance::CLASS));
         let wc = WNDCLASSW { style: 0, lpfnWndProc: Some(proc), cbClsExtra: 0, cbWndExtra: 0, hInstance: inst, hIcon: LoadIconW(inst, 1 as _), hCursor: LoadCursorW(null_mut(), IDC_ARROW), hbrBackground: null_mut(), lpszMenuName: null(), lpszClassName: class.as_ptr() };
         RegisterClassW(&wc);
         let p = winrust_common::place::centered(940 * dpi / 96, 620 * dpi / 96);
         let hwnd = CreateWindowExW(0, class.as_ptr(), wide(t!("Параметры ElevenRust", "ElevenRust Settings", ja: "ElevenRust の設定", pt: "Configurações do ElevenRust", zh: "ElevenRust 设置", es: "Configuración de ElevenRust", de: "ElevenRust-Einstellungen", fr: "Paramètres ElevenRust", tr: "ElevenRust Ayarları", tw: "ElevenRust 設定", ko: "ElevenRust 설정")).as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, null_mut(), null_mut(), inst, null());
+        if hwnd.is_null() { return; }
+        let message = instance::message();
+        if message != 0 {
+            // Lower-integrity launches can bring an elevated window forward, but only with the
+            // bounded navigation message. No command strings, pointers or settings writes are accepted.
+            ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, null_mut());
+        }
         frame(hwnd);
         winrust_common::icons::apply(hwnd, 1);
         MAIN.store(hwnd as isize, std::sync::atomic::Ordering::Relaxed);
@@ -698,6 +725,22 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_instance_requests_keep_plain_launches_and_deep_links_distinct() {
+        use instance::{Request, request};
+        let parse = |args: &[&str]| request(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(parse(&["settings"]), Request::Focus);
+        assert_eq!(parse(&["settings", "ms-settings:"]), Request::Home);
+        assert_eq!(parse(&["settings", "ms-settings:display"]), Request::Page(0));
+        assert_eq!(parse(&["settings", "--page", "network"]), Request::Page(NET_PAGE));
+        assert_eq!(parse(&["settings", "--page=about"]), Request::Page(PAGE_KEYS.len() - 1));
+        assert_eq!(parse(&["settings", "--page"]), Request::Focus);
+        for req in [Request::Focus, Request::Home, Request::Page(0), Request::Page(NET_PAGE)] {
+            assert_eq!(Request::from_wire(req.wire()), Some(req));
+        }
+        assert_eq!(Request::from_wire(usize::MAX), None);
+    }
 
     fn program(name: &str, date: &str) -> ext::App {
         ext::App {
