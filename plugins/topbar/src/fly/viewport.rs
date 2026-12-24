@@ -81,9 +81,9 @@ pub(super) struct StartHeader {
 impl StartHeader {
     pub(super) fn new(room: i32) -> Self {
         if room >= 245 {
-            Self { title_top: 12, title_bottom: 32, search_top: 40, search_bottom: 76, content_top: 86 }
+            Self { title_top: 18, title_bottom: 43, search_top: 54, search_bottom: 94, content_top: 106 }
         } else {
-            Self { title_top: 10, title_bottom: 29, search_top: 35, search_bottom: 69, content_top: 77 }
+            Self { title_top: 14, title_bottom: 38, search_top: 46, search_bottom: 81, content_top: 91 }
         }
     }
 }
@@ -96,10 +96,11 @@ mod tests {
     fn start_title_search_and_content_have_real_space_between_them() {
         for room in [176, 220, 299, 640] {
             let h = StartHeader::new(room);
-            assert!(h.title_top >= 10);
-            assert!(h.title_bottom - h.title_top >= 19);
-            assert!(h.search_top - h.title_bottom >= 6);
-            assert!(h.content_top - h.search_bottom >= 8);
+            assert!(h.title_top >= 14);
+            if room >= 245 { assert!(h.title_top >= 18); }
+            assert!(h.title_bottom - h.title_top >= 24);
+            assert!(h.search_top - h.title_bottom >= 8);
+            assert!(h.content_top - h.search_bottom >= 10);
             assert!(h.search_bottom - h.search_top >= 34);
             assert!(h.content_top + 64 < room);
         }

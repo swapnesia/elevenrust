@@ -147,7 +147,7 @@ pub(super) fn start_store_rect(w: i32) -> RECT {
 pub(super) fn fav_y() -> i32 { start_content_top() + if store_on() { 62 } else { 0 } }
 /// The mod store's row: WinRust's styles show it unless it is switched off, the macOS style only when asked to.
 pub(super) fn store_on() -> bool {
-    if room_h() < 246 { return false; }
+    if room_h() < 280 { return false; }
     if crate::mac() { i18n::style::glass_cfg().store } else { crate::opt(crate::Opt::NoStore) == 0 }
 }
 /// Height of Start's favourites row in the macOS style (0 when it is off, a search is typed, or nothing qualifies).

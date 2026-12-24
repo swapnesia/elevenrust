@@ -748,11 +748,12 @@ pub(super) unsafe fn paint_menu(dc: HDC, k: Kind, w: i32, f_txt: HFONT, f_small:
                     rx -= sc(18);
                 }
                 SelectObject(dc, f_small);
-                if !it.hint.is_empty() {
-                    text(dc, &it.hint, RECT { left: lx, right: rx, ..*rc }, mix(pal().dim, pal().bg, 0.25), DT_RIGHT);
+                let (label, hint) = menu_text_rects(dc, *rc, lx, rx, &it.hint);
+                if let Some(hint) = hint {
+                    text(dc, &it.hint, hint, mix(pal().dim, pal().bg, 0.25), DT_RIGHT);
                 }
                 SelectObject(dc, f_txt);
-                text(dc, &it.label, RECT { left: lx, right: rx - match it.hint.chars().count() { 0 => 0, 1..=2 => sc(20), _ => sc(96) }, ..*rc }, if it.on { pal().accent } else { col }, DT_LEFT);
+                text(dc, &it.label, label, if it.on { pal().accent } else { col }, DT_LEFT);
             }
         });
 }
@@ -926,6 +927,97 @@ fn start_chrome(w: i32) -> [i32; 6] {
 
 #[cfg(test)]
 mod start_chrome_tests {
+    use super::*;
+
+    #[test]
+    fn actual_start_fonts_and_menu_chords_fit_at_100_to_200_percent() {
+        use windows_sys::Win32::Graphics::GdiPlus::{GdiplusShutdown, GdiplusStartup, GdiplusStartupInput, Ok as GDIP_OK};
+        use winrust_common::dwrite::measure_text;
+        unsafe {
+            let (mut token, mut setup): (usize, GdiplusStartupInput) = (0, zeroed());
+            setup.GdiplusVersion = 1;
+            assert_eq!(GdiplusStartup(&mut token, &setup, null_mut()), GDIP_OK);
+            for (dpi, scale) in [(96, 1.0), (120, 1.25), (144, 1.5), (192, 2.0)] {
+                SCALE.set(scale);
+                BAR_ROOM.set(sc(310));
+                BAR_WIDTH.set(sc(496));
+                let w = start_w();
+                let h = sc(132);
+                let (bmp, bits) = crate::mac::dib(null_mut(), sc(w), h);
+                assert!(!bits.is_null());
+                let dc = CreateCompatibleDC(null_mut());
+                assert!(!dc.is_null());
+                let old = SelectObject(dc, bmp);
+                SetBkMode(dc, TRANSPARENT as i32);
+                let (face, glyphs) = (wide(ui_face()), wide(winrust_common::style::icon_face()));
+                let [body, title, small, glyph] = [fly_font(&face, 13, 400), fly_font(&face, 15, 600), fly_font(&face, 12, 400), fly_font(&glyphs, 16, 400)];
+                assert!([body, title, small, glyph].iter().all(|f| !f.is_null()));
+                for room in [179, 310] {
+                    BAR_ROOM.set(sc(room));
+                    let header = start_header();
+                    let title_box = start_title_rect(w);
+                    SelectObject(dc, title);
+                    for label in ["Пуск и поиск", "Start and search"] {
+                        let (label_w, label_h) = measure_text(dc, label, 0, DT_SINGLELINE | DT_NOPREFIX);
+                        assert!(label_w > 0 && label_w < title_box.right - title_box.left, "{dpi}: title width");
+                        assert!(label_h > 0 && label_h <= title_box.bottom - title_box.top, "{dpi}: title height {label_h}");
+                    }
+                    assert!(sc(header.search_top) - title_box.bottom >= sc(8), "{dpi}: title-to-field spacing");
+                    let k = start_keyboard_rect(w);
+                    assert!(k.top > sc(header.search_top) && k.bottom < sc(header.search_bottom));
+                }
+                for (label, hint) in [("Показать рабочий стол", "Win+D"), ("Диспетчер задач", "Ctrl+Shift+Esc"), ("Настройки панели", "")] {
+                    SelectObject(dc, small);
+                    let width = sc(menu_width());
+                    let row = RECT { left: sc(6), top: 0, right: width - sc(6), bottom: sc(menu_row_h()) };
+                    let (lx, rx) = (row.left + sc(14), row.right - sc(14));
+                    let (lr, hr) = menu_text_rects(dc, row, lx, rx, hint);
+                    if let Some(hr) = hr {
+                        assert!(hr.left - lr.right >= sc(11), "{dpi}: columns overlap");
+                        assert!(measure_text(dc, hint, 0, DT_SINGLELINE | DT_NOPREFIX).0 <= hr.right - hr.left);
+                    }
+                    SelectObject(dc, body);
+                    assert!(measure_text(dc, label, 0, DT_SINGLELINE | DT_NOPREFIX).0 <= lr.right - lr.left, "{dpi}: {label}");
+                }
+                BAR_ROOM.set(sc(310));
+                let canvas = RECT { left: 0, top: 0, right: sc(w), bottom: h };
+                fill(dc, canvas, mix(pal().bg, pal().text, 0.12), sc(16));
+                fill(dc, inset(canvas, 1), pal().bg, sc(16));
+                paint_start_heading(dc, w, "", card(), None, [body, title, glyph]);
+                GdiFlush();
+                let k = start_header();
+                let at = (sc(k.search_bottom - 1) * sc(w) + sc(w / 2)) as usize;
+                let ink = pal().accent;
+                let bgr = ((ink & 255) << 16) | (ink & 0xff00) | (ink >> 16 & 255);
+                assert_eq!(*bits.add(at) & 0xff_ffff, bgr, "{dpi}: production accent underline");
+                if let Some(dir) = std::env::var_os("ELEVENRUST_START_TEXTFIT_PROOF") {
+                    let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), (sc(w) * h * 4) as usize);
+                    let mut bitmap = b"BM".to_vec();
+                    bitmap.extend_from_slice(&(54 + pixels.len() as u32).to_le_bytes());
+                    bitmap.extend_from_slice(&[0;4]);
+                    bitmap.extend_from_slice(&54u32.to_le_bytes());
+                    bitmap.extend_from_slice(&40u32.to_le_bytes());
+                    bitmap.extend_from_slice(&sc(w).to_le_bytes());
+                    bitmap.extend_from_slice(&(-h).to_le_bytes());
+                    bitmap.extend_from_slice(&1u16.to_le_bytes());
+                    bitmap.extend_from_slice(&32u16.to_le_bytes());
+                    bitmap.extend_from_slice(&[0;24]);
+                    bitmap.extend_from_slice(pixels);
+                    std::fs::write(std::path::Path::new(&dir).join(format!("ElevenRust-Start-{dpi}dpi.bmp")), bitmap).unwrap();
+                }
+                SelectObject(dc, GetStockObject(SYSTEM_FONT));
+                for f in [body, title, small, glyph] { DeleteObject(f); }
+                SelectObject(dc, old);
+                DeleteObject(bmp);
+                DeleteDC(dc);
+            }
+            BAR_ROOM.set(0);
+            BAR_WIDTH.set(0);
+            SCALE.set(1.0);
+            GdiplusShutdown(token);
+        }
+    }
+
     #[test]
     fn search_field_and_keyboard_fit_the_outline_without_overlap() {
         for w in [240, 330, 480, 640, 900] {
@@ -934,6 +1026,36 @@ mod start_chrome_tests {
             assert_eq!(c[4] - c[3], 32);
         }
     }
+}
+
+fn start_title_rect(w: i32) -> RECT {
+    let h = start_header();
+    r(20, h.title_top, w - 20, h.title_bottom)
+}
+
+unsafe fn paint_start_heading(dc: HDC, w: i32, q: &str, card: u32, over: Option<Act>, [f_txt, f_title, f_glyph]: [HFONT; 3]) {
+    let hot = |a| over == Some(a);
+    let g = |a, rc: RECT, from, to, rad| glow(dc, rc.top * 4096 + rc.left + 1_000_000, hot(a), rc, from, to, rad);
+    let header = start_header();
+    SelectObject(dc, f_title);
+    text(dc, t!("Пуск и поиск", "Start and search", ja: "スタートと検索", zh: "开始和搜索", tw: "開始和搜尋"),
+        start_title_rect(w), pal().text, DT_LEFT | DT_END_ELLIPSIS);
+    let c = start_chrome(w);
+    panel(dc, r(c[0], header.search_top, c[5], header.search_bottom), card, edge(card), sc(7));
+    fill(dc, r(c[0] + 8, header.search_bottom - 2, c[5] - 8, header.search_bottom), pal().accent, sc(2));
+    SelectObject(dc, f_glyph);
+    text(dc, "\u{E721}", r(28, header.search_top, 56, header.search_bottom - 2), pal().accent, DT_CENTER);
+    SelectObject(dc, f_txt);
+    let field = r(c[1], header.search_top, c[2], header.search_bottom - 2);
+    if !ime::paint(dc, q, field) {
+        text(dc, t!("Введите для поиска", "Type to search apps", ja: "アプリを検索", pt: "Digite para pesquisar apps", zh: "输入以搜索应用", es: "Escribe para buscar aplicaciones", de: "Zum Suchen nach Apps tippen", fr: "Saisissez du texte pour rechercher des applications", tr: "Uygulama aramak için yaz", tw: "輸入以搜尋應用程式"), field, pal().dim, DT_LEFT);
+    }
+    let (kr, ka) = (start_keyboard_rect(w), Act::Keyboard);
+    g(ka, kr, card, mix(card, pal().text, 0.1), sc(14));
+    SelectObject(dc, f_glyph);
+    text(dc, "\u{E765}", kr, if hot(ka) { pal().text } else { pal().dim }, DT_CENTER);
+    SelectObject(dc, f_txt);
+
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -945,25 +1067,7 @@ pub(super) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32, f_txt: HFONT
     let g = |a: Act, rc: RECT, from: u32, to: u32, rad: i32| glow(dc, rc.top * 4096 + rc.left + 1_000_000, hot(a), rc, from, to, rad);
     let q = QUERY.with_borrow(|q| q.clone());
 
-    let header = start_header();
-    SelectObject(dc, f_semi);
-    text(dc, t!("Пуск и поиск", "Start and search", ja: "スタートと検索", zh: "开始和搜索", tw: "開始和搜尋"),
-        r(20, header.title_top, w - 20, header.title_bottom), pal().text, DT_LEFT | DT_END_ELLIPSIS);
-    let c = start_chrome(w);
-    panel(dc, r(c[0], header.search_top, c[5], header.search_bottom), card, edge(card), sc(7));
-    fill(dc, r(c[0] + 8, header.search_bottom - 2, c[5] - 8, header.search_bottom), pal().accent, sc(2));
-    SelectObject(dc, f_glyph);
-    text(dc, "\u{E721}", r(28, header.search_top, 56, header.search_bottom - 2), pal().accent, DT_CENTER);
-    SelectObject(dc, f_txt);
-    let field = r(c[1], header.search_top, c[2], header.search_bottom - 2);
-    if !ime::paint(dc, &q, field) {
-        text(dc, t!("Введите для поиска", "Type to search apps", ja: "アプリを検索", pt: "Digite para pesquisar apps", zh: "输入以搜索应用", es: "Escribe para buscar aplicaciones", de: "Zum Suchen nach Apps tippen", fr: "Saisissez du texte pour rechercher des applications", tr: "Uygulama aramak için yaz", tw: "輸入以搜尋應用程式"), field, pal().dim, DT_LEFT);
-    }
-    let (kr, ka) = (start_keyboard_rect(w), Act::Keyboard);
-    g(ka, kr, card, mix(card, pal().text, 0.1), sc(14));
-    SelectObject(dc, f_glyph);
-    text(dc, "\u{E765}", kr, if hot(ka) { pal().text } else { pal().dim }, DT_CENTER);
-    SelectObject(dc, f_txt);
+    paint_start_heading(dc, w, &q, card, over, [f_txt, f_title, f_glyph]);
 
     // Optional mod store banner
     if store_on() {

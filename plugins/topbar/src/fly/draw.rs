@@ -7,6 +7,22 @@ mod mac;
 use mac::*;
 use super::*;
 
+unsafe fn fly_font(face: &[u16], px: i32, weight: i32) -> HFONT {
+    unsafe { CreateFontW(-sc(px), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr()) }
+}
+
+/// Keep the label and the measured shortcut in separate columns. A short key chord must
+/// not displace the whole shortcut column of a long one; a very long localized hint may ellipsize.
+unsafe fn menu_text_rects(dc: HDC, row: RECT, left: i32, right: i32, hint: &str) -> (RECT, Option<RECT>) {
+    if hint.is_empty() { return (RECT { left, right, ..row }, None); }
+    let available = (right - left).max(0);
+    let measured = unsafe { winrust_common::dwrite::measure_text(dc, hint, 0, DT_SINGLELINE | DT_NOPREFIX).0 };
+    let hint_width = (measured + sc(2)).max(0).min(available / 2);
+    if hint_width == 0 { return (RECT { left, right, ..row }, None); }
+    let split = right - hint_width;
+    (RECT { left, right: (split - sc(11)).max(left), ..row }, Some(RECT { left: split, right, ..row }))
+}
+
 /// A raised rounded surface: a hairline edge (a soft shadow on the light style) around `base`.
 pub(super) unsafe fn surface(dc: HDC, rc: RECT, base: u32, rad: i32) {
     let light = style().light();
@@ -121,7 +137,7 @@ pub(super) unsafe fn paint(hw: HWND, k: Kind) {
     SetBkMode(dc, TRANSPARENT as i32);
     let (face, gface) = (wide(ui_face()), wide(winrust_common::style::icon_face()));
     // the island's month alone is drawn larger, its text too (mz() leaves every other panel as it is)
-    let font = |f: &[u16], px: i32, wt: i32| CreateFontW(-sc(if k == Kind::Cal { mz(px) } else { px }), 0, 0, 0, wt, 0, 0, 0, 1, 0, 0, 5, 0, f.as_ptr());
+    let font = |f: &[u16], px: i32, wt: i32| fly_font(f, if k == Kind::Cal { mz(px) } else { px }, wt);
     let (f_txt, f_small, f_glyph, f_title, f_big) = (font(&face, 13, 400), font(&face, 12, 400), font(&gface, 16, 400), font(&face, 15, 600), font(&face, 34, 600));
     let (f_semi, f_head, f_gs, f_label, f_tiny) = (font(&face, 13, 600), font(&face, 18, 700), font(&gface, 11, 400), font(&face, 12, 600), font(&face, 11, 400));
     let of = SelectObject(dc, f_txt);

@@ -425,12 +425,13 @@ pub(super) unsafe fn mac_menu_rows(dc: HDC, rs: &[(RECT, Act)], hot: &dyn Fn(Act
                 rx = xr.left - sc(6);
             }
             SelectObject(dc, f_small);
-            if !it.hint.is_empty() {
-                text(dc, &it.hint, RECT { left: lx, right: rx, ..rc }, if lit { mix(rgb(255, 255, 255), pal().accent, 0.25) } else { pal().dim }, DT_RIGHT);
+            let (label, hint) = menu_text_rects(dc, rc, lx, rx, &it.hint);
+            if let Some(hint) = hint {
+                text(dc, &it.hint, hint, if lit { mix(rgb(255, 255, 255), pal().accent, 0.25) } else { pal().dim }, DT_RIGHT);
             }
             SelectObject(dc, f_txt);
             let col = if it.danger { BAD } else { pal().text };
-            text(dc, &it.label, RECT { left: lx, right: rx - match it.hint.chars().count() { 0 => 0, 1..=2 => sc(20), _ => sc(96) }, ..rc }, ink(col), DT_LEFT);
+            text(dc, &it.label, label, ink(col), DT_LEFT);
         }
     });
 }
