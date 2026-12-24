@@ -5,12 +5,18 @@ Use a local Windows account you control, on a trusted signing machine. The new l
 1. Build the release tool from reviewed source: `cargo build --release --locked -p winrust-sign`. Set `$signer` to the absolute path to that executable. Never substitute a tool from a release asset or untrusted checkout.
 2. **First bootstrap only**: run `$public = .\scripts\sign-elevenrust-release.ps1 -Mode Init -Signer $signer`. This returns only the public key; record it and pin it when building the bootstrap launcher. The default vault is `%LOCALAPPDATA%\ElevenRust\Publisher\publisher-key.dpapi`. Repeating Init is an error; it never replaces an existing key. To display the current public key later, use `-Mode PublicKey`, not Init.
 3. Protect the publisher account. The local secret is DPAPI-encrypted for **CurrentUser**. It is decrypted only in memory and is sent to the reviewed signer over an anonymous pipe, never in process arguments, a plaintext file, an environment variable or build logs. Losing the protected Windows profile can make future releases unverifiable by installed launchers; keep a tested, securely encrypted Windows profile/DPAPI recovery backup. A copy of the blob by itself on another PC is not a recovery strategy. Never commit the vault or put it in an artifact or release directory. Do not use the legacy tool's `keygen` / `sign` commands for this channel.
-4. Build and test the executable. In an empty release staging directory, place the single canonical asset `ElevenRust.exe`. Choose a new numeric tag (for example `v0.8.10`); preview vs. stable is represented separately by the GitHub release flag. The following commands **do not upload or install anything**:
+4. Build and test the executable. For a release that supports applying an update from the launcher, create the canonical asset with the included payload index before signing. It references the files already embedded in the EXE; the installer is not copied or executed a second time. Use the same canonical numeric tag for the index and the signature. Preview vs. stable is represented separately by the GitHub release flag.
+
+~~~powershell
+python scripts/index-elevenrust-payload.py target/release/plugin-launcher.exe payload payload.txt v0.8.15 C:elease-staging0.8.15\ElevenRust.exe
+~~~
+
+The staging directory must already exist and the output file must not exist. Do not append or modify anything after signing. The following commands **do not upload or install anything**:
 
 ~~~powershell
 $release = @{
     Signer = $signer
-    Tag = 'v0.8.10'
+    Tag = 'v0.8.15'
     ReleaseDir = 'C:\release-staging\v0.8.10'
     ExpectedPublicKey = $pinnedPublicKey # independent value from the trusted launcher build
 }
