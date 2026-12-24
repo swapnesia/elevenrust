@@ -940,22 +940,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             i18n::style::broadcast();
         }
     }
-    if (matches!(msg, WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED) || (msg == WM_SETTINGCHANGE && wp == 0)) && i18n::style::refresh_windows_look() {
-        // A saved look can change the bar's shape and opacity too, not just its RGB palette.
-        if BAR.load(Relaxed) != 0 { relook(true); }
+    if BAR.load(Relaxed) == hwnd as isize
+        && (matches!(msg, WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED) || (msg == WM_SETTINGCHANGE && wp == 0))
+        && i18n::style::refresh_windows_look()
+    {
+        // The queued notification updates this bar as well as the other apps, once per effective look.
         i18n::style::broadcast();
-        fly::invalidate();
-        for popup in [SWWND.get(), thumbs::PVWND.get(), TIPWND.get(), TRAYFLY.get()] {
-            if !popup.is_null() && IsWindowVisible(popup) != 0 { InvalidateRect(popup, null(), 0); }
-        }
     }
-    // another program (Settings) changed the look: the bar moves, resizes and repaints at once
     if msg == i18n::style::msg() && BAR.load(Relaxed) == hwnd as isize {
+        // Saved looks can change the bar's geometry and opacity as well as the palette.
         i18n::style::reload();
         reload_icons();
         relook(true);
         second::invalidate();
         fly::invalidate();
+        if !TRAYFLY.get().is_null() && IsWindowVisible(TRAYFLY.get()) != 0 {
+            popups::fly_refresh();
+        }
+        for popup in [SWWND.get(), thumbs::PVWND.get(), TIPWND.get()] {
+            if !popup.is_null() && IsWindowVisible(popup) != 0 { InvalidateRect(popup, null(), 0); }
+        }
     }
     if msg != 0 && msg == SH_MSG.get() {
         if wp == 5 && lp != 0 {
