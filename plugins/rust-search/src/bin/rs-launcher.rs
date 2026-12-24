@@ -101,11 +101,11 @@ fn c_menu_hot() -> Rgb { c_sel() }
 
 // logical pixels; multiplied by the screen scale when used
 const W: i32 = 680;
-const INPUT_H: i32 = 90; // title, entry field and the shared lower gutter
+const INPUT_H: i32 = 65; // entry field and the shared outer gutters
 struct SearchField { left: i32, right: i32, top: i32, bottom: i32, mid: i32, text_left: i32, text_right: i32 }
 fn search_field(scale: f32, width: i32) -> SearchField {
     let p = |n: i32| (n as f32 * scale).round() as i32;
-    SearchField { left: p(14), right: width - p(14), top: p(40), bottom: p(79), mid: p(59),
+    SearchField { left: p(14), right: width - p(14), top: p(14), bottom: p(54), mid: p(34),
         text_left: p(50), text_right: width - p(54) }
 }
 impl SearchField {
@@ -2424,7 +2424,7 @@ unsafe fn draw_shortcuts(dc: HDC, width: i32, top: i32, v: &View) {
         else { t!("Закрыть", "Close", ja: "閉じる", pt: "Fechar", zh: "关闭", es: "Cerrar", de: "Schließen", fr: "Fermer", tr: "Kapat", tw: "關閉", ko: "닫기") });
 }
 
-fn search_title() -> &'static str { winrust_common::t!("Поиск ElevenRust", "ElevenRust Search", ja: "ElevenRust 検索", pt: "Pesquisa ElevenRust", zh: "ElevenRust 搜索", es: "Búsqueda de ElevenRust", de: "ElevenRust-Suche", fr: "Recherche ElevenRust", tr: "ElevenRust Arama", tw: "ElevenRust 搜尋", ko: "ElevenRust 검색") }
+fn search_title() -> &'static str { winrust_common::t!("Поиск", "Search", ja: "検索", pt: "Pesquisa", zh: "搜索", es: "Búsqueda", de: "Suche", fr: "Recherche", tr: "Ara", tw: "搜尋", ko: "검색") }
 
 unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
     let s = v.scale;
@@ -2446,21 +2446,18 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
     slab(field.left, field.top, field.right, field.bottom, 6.0, c_border());
     slab(field.left + p(1), field.top + p(1), field.right - p(1), field.bottom - p(1), 5.0, c_menu_bg());
     slab(field.left + p(4), field.bottom - p(2), field.right - p(4), field.bottom, 0.9, c_accent());
-    // Four panes share a narrow cross. Outer corners are soft; inside corners stay almost square.
-    for (x, y) in [(16,12),(24,12),(16,20),(24,20)] {
-        slab(p(x), p(y), p(x + 7), p(y + 7), 1.5, c_accent());
-    }
     // Stroke the entry icon: a missing icon font must never become a row of tofu squares.
     use windows_sys::Win32::Graphics::GdiPlus::{GdipCreatePen1, GdipDeletePen, GdipDrawEllipse, GdipDrawLine, UnitPixel};
     let mut pen = null_mut();
     if GdipCreatePen1(argb(c_accent()), 1.6 * s, UnitPixel, &mut pen) == 0 {
+        let y = field.mid as f32;
         if v.run {
-            GdipDrawLine(g, pen, 26.0*s, 55.0*s, 31.0*s, 59.0*s);
-            GdipDrawLine(g, pen, 31.0*s, 59.0*s, 26.0*s, 63.0*s);
-            GdipDrawLine(g, pen, 33.0*s, 63.0*s, 38.0*s, 63.0*s);
+            GdipDrawLine(g, pen, 26.0*s, y - 4.0*s, 31.0*s, y);
+            GdipDrawLine(g, pen, 31.0*s, y, 26.0*s, y + 4.0*s);
+            GdipDrawLine(g, pen, 33.0*s, y + 4.0*s, 38.0*s, y + 4.0*s);
         } else {
-            GdipDrawEllipse(g, pen, 25.0*s, 52.0*s, 10.0*s, 10.0*s);
-            GdipDrawLine(g, pen, 33.5*s, 60.5*s, 38.0*s, 65.0*s);
+            GdipDrawEllipse(g, pen, 25.0*s, y - 7.0*s, 10.0*s, 10.0*s);
+            GdipDrawLine(g, pen, 33.5*s, y + 1.5*s, 38.0*s, y + 6.0*s);
         }
         if !v.text.is_empty() && !v.run && !v.renaming && v.purge.is_none() {
             let x = (field.text_right + field.right) as f32 / 2.0;
@@ -2476,16 +2473,12 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32, v: &View) {
         round_rect(g, p(12) as f32, y + row_h / 2.0 - 10.0 * s, 3.0 * s, 20.0 * s, 1.5 * s, c_accent());
     }
     GdipDeleteGraphics(g);
-    let title = if v.renaming { winrust_common::t!("Переименование", "Rename") }
-        else if v.run { winrust_common::t!("Выполнить", "Run", ja: "実行", pt: "Executar", zh: "运行", es: "Ejecutar", de: "Ausführen", fr: "Exécuter", tr: "Çalıştır", tw: "執行", ko: "실행") }
-        else { search_title() };
-    text(dc, v.fonts[F_NAME], c_text(), RECT { left: p(41), top: p(3), right: w - p(16), bottom: p(35) },
-        title, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     let mid = field.mid;
     let area = RECT { left: field.text_left, top: field.top + p(2), right: field.text_right, bottom: field.bottom - p(2) };
     let shown = String::from_utf16_lossy(&v.text);
     if v.text.is_empty() {
-        let hint = if v.run { winrust_common::t!("Программа, папка, документ или сайт", "Type a program, folder, document or website", ja: "プログラム、フォルダー、ドキュメント、Web サイトを入力", pt: "Digite um programa, pasta, documento ou site", zh: "键入程序、文件夹、文档或网站", es: "Escribe un programa, carpeta, documento o sitio web", de: "Programm, Ordner, Dokument oder Website eingeben", fr: "Saisissez le nom d’un programme, dossier, document ou site web", tr: "Program, klasör, belge veya web sitesi yaz", tw: "輸入程式、資料夾、文件或網站", ko: "프로그램, 폴더, 문서 또는 웹사이트 입력") } else { winrust_common::t!("Найти приложение, файл или команду", "Search apps, files and commands", ja: "アプリ、ファイル、コマンドを検索", pt: "Pesquisar aplicativos, arquivos e comandos", zh: "搜索应用、文件和命令", es: "Buscar aplicaciones, archivos y comandos", de: "Apps, Dateien und Befehle suchen", fr: "Rechercher une application, un fichier ou une commande", tr: "Uygulama, dosya ve komut ara", tw: "搜尋應用程式、檔案和命令", ko: "앱, 파일, 명령 검색") };
+        let hint = if v.renaming { winrust_common::t!("Новое имя", "New name", ja: "新しい名前", pt: "Novo nome", zh: "新名称", es: "Nuevo nombre", de: "Neuer Name", fr: "Nouveau nom", tr: "Yeni ad", tw: "新名稱", ko: "새 이름") }
+            else if v.run { winrust_common::t!("Программа, папка, документ или сайт", "Type a program, folder, document or website", ja: "プログラム、フォルダー、ドキュメント、Web サイトを入力", pt: "Digite um programa, pasta, documento ou site", zh: "键入程序、文件夹、文档或网站", es: "Escribe un programa, carpeta, documento o sitio web", de: "Programm, Ordner, Dokument oder Website eingeben", fr: "Saisissez le nom d’un programme, dossier, document ou site web", tr: "Program, klasör, belge veya web sitesi yaz", tw: "輸入程式、資料夾、文件或網站", ko: "프로그램, 폴더, 문서 또는 웹사이트 입력") } else { winrust_common::t!("Найти приложение, файл или команду", "Search apps, files and commands", ja: "アプリ、ファイル、コマンドを検索", pt: "Pesquisar aplicativos, arquivos e comandos", zh: "搜索应用、文件和命令", es: "Buscar aplicaciones, archivos y comandos", de: "Apps, Dateien und Befehle suchen", fr: "Rechercher une application, un fichier ou une commande", tr: "Uygulama, dosya ve komut ara", tw: "搜尋應用程式、檔案和命令", ko: "앱, 파일, 명령 검색") };
         text(dc, v.fonts[F_INPUT], c_dim(), area, hint, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     } else {
         let mut size: SIZE = zeroed();
@@ -2745,8 +2738,8 @@ mod tests {
             let old = SelectObject(dc, bmp);
             draw(dc, W, h, &view);
             GdiFlush();
-            assert_eq!(GetPixel(dc, W / 2, 24), rgb(c_bg()));
-            assert_eq!(GetPixel(dc, W / 2, 60), rgb(c_menu_bg()));
+            assert_eq!(GetPixel(dc, W / 2, 7), rgb(c_bg()));
+            assert_eq!(GetPixel(dc, W - 125, 34), rgb(c_menu_bg()));
             assert_eq!(GetPixel(dc, W / 2, result_row_y(1.0, 0) + 12), rgb(c_sel()));
             assert_eq!(GetPixel(dc, W / 2, result_row_y(1.0, 1) + 12), rgb(c_bg()));
             assert_eq!(GetPixel(dc, W / 2, result_row_y(1.0, 2) + 1), rgb(c_border()));
@@ -2775,7 +2768,7 @@ mod tests {
         for (area, dpi, expected_width, expected_rows) in [
             ([0, 0, 1920, 1032], 1.0, 680, 7),
             ([0, 0, 1366, 696], 1.5, 1020, 6),
-            ([0, 0, 1280, 624], 2.0, 1017, 5),
+            ([0, 0, 1280, 624], 2.0, 1085, 5),
             ([-800, -128, 0, 520], 2.0, 768, 5),
         ] {
             let v = Viewport::fit(area, dpi);
@@ -2839,7 +2832,7 @@ mod tests {
         for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
             let p = |n: i32| (n as f32 * scale).round() as i32;
             let field = search_field(scale, p(W));
-            assert!(field.top > p(30));
+            assert_eq!(field.top, p(14));
             assert!(field.top < field.mid && field.mid < field.bottom);
             assert!(field.bottom < result_row_y(scale, 0));
             assert!(field.text_left > field.left && field.text_right < field.right);
