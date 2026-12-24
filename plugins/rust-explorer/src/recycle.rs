@@ -4,7 +4,7 @@
 #![allow(unsafe_op_in_unsafe_fn)] // Win32 calls throughout, as in main.rs
 use super::{icon_of, menu, name_key, put, size_text, sort_by, ui, w, warn, SORT_ASC, SORT_COL};
 use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, fs, io, path::{Path, PathBuf}, ptr, sync::atomic::{AtomicU8, AtomicUsize, Ordering::Relaxed}};
-use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW, UI::{Controls::*, Input::KeyboardAndMouse::{GetFocus, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT}, Shell::*, WindowsAndMessaging::*}};
+use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW}, UI::{Controls::*, Input::KeyboardAndMouse::{GetFocus, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT}, Shell::*, WindowsAndMessaging::*}};
 use winrust_common::{style::mix, t, tf};
 
 #[derive(Clone)]
@@ -556,15 +556,59 @@ unsafe fn draw(lp: LPARAM) -> LRESULT {
     }
 }
 
+// Every entry point (desktop, search, taskbar and shell aliases) ends up in run().
+const BIN_CLASS: &str = "RxBin";
+const BIN_LOCK: &str = r"Local\ElevenRust.RecycleBin.Ui.v1";
+
+struct BinClaim(HANDLE);
+impl Drop for BinClaim {
+    fn drop(&mut self) { unsafe { CloseHandle(self.0); } }
+}
+
+fn try_claim_bin(name: &[u16]) -> Option<BinClaim> {
+    unsafe {
+        let handle = CreateMutexW(ptr::null(), 0, name.as_ptr());
+        let error = GetLastError();
+        if handle.is_null() { return None; }
+        let claim = BinClaim(handle);
+        (error != ERROR_ALREADY_EXISTS).then_some(claim)
+    }
+}
+
+fn claim_or_focus_bin(lock: &[u16], class: &[u16], timeout: std::time::Duration) -> Option<BinClaim> {
+    let until = std::time::Instant::now() + timeout;
+    loop {
+        unsafe {
+            // Also recognize an already-open window of the previous installer version.
+            let hwnd = FindWindowW(class.as_ptr(), ptr::null());
+            if !hwnd.is_null() && IsWindowVisible(hwnd) != 0 {
+                let mut pid = 0;
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                if pid != 0 { AllowSetForegroundWindow(pid); }
+                if IsIconic(hwnd) != 0 { ShowWindowAsync(hwnd, SW_RESTORE); }
+                let popup = GetLastActivePopup(hwnd);
+                let target = if popup.is_null() || IsWindowVisible(popup) == 0 { hwnd } else { popup };
+                SetForegroundWindow(target);
+                return None;
+            }
+        }
+        if let Some(claim) = try_claim_bin(lock) { return Some(claim); }
+        if std::time::Instant::now() >= until { return None; }
+        std::thread::sleep(std::time::Duration::from_millis(35));
+    }
+}
+
 pub fn run() {
+    let cls = w(BIN_CLASS);
+    let Some(_claim) = claim_or_focus_bin(&w(BIN_LOCK), &cls, std::time::Duration::from_secs(5)) else { return };
     unsafe {
         SORT_COL.store(2, Relaxed); // the header's arrow: newest deletion first
         SORT_ASC.store(false, Relaxed);
         let inst = GetModuleHandleW(ptr::null());
-        let cls = w("RxBin");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, lpszClassName: cls.as_ptr(), hCursor: LoadCursorW(ptr::null_mut(), IDC_ARROW), hIcon: LoadIconW(inst, 1 as _), hbrBackground: CreateSolidBrush(ui::pal().bg), ..std::mem::zeroed() });
         let p = winrust_common::place::centered(ui::sc(1040), ui::sc(640));
         let h = CreateWindowExW(0, cls.as_ptr(), w(title()).as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, ptr::null_mut(), ptr::null_mut(), inst, ptr::null());
+        if h.is_null() { return; }
         ui::dark_title(h);
         winrust_common::icons::apply(h, 1);
         ShowWindow(h, SW_SHOWNORMAL);
@@ -902,6 +946,21 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn recycle_bin_second_invocation_does_not_create_another_owner_during_startup() {
+        let lock = super::w(&format!(r"Local\ElevenRust.RecycleBin.Test.{}", std::process::id()));
+        let absent = super::w("ElevenRust.RecycleBin.Nonexistent.Test.Window");
+        let claim = super::claim_or_focus_bin(&lock, &absent, std::time::Duration::ZERO).expect("initial launch");
+        let contender = {
+            let lock = lock.clone();
+            std::thread::spawn(move || super::claim_or_focus_bin(&lock, &absent, std::time::Duration::from_millis(60)).is_none())
+        };
+        assert!(contender.join().unwrap(), "no new UI while the first launch holds the lock");
+        drop(claim);
+        assert!(super::try_claim_bin(&lock).is_some(), "a closed window releases its claim");
+    }
+
     use std::os::windows::process::CommandExt; // creation_flags: the test exe has no console, so a console child would open a window
 
     fn v2(path: &str) -> Vec<u8> {
