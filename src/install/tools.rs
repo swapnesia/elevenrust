@@ -176,6 +176,16 @@ fn wt_links(remove: bool) {
     }
 }
 
+/// A payload-only upgrade should refresh Default apps too. The RegisteredApplications key and
+/// associations stay untouched; only change an already registered, previously shipped label.
+fn migrate_app_label(registered: &str, capabilities: &str) {
+    if !reg_str(r"HKLM\SOFTWARE\RegisteredApplications", registered).is_some_and(|v| v.eq_ignore_ascii_case(capabilities)) { return; }
+    let key = format!(r"HKLM\{capabilities}");
+    if let Some(new) = reg_str(&key, "ApplicationName").and_then(|old| wintools_links::migrated_label(registered, &old)) {
+        soft(registered, run("reg", &["add", &key, "/v", "ApplicationName", "/t", "REG_SZ", "/d", &new, "/f"]));
+    }
+}
+
 /// The updater swaps embedded executables directly; it does not call each plugin's installer.
 pub(crate) fn sync_installed_brand_links() {
     for (exe, name) in [
@@ -186,7 +196,13 @@ pub(crate) fn sync_installed_brand_links() {
     ] {
         if exe.is_file() { soft(name, standalone_link(&exe, name, false)); }
     }
-    if wt_dir().join("wintools.exe").is_file() { wt_links(false); }
+    if wt_dir().join("wintools.exe").is_file() {
+        wt_links(false);
+        for (_, app, tool, _, _) in WT_TYPES { migrate_app_label(app, &format!(r"SOFTWARE\WinRust\wintools\{tool}\Capabilities")); }
+    }
+    if pv_dir().join("photoview.exe").is_file() {
+        migrate_app_label(PV_APP, r"SOFTWARE\WinRust\PhotoView\Capabilities");
+    }
 }
 
 /// Shortcuts, then Windows' own programs are redirected to ours.

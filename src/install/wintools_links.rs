@@ -27,9 +27,29 @@ pub(crate) fn names(ru: &'static str, en: &'static str) -> Vec<&'static str> {
     names
 }
 
+/// Only replace the old labels the installer shipped, never an owner's custom Windows display name.
+pub(crate) fn migrated_label(registered: &str, old: &str) -> Option<String> {
+    use winrust_common::assoc::{display_app, PV_APP};
+    if registered == PV_APP {
+        return (old == PV_APP).then(|| display_app(PV_APP).to_owned());
+    }
+    let (ru, en, _) = WT_LINKS.iter().copied().find(|(_, en, _)| en.replace("ElevenRust", "WinRust") == registered)?;
+    names(ru, en).into_iter().find(|name| name.replace("ElevenRust", "WinRust") == old).map(str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capability_upgrade_respects_localization_and_user_names() {
+        assert_eq!(migrated_label("WinRust Notepad", "Блокнот WinRust").as_deref(), Some("Блокнот ElevenRust"));
+        assert_eq!(migrated_label("WinRust Player", "WinRust 媒體播放器").as_deref(), Some("ElevenRust 媒體播放器"));
+        assert_eq!(migrated_label("WinRust Photo Viewer", "WinRust Photo Viewer").as_deref(), Some("ElevenRust Photo Viewer"));
+        assert_eq!(migrated_label("WinRust Notepad", "My editor (WinRust)"), None);
+        assert_eq!(migrated_label("WinRust Notepad", "ElevenRust Notepad"), None);
+        assert_eq!(migrated_label("Other", "WinRust Player"), None);
+    }
 
     #[test]
     fn every_language_has_a_known_shortcut_for_each_tool() {

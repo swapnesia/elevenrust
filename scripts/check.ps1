@@ -20,4 +20,9 @@ foreach ($r in $runs) {
     Pop-Location
     if ($c) { Write-Host "check: FAILED in $($r[0])" -ForegroundColor Red; exit 1 }
 }
+if (!$Package -or $Package -eq 'plugin-launcher') {
+    # Real COM .lnk behavior, isolated in a temporary directory (never the installed Start menu).
+    & "$PSScriptRoot\test-wintools-links.ps1"
+    & "$PSScriptRoot\test-branded-links.ps1"
+}
 Write-Host 'check: OK' -ForegroundColor Green
