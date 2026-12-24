@@ -5,7 +5,7 @@
 **A native Windows desktop shell in Rust and Win32.** The taskbar, Start menu, file search and File Explorer use one visual language, while the Windows accent stays the default. Shell replacement is optional.
 
 English · [Русский](README.ru.md)
-[Download preview](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.8-preview.1) · [Interface](#interface) · [Preview and recovery](#preview-and-recovery) · [Source and license](#source-and-license)
+[Download preview](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.9-preview.1) · [Interface](#interface) · [Preview and recovery](#preview-and-recovery) · [Source and license](#source-and-license)
 
 ## What’s inside
 
@@ -30,6 +30,9 @@ These images are **approved design concepts**, not captures of the running Rust 
 
 [Setup, recovery, shortcuts and photo viewer](docs/showcase/setup.png) · [See all six wallpapers](docs/showcase/wallpapers.png)
 
+
+Native 0.8.9 render fixtures, using test inputs rather than capturing a live shell: [Settings](docs/showcase/native-settings-0.8.9.png) · [Taskbar](docs/showcase/native-taskbar-0.8.9.png).
+
 ### Native notification render
 
 ![ElevenRust notification rendered from the native Rust and Win32 code with test data](docs/showcase/native-toast.png)
@@ -38,7 +41,7 @@ Rendered off-screen with test data. This shows the native card, not its placemen
 
 ## Preview and recovery
 
-**[Download ElevenRust Windows x64 Preview 1](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.8-preview.1).** Use a disposable virtual machine with a snapshot. The installer is unsigned; live installation and recovery are not yet verified.
+**[Download ElevenRust 0.8.9 Preview 1 for Windows x64](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.9-preview.1).** Use a disposable virtual machine with a snapshot. The installer is unsigned; live installation and recovery are not yet verified.
 
 - The standalone-apps option does not replace your current shell. The full desktop is a separate choice. Read the exact component plan before confirming.
 - Keep the VM snapshot and your recovery files. **Restore Windows Desktop** is separate from uninstalling all ElevenRust components. After restoration, sign in again and check Start, the taskbar and Explorer; if the result is uncertain, use the snapshot.
