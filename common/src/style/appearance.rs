@@ -11,12 +11,14 @@ pub enum AppearanceMode {
     System,
     Light,
     Dark,
+    /// Preserve the selected preset or its Windows light/dark pair; change only the accent.
+    Theme,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Appearance {
     pub mode: AppearanceMode,
-    /// COLORREF; None follows the current Windows accent.
+    /// COLORREF; None inherits the accent of the current mode or preset.
     pub accent: Option<u32>,
 }
 
@@ -35,9 +37,13 @@ fn argb_to_colorref(argb: u32) -> u32 {
     rgb((argb >> 16) as u8, (argb >> 8) as u8, argb as u8)
 }
 
-fn style_for(mode: AppearanceMode, windows_light: bool) -> Style {
-    if mode == AppearanceMode::Light || (mode == AppearanceMode::System && windows_light) { Style::Win11Light }
-    else { Style::Win11Dark }
+fn style_for(mode: AppearanceMode, windows_light: bool) -> Option<Style> {
+    match mode {
+        AppearanceMode::Theme => None,
+        AppearanceMode::Light => Some(Style::Win11Light),
+        AppearanceMode::Dark => Some(Style::Win11Dark),
+        AppearanceMode::System => Some(if windows_light { Style::Win11Light } else { Style::Win11Dark }),
+    }
 }
 
 impl Appearance {
@@ -51,6 +57,7 @@ impl Appearance {
                     "system" => AppearanceMode::System,
                     "light" => AppearanceMode::Light,
                     "dark" => AppearanceMode::Dark,
+                    "theme" => AppearanceMode::Theme,
                     _ => return None,
                 }),
                 "accent" if accent.is_none() => accent = Some(parse_accent(v)?),
@@ -65,6 +72,7 @@ impl Appearance {
             AppearanceMode::System => "system",
             AppearanceMode::Light => "light",
             AppearanceMode::Dark => "dark",
+            AppearanceMode::Theme => "theme",
         };
         let mut text = format!("mode={mode}\n");
         if let Some(c) = self.accent {
@@ -124,7 +132,7 @@ impl State {
         if self.preview { None } else { self.selected }
     }
     fn fresh_style(self) -> Option<Style> {
-        (!self.legacy && !self.preview && self.selected.is_none()).then(|| style_for(AppearanceMode::System, self.light))
+        if !self.legacy && !self.preview { style_for(AppearanceMode::System, self.light) } else { None }
     }
 }
 
@@ -138,12 +146,27 @@ pub fn appearance() -> Option<Appearance> { state().selected }
 /// The observed Windows accent, or Windows blue if DWM cannot supply one. Does not query DWM as a window repaints.
 pub fn system_accent() -> u32 { state().accent }
 
+/// The editor starts from the live preset; editing just the accent must not replace its surfaces.
+pub fn editor_appearance() -> Appearance {
+    let observed = state();
+    observed.selected.unwrap_or(Appearance {
+        mode: if observed.legacy { AppearanceMode::Theme } else { AppearanceMode::System },
+        accent: None,
+    })
+}
+
 /// Compute the editor's proposed colors without writing anything or changing other WinRust windows.
 pub fn preview_appearance(value: Appearance) -> Pal {
     let observed = state();
-    let mut pal = *super::palette_for(style_for(value.mode, observed.light));
-    pal.accent = value.accent.filter(|&c| c <= 0xFFFFFF).unwrap_or(observed.accent);
-    pal
+    let forced = style_for(value.mode, observed.light);
+    let look = super::windows_looks::active();
+    let style = forced.unwrap_or_else(|| super::inherited_style(look));
+    let mut colors = if forced.is_some() { [u32::MAX; 7] }
+        else { look.map_or_else(super::legacy_colors, |look| look.colors) };
+    // Match the applied resolver exactly, but do not replace the process's applied state.
+    let accent = value.accent.filter(|&c| c <= 0xFFFFFF);
+    colors[4] = resolved_accent(style, colors[4], State { selected: Some(Appearance { accent, ..value }), preview: false, ..observed });
+    super::custom_pal(super::palette_for(style), colors)
 }
 
 pub fn try_set_appearance(value: Appearance) -> io::Result<()> {
@@ -179,13 +202,14 @@ pub(super) fn reload() {
 }
 
 /// Call only from the existing Windows appearance notification path; no new timer or polling.
-pub(super) fn refresh_windows() -> bool {
+pub(super) fn refresh_windows(light: bool) -> bool {
     let mut state = STATE.lock().unwrap();
     let accent = read_system_accent();
-    let light = super::windows_looks::windows_is_light();
     let selected = state.active();
+    let follows_mode = selected.is_some_and(|config| config.mode == AppearanceMode::System)
+        || (selected.is_none_or(|config| config.mode == AppearanceMode::Theme) && state.fresh_style().is_some());
     let changed = !state.preview && ((state.accent != accent && selected.is_none_or(|config| config.accent.is_none()))
-        || (state.light != light && (state.fresh_style().is_some() || selected.is_some_and(|config| config.mode == AppearanceMode::System))));
+        || (state.light != light && follows_mode));
     (state.accent, state.light) = (accent, light);
     changed
 }
@@ -195,12 +219,15 @@ pub(super) fn fresh_style() -> Option<Style> { state().fresh_style() }
 
 pub(super) fn style_override() -> Option<Style> {
     let observed = state();
-    observed.active().map(|p| style_for(p.mode, observed.light))
+    observed.active().and_then(|p| style_for(p.mode, observed.light))
 }
 
 fn resolved_accent(style: Style, palette_accent: u32, observed: State) -> u32 {
     if observed.preview { return palette_accent }
-    if let Some(a) = observed.active() { return a.accent.unwrap_or(observed.accent) }
+    if let Some(a) = observed.active() {
+        if let Some(acc) = a.accent { return acc }
+        if a.mode != AppearanceMode::Theme { return observed.accent }
+    }
     if palette_accent == u32::MAX && matches!(style, Style::Normal | Style::Win11Light | Style::Win11Dark) {
         observed.accent
     } else {
@@ -242,10 +269,10 @@ mod tests {
 
     #[test]
     fn forced_light_and_dark_ignore_system_polarity() {
-        assert_eq!(style_for(AppearanceMode::System, true), Style::Win11Light);
-        assert_eq!(style_for(AppearanceMode::System, false), Style::Win11Dark);
-        assert_eq!(style_for(AppearanceMode::Light, false), Style::Win11Light);
-        assert_eq!(style_for(AppearanceMode::Dark, true), Style::Win11Dark);
+        assert_eq!(style_for(AppearanceMode::System, true), Some(Style::Win11Light));
+        assert_eq!(style_for(AppearanceMode::System, false), Some(Style::Win11Dark));
+        assert_eq!(style_for(AppearanceMode::Light, false), Some(Style::Win11Light));
+        assert_eq!(style_for(AppearanceMode::Dark, true), Some(Style::Win11Dark));
     }
 
     #[test]
@@ -284,7 +311,74 @@ mod tests {
         assert_eq!(s.fresh_style(), Some(Style::Win11Dark));
         assert_eq!(State { legacy: true, ..s }.fresh_style(), None);
         assert_eq!(State { preview: true, ..s }.fresh_style(), None);
-        assert_eq!(State { selected: Some(Appearance::default()), ..s }.fresh_style(), None);
+        assert_eq!(State { selected: Some(Appearance::default()), ..s }.fresh_style(), Some(Style::Win11Dark));
+        assert_eq!(style_for(AppearanceMode::Theme, true), None);
+    }
+
+    #[test]
+    fn named_theme_surfaces_and_accent_use_one_preview_and_apply_cascade() {
+        use std::{fs, process::Command};
+        use super::super::{pal, style, Theme, is_saved_change, msg};
+        const CHILD: &str = "ELEVENRUST_THEME_CASCADE_FIXTURE";
+        if std::env::var_os(CHILD).is_none() {
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            let root = std::env::temp_dir().join(format!("elevenrust-theme-{}-{stamp}", std::process::id()));
+            let shared = root.join("data").join("WinRust");
+            let user = root.join("user").join("WinRust");
+            fs::create_dir_all(&shared).unwrap();
+            fs::create_dir_all(&user).unwrap();
+            fs::write(shared.join("themes.txt"), "Slate\truby\t85\tbg=14283c;text=efe7dc;accent=007d66;\n").unwrap();
+            fs::write(shared.join("windows-looks.txt"), "light=Slate\ndark=Slate\n").unwrap();
+            let result = Command::new(std::env::current_exe().unwrap())
+                .args(["style::appearance::tests::named_theme_surfaces_and_accent_use_one_preview_and_apply_cascade", "--exact", "--nocapture"])
+                .env(CHILD, &root).env("ProgramData", root.join("data")).env("LOCALAPPDATA", root.join("user"))
+                .env_remove("WINRUST_STYLE").output().unwrap();
+            let _ = fs::remove_file(user.join("appearance.txt"));
+            let _ = fs::remove_file(shared.join("themes.txt"));
+            let _ = fs::remove_file(shared.join("windows-looks.txt"));
+            for p in [user, shared, root.join("user"), root.join("data"), root] { let _ = fs::remove_dir(p); }
+            assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+            return;
+        }
+        let root = PathBuf::from(std::env::var_os(CHILD).unwrap());
+        assert!(root.starts_with(std::env::temp_dir()) && root.file_name().is_some_and(|n| n.to_string_lossy().starts_with("elevenrust-theme-")));
+        assert_eq!(std::env::var_os("LOCALAPPDATA").map(PathBuf::from), Some(root.join("user")));
+        let file = root.join("user").join("WinRust").join("appearance.txt");
+        let load = |a: Appearance| {
+            fs::write(&file, a.text().unwrap()).unwrap(); // no broadcast or writes outside the fixture
+            super::super::reload();
+        };
+        let initial = editor_appearance();
+        assert_eq!(initial.mode, AppearanceMode::Theme, "opening the editor must not silently select a different base");
+        assert_eq!(style(), Style::Ruby);
+        let named = (rgb(20, 40, 60), rgb(239, 231, 220), rgb(0, 125, 102));
+        let colors = |p: &Pal| (p.bg, p.text, p.accent);
+        assert_eq!(colors(pal()), named);
+        assert_eq!(colors(&preview_appearance(initial)), named);
+
+        let red = rgb(199, 46, 64);
+        let draft = Appearance { accent: Some(red), ..initial };
+        let overlay = (named.0, named.1, red);
+        assert_eq!(colors(&preview_appearance(draft)), overlay);
+        assert_eq!(colors(pal()), named, "preview must not publish the draft");
+        load(draft);
+        assert_eq!(colors(pal()), overlay, "applying only an accent must keep named surfaces");
+        let captured = Theme::current("Saved with accent");
+        assert_eq!(captured.colors[0], named.0);
+        assert_eq!(captured.colors[4], red);
+        assert_eq!(captured.colors[5], named.1);
+
+        let light = Appearance { mode: AppearanceMode::Light, accent: None };
+        let peek = colors(&preview_appearance(light));
+        assert_ne!(peek.0, named.0, "explicit mode switches surfaces");
+        assert_eq!(peek.2, system_accent());
+        load(light);
+        assert_eq!(colors(pal()), peek);
+        assert_eq!(colors(&preview_appearance(initial)), named, "can return from a forced mode to the selected preset");
+        load(initial);
+        assert_eq!(colors(pal()), named);
+        assert!(is_saved_change(msg(), 0, 0));
+        assert!(!is_saved_change(msg(), 1, 0) && !is_saved_change(msg(), 0, 1));
     }
 
     #[test]

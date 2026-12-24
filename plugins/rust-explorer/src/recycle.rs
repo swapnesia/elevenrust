@@ -610,6 +610,7 @@ pub fn run() {
         let h = CreateWindowExW(0, cls.as_ptr(), w(title()).as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, ptr::null_mut(), ptr::null_mut(), inst, ptr::null());
         if h.is_null() { return; }
         ui::dark_title(h);
+        winrust_common::style::allow_broadcast(h);
         winrust_common::icons::apply(h, 1);
         ShowWindow(h, SW_SHOWNORMAL);
         let mut msg: MSG = std::mem::zeroed();
@@ -807,8 +808,8 @@ unsafe fn hit(h: HWND, lp: LPARAM) -> usize {
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let style_changed = m == winrust_common::style::msg() || (m == WM_SETTINGCHANGE && wp == SPI_SETNONCLIENTMETRICS as usize);
-    let windows_changed = (m == WM_THEMECHANGED || (m == WM_SETTINGCHANGE && wp == 0))
+    let style_changed = winrust_common::style::is_saved_change(m, wp, lp) || (m == WM_SETTINGCHANGE && wp == SPI_SETNONCLIENTMETRICS as usize);
+    let windows_changed = winrust_common::style::is_windows_appearance_change(m, wp)
         && winrust_common::style::refresh_windows_look();
     if style_changed || windows_changed {
         // the topbar switched the WinRust style: new colours and fonts now, like the file manager

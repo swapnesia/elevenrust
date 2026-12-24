@@ -152,6 +152,11 @@ thread_local! {
     static SCROLLED: std::cell::Cell<Option<(usize, i32)>> = const { std::cell::Cell::new(None) };
 }
 
+/// A cached scroll frame contains the previous palette; force a whole frame after any change.
+pub(super) fn invalidate_appearance() {
+    SCROLLED.set(None);
+}
+
 thread_local! {
     /// Program icons of the Apps page by (file, index, size): loaded when a row is first drawn, then kept for the
     /// process (null: the file has no such icon).

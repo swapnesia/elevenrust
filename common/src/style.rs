@@ -9,7 +9,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, PostMessageW, 
 
 mod appearance;
 mod windows_looks;
-pub use appearance::{Appearance, AppearanceMode, appearance, format_accent, parse_accent, preview_appearance, system_accent, try_reset_appearance, try_set_appearance};
+pub use appearance::{Appearance, AppearanceMode, appearance, editor_appearance, format_accent, parse_accent, preview_appearance, system_accent, try_reset_appearance, try_set_appearance};
 pub use windows_looks::{WindowsLooks, following_windows, refresh_windows_look, set_windows_looks, windows_looks};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -376,7 +376,11 @@ fn reload_manual_style() {
 /// The current style. The file is read again at most once a second, so a program that missed the broadcast still follows.
 pub fn style() -> Style {
     if let Some(s) = appearance::style_override() { return s }
-    if let Some(look) = windows_looks::active() { return look.style; }
+    inherited_style(windows_looks::active())
+}
+
+fn inherited_style(look: Option<windows_looks::Look>) -> Style {
+    if let Some(look) = look { return look.style; }
     if let Some(s) = appearance::fresh_style() { return s }
     if CUR.load(Relaxed) == u8::MAX || now_ms().saturating_sub(READ_AT.load(Relaxed)) > 1000 {
         reload_manual_style();
@@ -562,6 +566,27 @@ pub fn msg() -> u32 {
 }
 
 /// Colours of one style, as COLORREF (0x00BBGGRR) like GDI wants them.
+/// A parameterless refresh from another ElevenRust process. This signal carries no configuration
+/// or commands: receivers read their own settings and discard all supplied parameters.
+pub fn is_saved_change(message: u32, wparam: usize, lparam: isize) -> bool {
+    message != 0 && message == msg() && wparam == 0 && lparam == 0
+}
+
+pub fn is_windows_appearance_change(message: u32, wparam: usize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WM_DWMCOLORIZATIONCOLORCHANGED, WM_SETTINGCHANGE, WM_THEMECHANGED};
+    matches!(message, WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED) || (message == WM_SETTINGCHANGE && wparam == 0)
+}
+
+/// Permit just the registered read-only refresh signal if this window is elevated.
+/// Don't widen the filter for native messages or pointer/file-bearing application messages.
+pub fn allow_broadcast(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ChangeWindowMessageFilterEx, MSGFLT_ALLOW};
+    let message = msg();
+    if !hwnd.is_null() && message != 0 {
+        unsafe { ChangeWindowMessageFilterEx(hwnd, message, MSGFLT_ALLOW, std::ptr::null_mut()) };
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Pal {
     pub bg: u32,
@@ -931,9 +956,11 @@ pub fn custom_colors() -> Option<[u32; 7]> {
     if let Some(look) = windows_looks::active() {
         return look.colors.iter().any(|&v| v != u32::MAX).then_some(look.colors);
     }
-    let c = COLORS.get(|t| parse_colors(t.unwrap_or_default()));
+    let c = legacy_colors();
     c.iter().any(|v| *v != u32::MAX).then_some(c)
 }
+
+fn legacy_colors() -> [u32; 7] { COLORS.get(|t| parse_colors(t.unwrap_or_default())) }
 
 /// Sets colour `i` (COLORREF; None = back to the style's own) and tells the other WinRust windows to repaint.
 pub fn try_set_custom_color(i: usize, c: Option<u32>) -> io::Result<()> {
@@ -1011,13 +1038,10 @@ impl Theme {
     }
     /// What is on screen now.
     pub fn current(name: &str) -> Theme {
-        let colors = if appearance::style_override().is_some() {
-            let mut c = [u32::MAX; 7];
-            c[4] = pal().accent;
-            c
-        } else {
-            windows_looks::active().map_or_else(read_colors, |look| look.colors)
-        };
+        let mut colors = custom_colors().unwrap_or([u32::MAX; 7]);
+        if appearance().is_some() {
+            colors[4] = pal().accent;
+        }
         Theme { name: name.into(), style: style(), colors, opacity: bar_opacity() }
     }
     /// Switches every WinRust window to this look.

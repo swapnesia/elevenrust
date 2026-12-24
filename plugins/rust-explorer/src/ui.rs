@@ -227,6 +227,7 @@ pub unsafe fn restyle(h: HWND) {
         }
         1
     }
+    dark_mode(); // native controls must open the new themed handles, not the previous mode
     NEW_W.set(0); // the New button is measured again with the new style's font
     let old_brush = BRUSH.replace(0);
     if old_brush != 0 { DeleteObject(old_brush as HGDIOBJ); }
@@ -247,7 +248,6 @@ pub unsafe fn restyle(h: HWND) {
         DeleteObject(f as HGDIOBJ);
     }
     dark_title(h);
-    dark_mode();
     // the window class was registered with the old background brush (shows while a pane resizes)
     let old = SetClassLongPtrW(h, GCLP_HBRBACKGROUND, CreateSolidBrush(pal().bg) as isize);
     DeleteObject(old as HGDIOBJ);

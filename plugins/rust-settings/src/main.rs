@@ -404,8 +404,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             return 0;
         }
-        if msg == winrust_common::style::msg() {
+        if winrust_common::style::is_saved_change(msg, wp, lp) {
             winrust_common::style::reload(); // the style or UI font changed: repaint in it
+            draw::invalidate_appearance();
             frame(hwnd);
             winrust_common::icons::apply(hwnd, 1);
             sync_ui_font_row(hwnd);
@@ -420,10 +421,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             return 0;
         }
-        if msg == WM_THEMECHANGED || msg == WM_DWMCOLORIZATIONCOLORCHANGED || (msg == WM_SETTINGCHANGE && wp == 0) {
-            // A local System draft may follow Windows even when the applied theme is fixed.
-            winrust_common::style::refresh_windows_look();
-            InvalidateRect(hwnd, null(), 0);
+        if winrust_common::style::is_windows_appearance_change(msg, wp) {
+            if winrust_common::style::refresh_windows_look() {
+                draw::invalidate_appearance();
+                frame(hwnd);
+                sync_ui_font_row(hwnd);
+            } else if appearance_editor::has_draft() {
+                // A System draft may follow Windows even when the applied theme is fixed.
+                draw::invalidate_appearance();
+                InvalidateRect(hwnd, null(), 0);
+            }
         }
         match msg {
             WM_PAINT => {
@@ -700,6 +707,7 @@ fn main() {
         RegisterClassW(&wc);
         let p = winrust_common::place::centered(940 * dpi / 96, 620 * dpi / 96);
         let hwnd = CreateWindowExW(0, class.as_ptr(), wide(t!("Параметры ElevenRust", "ElevenRust Settings", ja: "ElevenRust の設定", pt: "Configurações do ElevenRust", zh: "ElevenRust 设置", es: "Configuración de ElevenRust", de: "ElevenRust-Einstellungen", fr: "Paramètres ElevenRust", tr: "ElevenRust Ayarları", tw: "ElevenRust 設定", ko: "ElevenRust 설정")).as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, null_mut(), null_mut(), inst, null());
+        winrust_common::style::allow_broadcast(hwnd);
         if hwnd.is_null() { return; }
         frame(hwnd);
         winrust_common::icons::apply(hwnd, 1);

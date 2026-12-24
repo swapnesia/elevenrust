@@ -103,11 +103,12 @@ pub(super) fn reload() -> bool {
 
 /// Update the effective saved look on a Windows appearance notification. No settings are written.
 pub fn refresh_windows_look() -> bool {
-    let appearance_changed = super::appearance::refresh_windows();
+    let light = windows_is_light();
+    let appearance_changed = super::appearance::refresh_windows(light);
     let mut state = STATE.lock().unwrap();
     let before = state.active();
     if before.is_none() { return appearance_changed; }
-    state.light = windows_is_light();
+    state.light = light;
     appearance_changed || state.active() != before
 }
 

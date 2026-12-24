@@ -1134,27 +1134,14 @@ unsafe fn apply_style_ink(main: HWND, ink: SearchInk) {
     }
 }
 
-fn windows_appearance_message(m: u32, wp: WPARAM) -> bool {
-    m == WM_THEMECHANGED || m == WM_DWMCOLORIZATIONCOLORCHANGED || (m == WM_SETTINGCHANGE && wp == 0)
-}
-
-unsafe fn allow_saved_appearance_message(h: HWND) {
-    let change = winrust_common::style::msg();
-    if change != 0 {
-        // Only this parameterless repaint signal crosses integrity levels. The receiving window reads
-        // its own saved palette; no sender-provided colours, commands, paths, pointers or files are accepted.
-        ChangeWindowMessageFilterEx(h, change, MSGFLT_ALLOW, null_mut());
-    }
-}
-
 unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if m == winrust_common::style::msg() {
+    if winrust_common::style::is_saved_change(m, wp, lp) {
         winrust_common::style::reload();
         apply_style(h);
         InvalidateRect(h, null(), 0);
         return 0;
     }
-    if windows_appearance_message(m, wp) {
+    if winrust_common::style::is_windows_appearance_change(m, wp) {
         // Ignore message payloads: the same shared source resolves System, explicit mode/accent
         // and the Windows theme pair for both the bar and search.
         let changed = winrust_common::style::refresh_windows_look();
@@ -2692,7 +2679,7 @@ fn main() {
             return;
         }
 
-        allow_saved_appearance_message(main);
+        winrust_common::style::allow_broadcast(main);
         winrust_common::shortcuts::allow_broadcast(main as _);
         SetTimer(main, T_SHORTCUTS, 30_000, None);
         st(|s| s.scale = scale);
@@ -2736,10 +2723,10 @@ mod tests {
     #[test]
     fn windows_appearance_notices_are_distinct_from_work_area_and_input_messages() {
         for (msg, wparam) in [(WM_THEMECHANGED, 0), (WM_DWMCOLORIZATIONCOLORCHANGED, 0xff112233), (WM_SETTINGCHANGE, 0)] {
-            assert!(windows_appearance_message(msg, wparam));
+            assert!(winrust_common::style::is_windows_appearance_change(msg, wparam));
         }
-        assert!(!windows_appearance_message(WM_HOTKEY, 0));
-        assert!(!windows_appearance_message(WM_SETTINGCHANGE, SPI_SETWORKAREA as _));
+        assert!(!winrust_common::style::is_windows_appearance_change(WM_HOTKEY, 0));
+        assert!(!winrust_common::style::is_windows_appearance_change(WM_SETTINGCHANGE, SPI_SETWORKAREA as _));
     }
 
     #[test]

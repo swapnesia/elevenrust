@@ -3,7 +3,7 @@ use super::*;
 use std::cell::Cell;
 use winrust_common::style::{self as st, Appearance, AppearanceMode};
 
-const MODES: [AppearanceMode; 3] = [AppearanceMode::System, AppearanceMode::Light, AppearanceMode::Dark];
+const MODES: [AppearanceMode; 4] = [AppearanceMode::Theme, AppearanceMode::System, AppearanceMode::Light, AppearanceMode::Dark];
 
 thread_local! { static DRAFT: Cell<Option<Appearance>> = const { Cell::new(None) }; }
 
@@ -18,16 +18,27 @@ fn with_accent(current: Appearance, choice: usize, picked: Option<u32>) -> Optio
 
 
 fn current() -> Appearance {
-    DRAFT.get().or_else(st::appearance).unwrap_or_default()
+    DRAFT.get().unwrap_or_else(st::editor_appearance)
 }
 
 fn system_label() -> &'static str {
     t!("Как в Windows", "Follow Windows", ja: "Windows に合わせる", pt: "Seguir o Windows", zh: "跟随 Windows", es: "Seguir a Windows", de: "Wie Windows", fr: "Suivre Windows", tr: "Windows'u izle", tw: "跟隨 Windows", ko: "Windows 설정 따르기")
 }
 
+fn theme_label() -> &'static str {
+    t!("Из выбранной темы", "From selected theme", ja: "選んだテーマに従う", pt: "Do tema selecionado", zh: "跟随所选主题",
+        es: "Del tema seleccionado", de: "Aus dem gewählten Design", fr: "Du thème sélectionné",
+        tr: "Seçili temadan", tw: "跟隨所選主題", ko: "선택한 테마 따르기")
+}
+
+fn inherited_accent_label(mode: AppearanceMode) -> &'static str {
+    if mode == AppearanceMode::Theme { theme_label() } else { system_label() }
+}
+
 fn mode_name(mode: AppearanceMode) -> &'static str {
     match mode {
         AppearanceMode::System => system_label(),
+        AppearanceMode::Theme => theme_label(),
         AppearanceMode::Light => t!("Светлый", "Light", ja: "ライト", pt: "Claro", zh: "浅色", es: "Claro", de: "Hell", fr: "Clair", tr: "Açık", tw: "淺色", ko: "라이트"),
         AppearanceMode::Dark => t!("Тёмный", "Dark", ja: "ダーク", pt: "Escuro", zh: "深色", es: "Oscuro", de: "Dunkel", fr: "Sombre", tr: "Koyu", tw: "深色", ko: "다크"),
     }
@@ -38,10 +49,11 @@ fn mode_value() -> String {
 }
 
 fn accent_value() -> String {
-    if let Some(color) = current().accent {
+    let a = current();
+    if let Some(color) = a.accent {
         st::format_accent(color)
     } else {
-        format!("{} · {}", system_label(), st::format_accent(st::system_accent()))
+        format!("{} · {}", inherited_accent_label(a.mode), st::format_accent(st::preview_appearance(a).accent))
     }
 }
 
@@ -63,7 +75,7 @@ pub(super) fn choices(mode: bool) -> (Vec<String>, Option<usize>) {
     if mode {
         (MODES.map(|m| mode_name(m).into()).into(), MODES.iter().position(|&m| m == current.mode))
     } else {
-        (vec![system_label().into(), t!("Выбрать цвет…", "Choose a color…", ja: "色を選ぶ…", pt: "Escolher cor…", zh: "选择颜色…", es: "Elegir color…", de: "Farbe auswählen …", fr: "Choisir une couleur…", tr: "Renk seç…", tw: "選擇顏色…", ko: "색 선택…").into()], Some(usize::from(current.accent.is_some())))
+        (vec![inherited_accent_label(current.mode).into(), t!("Выбрать цвет…", "Choose a color…", ja: "色を選ぶ…", pt: "Escolher cor…", zh: "选择颜色…", es: "Elegir color…", de: "Farbe auswählen …", fr: "Choisir une couleur…", tr: "Renk seç…", tw: "選擇顏色…", ko: "색 선택…").into()], Some(usize::from(current.accent.is_some())))
     }
 }
 
