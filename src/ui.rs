@@ -1033,6 +1033,7 @@ pub(crate) unsafe fn hit(hwnd: HWND, lp: isize) -> Option<usize> {
 /// Runs `job` off the UI thread; its Ok/Err text becomes the status line and the done page follows. `which` = plugin
 /// index, n = rollback.
 pub(crate) fn start(hwnd: HWND, which: usize, job: impl FnOnce() -> Result<String, String> + Send + 'static) {
+    if DOWNLOAD_BUSY.load(Relaxed) { return; }
     JOB.store(which, Relaxed);
     BUSY.store(true, Relaxed);
     REMOVING_ALL.set(which == PLUGINS.len());
@@ -1593,11 +1594,11 @@ pub(crate) fn lang_changed(hwnd: HWND, written: bool) {
 
 const WM_DOWNLOAD_DONE: u32 = WM_APP + 10;
 pub(crate) const WM_CHECK_RELEASE: u32 = WM_APP + 11;
-const RELEASE_TIMER: usize = 2;
-pub(crate) const RECHECK_MS: u32 = 6 * 60 * 60 * 1000;
+const WM_UPDATE_VERIFIED: u32 = WM_APP + 12;
 static DOWNLOAD_BUSY: AtomicBool = AtomicBool::new(false);
-type DownloadOutcome = Result<Option<update::SavedRelease>, update::DownloadError>;
+type DownloadOutcome = Result<update::InteractiveRelease, update::DownloadError>;
 static DOWNLOAD_OUTCOME: Mutex<Option<DownloadOutcome>> = Mutex::new(None);
+static UPDATE_VERIFIED: Mutex<Option<(String, String)>> = Mutex::new(None);
 thread_local! {
     static RELEASE_LINE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static RELEASE_READY: std::cell::RefCell<Option<update::SavedRelease>> = const { std::cell::RefCell::new(None) };
@@ -1605,18 +1606,22 @@ thread_local! {
 
 pub(crate) unsafe fn watch_releases(hwnd: HWND) {
     PostMessageW(hwnd, WM_CHECK_RELEASE, 0, 0);
-    SetTimer(hwnd, RELEASE_TIMER, RECHECK_MS, None);
+
 }
 
 unsafe fn start_release_download(hwnd: HWND) {
     if BUSY.load(Relaxed) || DOWNLOAD_BUSY.swap(true, Relaxed) { return; }
     RELEASE_READY.replace(None);
-    RELEASE_LINE.replace(t!("Ищем обновление ElevenRust…", "Looking for an ElevenRust update…").into());
+    RELEASE_LINE.replace(t!("Проверяем и применяем подписанное обновление…", "Checking and applying a signed update…").into());
     HOVER.set(None);
     InvalidateRect(hwnd, null(), 0);
     let window = hwnd as isize;
     if let Err(e) = thread::Builder::new().name("elevenrust-download".into()).spawn(move || {
-        *DOWNLOAD_OUTCOME.lock().unwrap() = Some(update::download_release());
+        let result = update::interactive_release(|old, package| {
+            *UPDATE_VERIFIED.lock().unwrap() = Some((old.to_owned(), package.to_owned()));
+            unsafe { PostMessageW(window as HWND, WM_UPDATE_VERIFIED, 0, 0); }
+        });
+        *DOWNLOAD_OUTCOME.lock().unwrap() = Some(result);
         unsafe { PostMessageW(window as HWND, WM_DOWNLOAD_DONE, 0, 0); }
     }) {
         *DOWNLOAD_OUTCOME.lock().unwrap() = Some(Err(update::DownloadError::Failure(e.to_string())));
@@ -1628,17 +1633,23 @@ unsafe fn finish_release_download(hwnd: HWND) {
     let Some(result) = DOWNLOAD_OUTCOME.lock().unwrap().take() else { return };
     DOWNLOAD_BUSY.store(false, Relaxed);
     let status = match result {
-        Ok(Some(saved)) => {
+        Ok(update::InteractiveRelease::Available(saved)) => {
             let version = &saved.version;
             let msg = tf!("Версия {version} скачана и проверена.", "Version {version} is verified and ready.");
             RELEASE_READY.replace(Some(saved));
             msg
         }
-        Ok(None) => t!("Новых подписанных версий нет.", "No newer signed release found.").into(),
+        Ok(update::InteractiveRelease::NoUpdate) => t!("Новых подписанных версий нет.", "No newer signed release found.").into(),
+        Ok(update::InteractiveRelease::Unsupported) => t!("Для этой версии нужно ручное обновление.", "This release needs a manual update.").into(),
+        Ok(update::InteractiveRelease::Current(version)) => tf!("Установленные файлы актуальны: {version}.", "Installed files are current: {version}."),
+        Ok(update::InteractiveRelease::Applied(version)) => {
+            refresh();
+            tf!("Установлено {version}. Уже открытые компоненты обновятся при перезапуске.", "{version} installed. Restart open components to use it.")
+        }
         Err(update::DownloadError::Unconfigured) => t!("В этой сборке не настроена проверка подписи обновлений.", "Update signing is not configured in this build.").into(),
         Err(update::DownloadError::Failure(detail)) => {
             eprintln!("ElevenRust update check: {detail}");
-            t!("Не удалось проверить обновление. Повторить: F5.", "Could not verify the update. Press F5 to retry.").into()
+            t!("Обновление не завершено. F5: повторить.", "Update did not finish. Press F5 to retry.").into()
         }
     };
     RELEASE_LINE.replace(status);
@@ -1711,14 +1722,19 @@ pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         },
         WM_KEYDOWN if wp as u16 == VK_F5 && (lp & (1 << 30)) == 0 && SETTINGS.get().is_none() => start_release_download(hwnd),
         WM_CHECK_RELEASE => start_release_download(hwnd),
-        WM_TIMER if wp == RELEASE_TIMER => start_release_download(hwnd),
+        WM_UPDATE_VERIFIED => {
+            if let Some((installed, package)) = UPDATE_VERIFIED.lock().unwrap().take() {
+                RELEASE_LINE.replace(tf!("Установлено: {installed}\nПроверен пакет: {package}", "Installed: {installed}\nVerified package: {package}"));
+                InvalidateRect(hwnd, null(), 0);
+            }
+        }
         WM_DOWNLOAD_DONE => finish_release_download(hwnd),
         WM_LANG_DONE => lang_changed(hwnd, wp != 0),
         WM_DONE => finished(hwnd),
         WM_TIMER if wp == 1 => {
             InvalidateRect(hwnd, null(), 0); // the progress page's animation
         }
-        WM_CLOSE if BUSY.load(Relaxed) => {} // closing mid-install would leave the system half-changed
+        WM_CLOSE if BUSY.load(Relaxed) || update::AUTO_WRITING.load(Relaxed) => {} // finish a live file transaction first
         WM_DESTROY => {
             LANG_OPEN.with(|o| {
                 if let Some(h) = o.take() {

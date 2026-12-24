@@ -115,6 +115,8 @@ pub(crate) fn checkpoint() -> Result<(), String> {
 
 // Shared by the window and the command line, so both do exactly the same thing.
 pub(crate) fn install_plugin(i: usize) -> Result<String, String> {
+    let _update_guard = update::UpdateLock::acquire().ok_or("another ElevenRust update is running")?;
+    update::refuse_older_setup()?;
     let p = &PLUGINS[i];
     let (inst, uninst) = p.actions.ok_or(t!("установка недоступна", "installation is not available", ja: "インストールは利用できません", pt: "a instalação não está disponível", zh: "安装不可用", es: "la instalación no está disponible", de: "Installation nicht verfügbar", fr: "l’installation n’est pas disponible", tr: "yükleme maalesef mevcut değil", tw: "安裝功能無法使用"))?;
     init().inspect_err(|e| log(&tf!("{}: ОШИБКА {e}", "{}: ERROR {e}", ja: "{}: エラー {e}", pt: "{}: ERRO {e}", zh: "{}：错误 {e}", de: "{}: FEHLER {e}", fr: "{} : ERREUR {e}", tr: "{}: HATA {e}", tw: "{}：錯誤 {e}", p.name)))?; // before anything is written: no user, no install
@@ -154,6 +156,7 @@ pub(crate) fn install_plugin(i: usize) -> Result<String, String> {
 }
 
 pub(crate) fn uninstall_plugin(i: usize) -> Result<String, String> {
+    let _update_guard = update::UpdateLock::acquire().ok_or("another ElevenRust update is running")?;
     let p = &PLUGINS[i];
     let (_, uninst) = p.actions.ok_or(t!("удаление недоступно", "uninstall is not available", ja: "アンインストールは利用できません", pt: "a desinstalação não está disponível", zh: "卸载不可用", es: "la desinstalación no está disponible", de: "Deinstallation nicht verfügbar", fr: "la désinstallation n’est pas disponible", tr: "gerikaldırma'n mümkün değil", tw: "解除安裝功能無法使用"))?;
     WARN.lock().unwrap().clear();
@@ -186,6 +189,7 @@ pub(crate) fn leftovers(name: &str) -> bool {
 }
 
 pub(crate) fn rollback() -> Result<String, String> {
+    let _update_guard = update::UpdateLock::acquire().ok_or("another ElevenRust update is running")?;
     WARN.lock().unwrap().clear();
     init_soft();
     // reverse install order: rust-explorer (which switched Explorer off) goes before topbar, else the session is left with no panel and no shell

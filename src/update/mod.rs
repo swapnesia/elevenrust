@@ -6,6 +6,9 @@
 //! A running exe cannot be overwritten but can be renamed: the old one becomes `<name>.exe.old` (deleted on the next run)
 //! and the new one is used from the program's next start (sign-in, reboot, or when rs-shell restarts it).
 use crate::*;
+mod auto_apply;
+mod bundle;
+mod transaction;
 mod download;
 mod download_win;
 mod engine;
@@ -19,14 +22,15 @@ use manifest::{marker_outdated, sha256_hex, ver};
 const KEY: &str = include_str!("../../elevenrust-update-key.pub");
 // Deliberately independent: trusting a package for interactive use does not authorize automatic installation.
 const LEGACY_KEY: &str = match option_env!("ELEVENRUST_LEGACY_UPDATE_PUBLIC_KEY") { Some(key) => key, None => "" };
+pub(crate) use auto_apply::{AUTO_WRITING, InteractiveRelease, interactive_release};
 pub(crate) use download::{BASE, DownloadError};
 const TASK: &str = "WinRust-update";
 
 /// Process-wide lock so overlapping manual and scheduled runs never race on staging files.
-struct UpdateLock(HANDLE);
+pub(crate) struct UpdateLock(HANDLE);
 
 impl UpdateLock {
-    fn acquire() -> Option<Self> {
+    pub(crate) fn acquire() -> Option<Self> {
         use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
         let name = wide(r"Global\WinRust-AutoUpdate");
         let handle = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
@@ -137,6 +141,7 @@ fn run_self_apply() -> Result<String, String> {
 
 /// Stage 2 invoked synchronously by a freshly swapped `WinRust.exe` so embedded plugins apply right away.
 pub(crate) fn autoupdate_apply() -> Result<String, String> {
+    if !download::usable_key(LEGACY_KEY) { return Err("ElevenRust legacy update channel is not configured".into()); }
     let work = home().join(format!("update-{}", std::process::id()));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
@@ -258,6 +263,15 @@ pub(crate) fn open_release(saved: &SavedRelease, hwnd: HWND) -> Result<(), Strin
     download_win::open_verified(&saved.version, &saved.digest, hwnd).map_err(|e| e.to_string())
 }
 
+/// A launcher may still be the old mapped image after installing a newer package on disk.
+pub(crate) fn refuse_older_setup() -> Result<(), String> {
+    if fs::read_to_string(version_file()).is_ok_and(|v| marker_outdated(current(), &v)) {
+        return Err(t!("На диске уже новая версия. Закройте это окно и откройте ElevenRust из меню «Пуск».",
+            "A newer version is already installed. Close this window and reopen ElevenRust from Start.").into());
+    }
+    Ok(())
+}
+
 /// Shared GUI/CLI update dispatch. The lead package already went through normal setup/UAC,
 /// and a selected refresh may not silently install a component that disappeared.
 pub(crate) fn update_installed_plugin(i: usize) -> Result<String, String> {
@@ -304,9 +318,13 @@ fn refresh_wintools() -> Result<bool, String> {
 
 /// Read one recognized machine-wide integration without shelling out or expanding REG_EXPAND_SZ.
 fn installed_wintools_debugger(app: &str) -> Option<String> {
+    machine_string(&format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{app}"), "Debugger")
+}
+
+fn machine_string(subkey: &str, field: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RegGetValueW, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY};
-    let path = wide(&format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\{app}"));
-    let value = wide("Debugger");
+    let path = wide(subkey);
+    let value = wide(field);
     let mut data = [0u16; 1024];
     let mut size = size_of_val(&data) as u32;
     let result = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, path.as_ptr(), value.as_ptr(),

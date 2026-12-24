@@ -33,6 +33,8 @@ impl VerifiedInstaller {
 
     pub(crate) fn digest(&self) -> String { self.digest.clone() }
 
+    pub(crate) fn bytes(&self) -> &[u8] { &self.bytes }
+
     /// The caller creates a new protected directory. Publish one name only after the complete file is flushed and marked.
     pub(crate) fn save_into(&self, dir: &Path, mark: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<PathBuf> {
         let partial = dir.join("installer.partial");
@@ -80,7 +82,7 @@ fn stable_version(tag: &str) -> Option<Vec<u64>> {
     }
 }
 
-fn x64_pe(data: &[u8]) -> bool {
+pub(super) fn x64_pe(data: &[u8]) -> bool {
     let Some(raw) = data.get(60..64).and_then(|b| <[u8; 4]>::try_from(b).ok()) else { return false };
     let at = u32::from_le_bytes(raw) as usize;
     data.starts_with(b"MZ") && at >= 64 && data.get(at..at.saturating_add(26)).is_some_and(|header| {
@@ -120,6 +122,18 @@ pub(crate) fn latest(
 pub(crate) fn latest_cached(
     current: &str,
     key: &str,
+    fetch: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
+    load_cached: impl FnMut(&str, &str) -> Option<Vec<u8>>,
+) -> Result<Option<VerifiedInstaller>, DownloadError> {
+    latest_cached_for_floor(current, false, key, fetch, load_cached)
+}
+
+/// For an installed desktop, also re-verify the installed tag when it is the latest:
+/// older setup versions may have written the launcher marker without refreshing every component.
+pub(crate) fn latest_cached_for_floor(
+    current: &str,
+    include_equal: bool,
+    key: &str,
     mut fetch: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
     mut load_cached: impl FnMut(&str, &str) -> Option<Vec<u8>>,
 ) -> Result<Option<VerifiedInstaller>, DownloadError> {
@@ -142,7 +156,10 @@ pub(crate) fn latest_cached(
             .map_err(|_| fail("invalid GitHub releases response"))?;
         if entries.len() > PAGE_SIZE { return Err(fail("invalid GitHub releases page size")); }
         for (name, version) in entries.iter().filter_map(candidate) {
-            if version > floor { floor = version; tag = Some(name.to_owned()); }
+            if version > floor || (include_equal && tag.is_none() && version == floor) {
+                floor = version;
+                tag = Some(name.to_owned());
+            }
         }
         if entries.len() < PAGE_SIZE { break; }
     }

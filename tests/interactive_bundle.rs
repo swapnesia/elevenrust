@@ -200,13 +200,69 @@ fn verified_equal_release_repairs_owned_components_without_enabling_others() {
     assert_eq!(fs::read(root.join(&unrelated)).unwrap(), b"not ours");
 
     transaction::recover(root, &work, &allowed).unwrap();
-    transaction::apply(root, &work, &[
-        entry(topbar.clone(), "topbar.exe"),
-        entry(settings.clone(), "rust-settings.exe"),
-    ], &allowed).unwrap();
-    transaction::recover(root, &work, &allowed).unwrap();
+    let own = PathBuf::from("WinRust/WinRust.exe");
+    let version = PathBuf::from("WinRust/version.txt");
+    fs::create_dir(root.join("WinRust")).unwrap();
+    fs::write(root.join(&own), b"v0.8.11 launcher").unwrap();
+    let old_marker = b"v0.8.11";
+    fs::write(root.join(&version), old_marker).unwrap();
+    let owned = |name: &str, relative: &std::path::Path| {
+        if name == "wintools.exe" { return Ok(None); }
+        match fs::read(root.join(relative)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    };
+    let candidates = vec![
+        ("ElevenRust.exe", own.clone()),
+        ("topbar.exe", topbar.clone()),
+        ("rust-settings.exe", settings.clone()),
+        ("wintools.exe", unrelated.clone()),
+        ("purge.exe", not_installed.clone()),
+    ];
+    let allow = [topbar.clone(), settings.clone(), own.clone(), version.clone()];
+    let plan = bundle::plan(&parsed, package.bytes(), package.version(), version.clone(), old_marker, candidates.clone(), owned).unwrap();
+    assert_eq!(plan.iter().map(|(p, _)| p).collect::<Vec<_>>(), [&topbar, &settings, &own, &version]);
+    transaction::apply(root, &work, &plan, &allow).unwrap();
+    assert!(bundle::plan(&parsed, package.bytes(), package.version(), version.clone(), package.version().as_bytes(), candidates, owned).unwrap().is_empty());
+    assert_eq!(fs::read(root.join(version)).unwrap(), TAG.as_bytes());
+    assert_eq!(fs::read(root.join(own)).unwrap(), package.bytes());
+    transaction::recover(root, &work, &allow).unwrap();
     assert_eq!(fs::read(root.join(topbar)).unwrap(), parsed.get("topbar.exe").unwrap());
     assert_eq!(fs::read(root.join(settings)).unwrap(), parsed.get("rust-settings.exe").unwrap());
     assert_eq!(fs::read(root.join(unrelated)).unwrap(), b"not ours");
     assert!(!root.join(not_installed).exists(), "an unselected optional component must remain absent");
+}
+
+#[test]
+fn signed_indexes_reject_overlap_bad_digest_noncanonical_offsets_and_out_of_order_entries() {
+    let a = fake_pe(7);
+    let b = fake_pe(8);
+    let prefix = [fake_pe(0), a.clone(), b.clone()].concat();
+    let ha = sha256_hex(&a);
+    let hb = sha256_hex(&b);
+    let good_a = format!("a.exe\t256\t256\t{ha}\n");
+    let good_b = format!("b.exe\t512\t256\t{hb}\n");
+    let index = |a: &str, b: &str| {
+        let mut data = prefix.clone();
+        let table = format!("elevenrust-payload 1\nversion {TAG}\n{a}{b}");
+        data.extend_from_slice(table.as_bytes());
+        data.extend_from_slice(&(table.len() as u32).to_le_bytes());
+        data.extend_from_slice(b"ELEVENRUSTINDEX1");
+        data
+    };
+    assert!(bundle::parse(&index(&good_a, &good_b), TAG, &["a.exe", "b.exe"]).unwrap().is_some());
+    for bytes in [
+        index(&good_b, &good_a),
+        index(&good_a, &good_a),
+        index(&good_a, &format!("b.exe\t256\t256\t{ha}\n")),
+        index(&good_a, &format!("b.exe\t512\t256\t{ha}\n")),
+        index(&good_a, &format!("b.exe\t0512\t256\t{hb}\n")),
+        index(&good_a, &format!("b.exe\t512\t257\t{hb}\n")),
+    ] {
+        let feed = Feed::signed(bytes);
+        let package = feed.verified(TAG, true).unwrap().unwrap();
+        assert!(bundle::parse(package.bytes(), TAG, &["a.exe", "b.exe"]).is_err());
+    }
 }

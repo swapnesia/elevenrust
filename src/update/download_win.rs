@@ -300,6 +300,12 @@ pub(super) fn clear_cache() -> io::Result<()> {
     Ok(())
 }
 
+/// Hold the validated cross-process cache directory handle while the transaction uses its fixed journal.
+pub(super) fn with_transaction_root<T>(f: impl FnOnce(&Path, &Path) -> Result<T, String>) -> Result<T, String> {
+    let cache = Cache::open(true).map_err(|e| e.to_string())?;
+    f(&cache.root, &cache.path)
+}
+
 pub(super) fn cached_bytes(version: &str, digest: &str) -> Option<Vec<u8>> {
     let slot = Slot::new(version, digest).ok()?;
     let cache = Cache::open(false).ok()?;
