@@ -73,9 +73,12 @@ unsafe fn pick(hwnd:HWND, color:u32) -> Option<u32> {
     (unsafe {ChooseColorW(&mut cc)} != 0).then_some(cc.rgbResult)
 }
 pub(super) unsafe fn activate(hwnd:HWND,id:usize) {
+    unsafe { activate_with(hwnd,id,st::try_set_appearance) }
+}
+unsafe fn activate_with(hwnd:HWND,id:usize,publish:impl FnOnce(Appearance)->std::io::Result<()>) {
     let current=st::editor_appearance();
     let picked=if id==CUSTOM {unsafe{pick(hwnd,st::effective_accent())}} else {None};
-    if let Some(result)=commit(current,id,picked,st::try_set_appearance) {
+    if let Some(result)=commit(current,id,picked,publish) {
         match result {
             Ok(())=> {draw::invalidate_appearance();unsafe{InvalidateRect(hwnd,null(),0);}},
             Err(e)=>note(tf!("Не удалось сохранить оформление: {}","Could not save appearance: {}", ja:"外観を保存できませんでした: {}", pt:"Não foi possível salvar a aparência: {}", zh:"无法保存外观：{}", es:"No se pudo guardar la apariencia: {}", de:"Darstellung konnte nicht gespeichert werden: {}", fr:"Impossible d’enregistrer l’apparence : {}", tr:"Görünüm kaydedilemedi: {}", tw:"無法儲存外觀：{}", ko:"모양을 저장할 수 없습니다: {}", cs:"Vzhled se nepodařilo uložit: {}", e)),
@@ -219,3 +222,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod live_delivery;

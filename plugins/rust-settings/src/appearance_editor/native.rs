@@ -28,9 +28,12 @@ unsafe fn command_id(parent:HWND,wp:WPARAM,lp:LPARAM)->Option<usize> {
     Some(id as usize)
 }
 pub(crate) unsafe fn command(parent:HWND,wp:WPARAM,lp:LPARAM)->bool {
+    unsafe{dispatch(parent,wp,lp,|w,id|activate(w,id))}
+}
+pub(super) unsafe fn dispatch(parent:HWND,wp:WPARAM,lp:LPARAM,run:impl FnOnce(HWND,usize))->bool {
     let Some(id)=(unsafe{command_id(parent,wp,lp)}) else {return false};
     gallery::set_appearance_focus(id);
-    unsafe{activate(parent,id);}
+    run(parent,id);
     true
 }
 
