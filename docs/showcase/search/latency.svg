@@ -1,15 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="398" viewBox="0 0 1040 398" font-family="Segoe UI, Arial, sans-serif" fill="#effafa"><title>Repeated filename query, median latency in microseconds</title><rect width="1040" height="398" rx="16" fill="#10252c"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="398" viewBox="0 0 1040 398" font-family="Segoe UI, Arial, sans-serif" fill="#effafa"><title>Repeated filename query, median latency in ms</title><rect width="1040" height="398" rx="16" fill="#10252c"/>
 <text x="38" y="52" font-size="31" fill="#eef9fa" font-weight="600" text-anchor="start">Find 64 PDFs among 8,192 files</text>
 <text x="1000" y="50" font-size="19" fill="#b0c9cf" font-weight="400" text-anchor="end">Median time · Lower is better</text>
 <text x="38" y="110" font-size="21" fill="#eef9fa" font-weight="600" text-anchor="start">Windows · Win32</text>
 <rect x="258" y="93" width="592" height="20" rx="4" fill="#213941"/><rect x="258" y="93" width="592.000" height="20" rx="3" fill="#7194a7"/>
-<text x="1000" y="110" font-size="23" fill="#ffffff" font-weight="600" text-anchor="end">3,334.3 µs</text>
+<text x="1000" y="110" font-size="23" fill="#ffffff" font-weight="600" text-anchor="end">3.3343 ms</text>
 <text x="38" y="168" font-size="21" fill="#eef9fa" font-weight="600" text-anchor="start">WinRust 0.8.9</text>
 <rect x="258" y="151" width="592" height="20" rx="4" fill="#213941"/><rect x="258" y="151" width="120.342" height="20" rx="3" fill="#a499ed"/>
-<text x="1000" y="168" font-size="23" fill="#ffffff" font-weight="600" text-anchor="end">677.8 µs</text>
+<text x="1000" y="168" font-size="23" fill="#ffffff" font-weight="600" text-anchor="end">0.6778 ms</text>
 <text x="38" y="226" font-size="21" fill="#eef9fa" font-weight="600" text-anchor="start">ElevenRust 0.8.24</text>
 <rect x="258" y="209" width="592" height="20" rx="4" fill="#213941"/><rect x="258" y="209" width="2.077" height="20" rx="3" fill="#60e2ce"/>
-<text x="1000" y="226" font-size="23" fill="#60e2ce" font-weight="600" text-anchor="end">11.7 µs</text>
+<text x="1000" y="226" font-size="23" fill="#60e2ce" font-weight="600" text-anchor="end">0.0117 ms</text>
 <path d="M38 264H1002" stroke="#36515b"/>
 <text x="38" y="325" font-size="37" fill="#60e2ce" font-weight="600" text-anchor="start">99.65% less time</text>
 <text x="38" y="363" font-size="20" fill="#bfd5db" font-weight="400" text-anchor="start">than Windows folder enumeration</text>

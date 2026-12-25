@@ -8,10 +8,10 @@ One directory contained 8,192 empty files. The query **\*.pdf** matched 64. Both
 
 Each binary rotates three lanes over 36 rounds, discards five warmups and checks all 64 paths after every timed call. Windows returns paths with the same synthetic prefix. Each engine contributes 31 samples per lane. The chart pools both Windows lanes (62 samples). The repeated lane uses client 7. The fresh lane changes client ID to avoid a page hit while keeping the index warm. WinRust has no client page cache in this path.
 
-| Median in µs | Windows enumeration | WinRust | ElevenRust |
+| Median in ms | Windows enumeration | WinRust | ElevenRust |
 | --- | ---: | ---: | ---: |
-| Repeated request | 3,334.3 | 677.8 | 11.7 |
-| New client | n/a | 1,115.4 | 449.5 |
+| Repeated request | 3.3343 | 0.6778 | 0.0117 |
+| New client | n/a | 1.1154 | 0.4495 |
 
 Time saved equals 100 × (1 − ElevenRust median / baseline median). This single-machine microbenchmark excludes service startup, index maintenance, transport and UI. Scheduling noise is visible in the two WinRust lanes, which use the same code. It cannot predict whole-system speed.
 

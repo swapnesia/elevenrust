@@ -2,7 +2,7 @@
 
 **A native Rust desktop for Windows 11.** Start with a single app or replace the taskbar, Start menu and desktop together. Keep your existing Windows installation.
 
-**[Download ElevenRust.exe · Windows x64](https://github.com/swapnesia/elevenrust/releases/latest/download/ElevenRust.exe)**　 [Release notes](https://github.com/swapnesia/elevenrust/releases/latest)　 [What changes](#what-changes-in-windows)　 [Benchmarks](#search-performance)　 [Setup and recovery](#setup-and-recovery)
+**[Download ElevenRust.exe · Windows x64](https://github.com/swapnesia/elevenrust/releases/latest/download/ElevenRust.exe)**　 [Release notes](https://github.com/swapnesia/elevenrust/releases/latest)　 [What changes](#what-changes-in-windows)　 [Benchmarks](#performance)　 [Setup and recovery](#setup-and-recovery)
 
 [![Task Manager and File Explorer in the dark teal theme over Stillwater](docs/showcase/desktop.png)](docs/showcase/desktop.png)
 
@@ -55,15 +55,42 @@ Choose components in the installer. The desktop replacement is experimental. Som
 
 **Optional cleanup tools** are separate from the desktop. **Turn off the junk** changes policies and services. **Remove apps** can permanently remove bundled apps for all users and from the Windows image. Restoring the desktop does not reverse that removal.
 
-## Search performance
+## Performance
+
+### App launch and RAM
+
+ElevenRust 0.8.24 and WinRust 0.8.9 ran on the same Windows 11 PC. Each app launched seven times after a warmup. **Read across each row** to compare medians. Bars use a separate scale per row. Percentages show the change from WinRust.
+
+![Median launch time in ms. Explorer took 129.68 ms in ElevenRust and 136.12 ms in WinRust. Notepad and Media Player took longer in ElevenRust.](docs/showcase/benchmarks/launch.svg)
+
+**File Explorer** took 4.7% less time to respond and **Calculator** took 20.8% less. **Media Player** took 178.81 ms versus 39.12 ms. A responsive window can still be loading content.
+
+**Start menu** uses a separate test inside an already running taskbar with five preloaded apps. Both builds took about 2,000 ms on the non-interactive desktop. This shared delay may come from the test environment. The 0.6% difference does not establish which feels faster on a live desktop.
+
+![Private RAM per process. Explorer used about 5.9 MiB in both builds. Calculator, Notepad and Media Player used about 15 MiB each in ElevenRust versus 5 MiB in WinRust.](docs/showcase/benchmarks/memory.svg)
+
+Memory is private resident RAM one second after the window responds. Start shares the taskbar process. These figures cannot establish total desktop RAM savings.
+
+### Windows comparison
+
+The **Open file** dialog was available in all three implementations. The other stock apps and Start were replaced or redirected on this PC. Their Windows results remain unmeasured.
+
+| Open file · 64 files | Windows 11 common dialog | WinRust | ElevenRust | ElevenRust vs Windows |
+| --- | ---: | ---: | ---: | ---: |
+| Time to respond | 346.82 ms | 32.07 ms | 34.78 ms | 90.0% less time |
+| Private RAM including host | 10.09 MiB | 3.91 MiB | 3.82 MiB | 62.2% less RAM |
+
+[How we measured each window and Start](docs/showcase/benchmarks/README.md) · [Raw launch and RAM samples](docs/showcase/benchmarks/timings.json) · [Start samples](docs/showcase/benchmarks/start.json)
+
+### Filename search
 
 How long does it take to find the same 64 PDFs again? ElevenRust 0.8.24 can reuse a ranked filename page when the client, query and index are unchanged.
 
-![Repeated query median time on Windows 11. Win32 directory enumeration took 3334.3 microseconds, WinRust 677.8 and ElevenRust 11.7.](docs/showcase/search/latency.svg)
+![Repeated query median time on Windows 11. Win32 directory enumeration took 3.3343 ms, WinRust 0.6778 and ElevenRust 0.0117.](docs/showcase/search/latency.svg)
 
 **Scope matters.** Windows enumerated a local NTFS folder with the Win32 API. Both Rust engines used prebuilt in-memory indexes. Windows Search was disabled. These figures measure a repeated filename query only, excluding index construction, IPC and drawing the window.
 
-With a **new client** on each query, the median was **449.5 µs** for ElevenRust and **1,115.4 µs** for WinRust. The cache benefit depends on repeating a query before the index changes. [Method, raw samples and reproduction steps](docs/showcase/search/README.md)
+With a **new client** on each query, the median was **0.4495 ms** for ElevenRust and **1.1154 ms** for WinRust. The cache benefit depends on repeating a query before the index changes. [Method, raw samples and reproduction steps](docs/showcase/search/README.md)
 
 ## Setup and recovery
 
