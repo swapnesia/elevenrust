@@ -27,7 +27,7 @@ These images are **approved design concepts**, not captures of the running Rust 
 | **Task Manager** | **Storage analysis** |
 | [![Task Manager concept with process rows and resource usage](docs/showcase/task-manager.png)](docs/showcase/task-manager.png) | [![Storage analysis concept with space estimates and exclusions](docs/showcase/storage.png)](docs/showcase/storage.png) |
 
-[Setup, recovery, shortcuts and photo viewer](docs/showcase/setup.png) · [See all six wallpapers](docs/showcase/wallpapers.png)
+[Setup, recovery, shortcuts and photo viewer](docs/showcase/setup.png) · [See all six wallpapers](docs/showcase/wallpapers-4k.jpg)
 
 
 Native 0.8.9 render fixtures, using test inputs rather than capturing a live shell: [Settings](docs/showcase/native-settings-0.8.9.png) · [Taskbar](docs/showcase/native-taskbar-0.8.9.png).
