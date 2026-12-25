@@ -57,9 +57,13 @@ pub(super) fn init_controls(h:HWND, edit:HWND, result:HWND) {
     unsafe {windows_sys::Win32::UI::Shell::SetWindowSubclass(edit,Some(empty_readout),0x4345,0);}
     send(item(HISTORY), LB_SETITEMHEIGHT, 0, px(ROW) as isize);
     ctl(h,"BUTTON",mode_name(Mode::Standard),WS_TABSTOP | BS_OWNERDRAW as u32,0,MODE_PICKER);
-    for id in std::iter::once(MODE_PICKER).chain(KEY0..KEY0+BASE.len()+MEMORY.len()).chain(EXTRA0..EXTRA0+12) {
-        unsafe {windows_sys::Win32::UI::Shell::SetWindowSubclass(item(id),Some(hover_hook),0x4341,0);}
+    for id in std::iter::once(MODE_PICKER).chain(KEY0..KEY0+BASE.len()+MEMORY.len()) {
+        watch_hover(item(id));
     }
+}
+
+pub(super) fn watch_hover(button: HWND) {
+    unsafe { windows_sys::Win32::UI::Shell::SetWindowSubclass(button, Some(hover_hook), 0x4341, 0); }
 }
 
 // An empty reading is a theme-contrasted zero, without inserting a character
@@ -127,49 +131,6 @@ fn geometry_for(cx:i32,cy:i32,mode:Mode,px:impl Fn(i32)->i32)->Geometry {
     let list=rect(ledger.left,ledger.top+px(32),width(ledger),ledger.bottom-ledger.top-px(32));
     let bottom=if wide{cy-margin}else{ledger.top-gutter};
     Geometry {mode:pick,expression,field,bases,keys:rect(margin,start,work,bottom-start),ledger,list,wide}
-}
-
-#[cfg(test)]
-mod geometry_tests {
-    use super::*;
-
-    #[test]
-    fn responsive_workspaces_keep_the_readout_and_history_accessible_across_dpi() {
-        for dpi in [96,120,144,192] {
-            let scale=|v| v*dpi/96;
-            for width in [334,384,619,620,688,880,1280] {
-                for mode in [Mode::Standard,Mode::Scientific,Mode::Programmer,Mode::Converter] {
-                    let min_height=match mode {Mode::Converter=>275,Mode::Programmer=>483,_=>416};
-                    for height in [min_height,514,515,640,900] {
-                        let (cx,cy)=(scale(width),scale(height));
-                        let g=geometry_for(cx,cy,mode,scale);
-                        let inside=|r:R| r.left>=0 && r.top>=0 && r.right<=cx && r.bottom<=cy &&
-                            r.right>=r.left && r.bottom>=r.top;
-                        assert!(inside(g.mode) && inside(g.expression) && inside(g.field) && inside(g.bases));
-                        assert!(g.mode.right<=g.expression.left && g.mode.bottom<=g.field.top);
-                        assert!(g.field.bottom<=g.keys.top && g.bases.bottom<=g.keys.top);
-                        assert_eq!(g.wide,width>=620);
-                        if mode==Mode::Converter {
-                            // The three combo fields and converted result replace the keypad and history.
-                            assert!(g.field.right-g.field.left>=scale(width-34));
-                            assert!(g.keys.top+scale(149)<=cy);
-                        } else {
-                            assert!(inside(g.keys) && inside(g.ledger) && inside(g.list));
-                            assert!(g.keys.right-g.keys.left>=scale(280));
-                            assert!(g.keys.bottom-g.keys.top>=scale(190));
-                            assert!(g.list.top>=g.ledger.top && g.list.bottom<=g.ledger.bottom);
-                            assert!(g.list.right-g.list.left>=scale(160) && g.list.bottom-g.list.top>=scale(32));
-                            if g.wide {assert!(g.keys.right<g.ledger.left);}
-                            else {
-                                assert!(g.keys.bottom<g.ledger.top);
-                                assert_eq!((g.list.bottom-g.list.top)%scale(ROW),0);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 pub(super) fn layout(h:HWND) {
@@ -324,4 +285,47 @@ pub(super) fn show_mode_menu(h:HWND) {unsafe{
 pub(super) fn measure(m:&mut MEASUREITEMSTRUCT)->bool{
     if m.CtlType!=ODT_LISTBOX||m.CtlID as usize!=HISTORY{return false}
     m.itemHeight=px(ROW) as u32;true
+}
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+
+    #[test]
+    fn responsive_workspaces_keep_the_readout_and_history_accessible_across_dpi() {
+        for dpi in [96,120,144,192] {
+            let scale=|v| v*dpi/96;
+            for width in [334,384,619,620,688,880,1280] {
+                for mode in [Mode::Standard,Mode::Scientific,Mode::Programmer,Mode::Converter] {
+                    let min_height=match mode {Mode::Converter=>275,Mode::Programmer=>483,_=>416};
+                    for height in [min_height,514,515,640,900] {
+                        let (cx,cy)=(scale(width),scale(height));
+                        let g=geometry_for(cx,cy,mode,scale);
+                        let inside=|r:R| r.left>=0 && r.top>=0 && r.right<=cx && r.bottom<=cy &&
+                            r.right>=r.left && r.bottom>=r.top;
+                        assert!(inside(g.mode) && inside(g.expression) && inside(g.field) && inside(g.bases));
+                        assert!(g.mode.right<=g.expression.left && g.mode.bottom<=g.field.top);
+                        assert!(g.field.bottom<=g.keys.top && g.bases.bottom<=g.keys.top);
+                        assert_eq!(g.wide,width>=620);
+                        if mode==Mode::Converter {
+                            // The three combo fields and converted result replace the keypad and history.
+                            assert!(g.field.right-g.field.left>=scale(width-34));
+                            assert!(g.keys.top+scale(149)<=cy);
+                        } else {
+                            assert!(inside(g.keys) && inside(g.ledger) && inside(g.list));
+                            assert!(g.keys.right-g.keys.left>=scale(280));
+                            assert!(g.keys.bottom-g.keys.top>=scale(190));
+                            assert!(g.list.top>=g.ledger.top && g.list.bottom<=g.ledger.bottom);
+                            assert!(g.list.right-g.list.left>=scale(160) && g.list.bottom-g.list.top>=scale(32));
+                            if g.wide {assert!(g.keys.right<g.ledger.left);}
+                            else {
+                                assert!(g.keys.bottom<g.ledger.top);
+                                assert_eq!((g.list.bottom-g.list.top)%scale(ROW),0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

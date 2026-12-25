@@ -377,9 +377,19 @@ fn set_mode(h: HWND, mode: Mode) {
         visible(KEY0 + i, keys);
     }
     let labels: &[&str] = if mode == Mode::Programmer { &PROG } else { &SCI };
-    for (i, label) in labels.iter().enumerate() {
-        set_text(item(EXTRA0 + i), view::key_label(label));
-        visible(EXTRA0 + i, mode == Mode::Scientific || mode == Mode::Programmer);
+    let advanced = matches!(mode, Mode::Scientific | Mode::Programmer);
+    if advanced || !item(EXTRA0).is_null() {
+        for (i, label) in labels.iter().enumerate() {
+            let id = EXTRA0 + i;
+            let key = item(id);
+            if key.is_null() && advanced {
+                let btn = ctl(h, "BUTTON", view::key_label(label), WS_TABSTOP | BS_OWNERDRAW as u32, 0, id);
+                view::watch_hover(btn);
+            } else if !key.is_null() {
+                if advanced { set_text(key, view::key_label(label)); }
+                visible(id, advanced);
+            }
+        }
     }
     visible(HISTORY, keys && LINES.with_borrow(|l| !l.is_empty()));
     set_text(item(view::MODE_PICKER), view::mode_name(mode));
@@ -449,9 +459,6 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             send(b, WM_SETFONT, font("Consolas", 11) as usize, 1);
             for (i, k) in BASE.iter().chain(&MEMORY).enumerate() {
                 ctl(h, "BUTTON", view::key_label(k), WS_TABSTOP | BS_OWNERDRAW as u32, 0, KEY0 + i);
-            }
-            for i in 0..12 {
-                ctl(h, "BUTTON", "", WS_TABSTOP | BS_OWNERDRAW as u32, 0, EXTRA0 + i);
             }
             let cat = ctl(h, "COMBOBOX", "", WS_TABSTOP | CBS_DROPDOWNLIST as u32, 0, CAT);
             for (name, _) in categories() {
@@ -563,6 +570,15 @@ mod tests {
     #[ignore = "requires a Windows GUI session"]
     fn compact_window_keeps_keypad_and_history_functional() {
         let h = window("elevenrust-calc-layout-test", "Calculator", 600, 500, proc, MAIN, 0);
+        set_mode(h, Mode::Standard);
+        assert!(item(EXTRA0).is_null());
+        set_mode(h, Mode::Scientific);
+        let first = item(EXTRA0);
+        assert!(!first.is_null());
+        assert_eq!(text(first), view::key_label(SCI[0]));
+        set_mode(h, Mode::Programmer);
+        assert_eq!(item(EXTRA0), first);
+        assert_eq!(text(first), view::key_label(PROG[0]));
         set_mode(h, Mode::Scientific);
         crate::theme::attach(h);
         let (width,height)=crate::theme::fixture::dimensions(400,500);

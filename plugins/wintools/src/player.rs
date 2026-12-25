@@ -386,7 +386,35 @@ fn geom() -> Geom {
     GEOM.with_borrow(|g| *g)
 }
 
+type MFPCreateMediaPlayerFn = unsafe extern "system" fn(
+    windows::core::PCWSTR,
+    windows::core::BOOL,
+    MFP_CREATION_OPTIONS,
+    *mut std::ffi::c_void,
+    windows::Win32::Foundation::HWND,
+    *mut *mut std::ffi::c_void,
+) -> windows::core::HRESULT;
+
+/// Media Foundation's player is missing on WinPE and Server Core without the feature. The exe does not import mfplay.dll
+/// at all: MFPCreateMediaPlayer is resolved on first use, so every other tool in wintools starts without it.
+fn mfplay_create() -> Option<MFPCreateMediaPlayerFn> {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    // Keep the system DLL loaded for the lifetime of the function pointer and all COM objects.
+    static FN: std::sync::OnceLock<Option<MFPCreateMediaPlayerFn>> = std::sync::OnceLock::new();
+    *FN.get_or_init(|| unsafe {
+        let h = LoadLibraryExW(w("mfplay.dll").as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if h.is_null() {
+            return None;
+        }
+        let p = GetProcAddress(h, c"MFPCreateMediaPlayer".as_ptr() as *const u8)?;
+        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, MFPCreateMediaPlayerFn>(p))
+    })
+}
+
 fn open(h: HWND, p: PathBuf) {
+    let Some(create) = mfplay_create() else {
+        return info(h, t!("Недоступен компонент Media Foundation (mfplay.dll)", "Media Foundation (mfplay.dll) is unavailable"));
+    };
     let Ok(p) = std::path::absolute(&p) else { return };
     if let Some(old) = PLAYER.take() {
         unsafe {
@@ -394,9 +422,10 @@ fn open(h: HWND, p: PathBuf) {
         }
     }
     let url = w(&p.display().to_string());
-    let mut new = None;
-    let r = unsafe { MFPCreateMediaPlayer(PCWSTR(url.as_ptr()), true, MFP_OPTION_NONE, None, Some(windows::Win32::Foundation::HWND(SCREEN_HWND.get() as *mut std::ffi::c_void)), Some(&mut new)) };
-    if let Err(e) = r {
+    let mut raw = std::ptr::null_mut();
+    let r = unsafe { create(PCWSTR(url.as_ptr()), true.into(), MFP_OPTION_NONE, std::ptr::null_mut(), windows::Win32::Foundation::HWND(SCREEN_HWND.get() as *mut std::ffi::c_void), &mut raw) };
+    let new: Option<IMFPMediaPlayer> = (!raw.is_null()).then(|| unsafe { windows::core::Interface::from_raw(raw) });
+    if let Err(e) = r.ok() {
         SCREEN.with_borrow_mut(|s| *s = ScreenKind::Empty);
         if SCREEN_HWND.get() != 0 {
             unsafe { InvalidateRect(SCREEN_HWND.get() as HWND, std::ptr::null(), 0) };
@@ -450,7 +479,7 @@ fn set_list(files: Vec<PathBuf>) {
 
 fn read_text(p: &Path) -> Option<String> {
     let small = std::fs::metadata(p).is_ok_and(|m| m.len() < 4 << 20);
-    small.then(|| std::fs::read(p).ok()).flatten().and_then(|b| crate::notepad::decode(&b)).map(|d| d.0)
+    small.then(|| std::fs::read(p).ok()).flatten().and_then(|b| crate::notepad::decode(&b).map(|d| d.0.into_owned()))
 }
 
 fn load_subs(h: HWND, p: &Path) {
@@ -1407,6 +1436,23 @@ pub fn run(path: Option<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires Windows Media Foundation"]
+    fn lazy_player_can_create_and_shutdown_without_media() {
+        use windows::Win32::System::Com::CoUninitialize;
+        let create = mfplay_create().expect("MFPlay installed");
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+            let mut raw = std::ptr::null_mut();
+            create(PCWSTR::null(), false.into(), MFP_OPTION_NONE, std::ptr::null_mut(), Default::default(), &mut raw).ok().unwrap();
+            assert!(!raw.is_null());
+            let player: IMFPMediaPlayer = windows::core::Interface::from_raw(raw);
+            player.Shutdown().unwrap();
+            drop(player);
+            CoUninitialize();
+        }
+    }
 
     #[test]
     fn reads_subrip() {

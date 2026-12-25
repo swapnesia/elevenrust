@@ -56,17 +56,18 @@ fn string_to_ansi(s: &str) -> Option<Vec<u8>> {
 }
 
 /// None = not a text file.
-pub fn decode(b: &[u8]) -> Option<(String, Enc)> {
+pub fn decode(b: &[u8]) -> Option<(std::borrow::Cow<'_, str>, Enc)> {
+    use std::borrow::Cow::{Borrowed, Owned};
     let utf16 = |b: &[u8], f: fn([u8; 2]) -> u16| {
         b.len().is_multiple_of(2).then(|| String::from_utf16(&b.chunks(2).map(|c| f([c[0], c[1]])).collect::<Vec<_>>()).ok()).flatten()
     };
     let r = match b {
-        [0xEF, 0xBB, 0xBF, rest @ ..] => (String::from_utf8(rest.to_vec()).ok()?, Enc::Utf8Bom),
-        [0xFF, 0xFE, rest @ ..] => (utf16(rest, u16::from_le_bytes)?, Enc::Utf16Le),
-        [0xFE, 0xFF, rest @ ..] => (utf16(rest, u16::from_be_bytes)?, Enc::Utf16Be),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => (Borrowed(std::str::from_utf8(rest).ok()?), Enc::Utf8Bom),
+        [0xFF, 0xFE, rest @ ..] => (Owned(utf16(rest, u16::from_le_bytes)?), Enc::Utf16Le),
+        [0xFE, 0xFF, rest @ ..] => (Owned(utf16(rest, u16::from_be_bytes)?), Enc::Utf16Be),
         _ => match std::str::from_utf8(b) {
-            Ok(s) => (s.to_string(), Enc::Utf8),
-            Err(_) => (ansi_to_string(b), Enc::Ansi),
+            Ok(s) => (Borrowed(s), Enc::Utf8),
+            Err(_) => (Owned(ansi_to_string(b)), Enc::Ansi),
         },
     };
     (!r.0.contains('\0')).then_some(r)
@@ -1017,6 +1018,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn utf8_text_reuses_the_disk_snapshot() {
+        for prefix in ["", "\u{feff}"] {
+            let bytes = format!("{prefix}Hello 🌐").into_bytes();
+            let (text, _) = decode(&bytes).unwrap();
+            assert_eq!(text.as_ptr(), bytes[prefix.len()..].as_ptr());
+        }
+    }
+
+    #[test]
     fn painting_a_tab_does_not_copy_its_file_snapshot() {
         let d = Doc { edit: 0, tab: 0, path: None, enc: Enc::Utf8, lf: false, disk: Some(vec![42; 1 << 20].into()) };
         let snapshot = d.clone();
@@ -1027,7 +1037,7 @@ mod tests {
     fn every_encoding_survives_a_round_trip() {
         for e in [Enc::Utf8, Enc::Utf8Bom, Enc::Utf16Le, Enc::Utf16Be] {
             let b = encode("a\r\nб", e).unwrap();
-            assert_eq!(decode(&b), Some(("a\r\nб".to_string(), e)));
+            assert_eq!(decode(&b), Some(("a\r\nб".into(), e)));
         }
         assert_eq!(decode(&[0x4d, 0x5a, 0, 0]), None);
     }

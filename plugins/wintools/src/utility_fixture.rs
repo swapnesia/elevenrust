@@ -48,7 +48,7 @@ pub(crate) fn capture(h: HWND, check: impl FnOnce(i32,i32,&[u8])) {
         let mut bi:BITMAPINFO=std::mem::zeroed();
         bi.bmiHeader.biSize=size_of::<BITMAPINFOHEADER>() as u32;
         bi.bmiHeader.biWidth=cx;
-        bi.bmiHeader.biHeight=-cy;
+        bi.bmiHeader.biHeight = -cy;
         bi.bmiHeader.biPlanes=1;
         bi.bmiHeader.biBitCount=32;
         let mut bits=null_mut();

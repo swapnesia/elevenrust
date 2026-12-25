@@ -65,6 +65,7 @@ pub fn decode(path: &str, bg: [u8; 3]) -> Result<Img> {
         let mut bgra = vec![0u8; w as usize * h as usize * 4];
         src.CopyPixels(std::ptr::null(), w * 4, &mut bgra)?;
         for p in bgra.as_chunks_mut::<4>().0 {
+            if p[3] == 255 { continue; } // Opaque pixels already contain the final colour.
             let inv = 255 - p[3] as u32; // premultiplied: result = colour + bg * (1 - alpha)
             for c in 0..3 {
                 p[c] = (p[c] as u32 + bg[c] as u32 * inv / 255).min(255) as u8;

@@ -95,13 +95,13 @@ pub fn load(folders: &[KnownFolder]) -> Vec<PathBuf> {
 /// Fills a missing Quick access list from Windows Explorer's own pinned folders (#1109): Explorer's
 /// pins first, in Explorer's order, then the built-in folders not among them. Runs only while there
 /// is no list file yet, so a list the user already has (and every later edit) stays untouched.
-pub fn import_explorer_once(folders: &[KnownFolder]) {
+pub fn import_explorer_once() {
     let Ok(file) = file() else { return; };
     if file.exists() { return; }
-    let _ = import_explorer(&file, folders);
+    let _ = import_explorer(&file);
 }
 
-fn import_explorer(file: &Path, folders: &[KnownFolder]) -> io::Result<()> {
+fn import_explorer(file: &Path) -> io::Result<()> {
     // Another window may have started at the same time; only one of us writes the first list.
     let _guard = EditLock::acquire()?;
     if file.exists() { return Ok(()); }
@@ -112,8 +112,9 @@ fn import_explorer(file: &Path, folders: &[KnownFolder]) -> io::Result<()> {
         if !paths.iter().any(|p| same_path(p, &path)) { paths.push(path); }
     }
     if paths.is_empty() { return Ok(()); } // nothing pinned in Explorer: keep the usual defaults
-    for folder in folders {
-        if !paths.iter().any(|p| same_path(p, &folder.path)) { paths.push(folder.path.clone()); }
+    // Resolve user folders only when there are imported pins to merge.
+    for folder in known_folders() {
+        if !paths.iter().any(|p| same_path(p, &folder.path)) { paths.push(folder.path); }
     }
     write_list(file, &paths)
 }
