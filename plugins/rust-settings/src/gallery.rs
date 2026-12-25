@@ -250,7 +250,7 @@ pub(super) unsafe fn activate(hwnd: HWND, target: Target) {
         Target::Back => { unsafe { input::go_home(hwnd) }; return }
         Target::Appearance(i) => { unsafe {appearance_editor::activate(hwnd, i)}; return; }
         Target::MatchTheme => {
-            if let Err(e) = toggle_matching() { input::note(tf!("Не удалось изменить привязку обоев: {e}", "Could not change wallpaper matching: {e}")); }
+            if let Err(e) = toggle_matching() { input::note(wallpaper_copy::save_error(&e)); }
             return;
         }
         Target::Browse => Cmd::Wallpaper,
@@ -630,6 +630,78 @@ mod tests {
         assert!(confirmed_apply(state, ASSETS, &dir, || Ok(()),
             |_| Err(io::ErrorKind::PermissionDenied.into()), |_| panic!("readback after rejected SPI")).is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn wallpaper_follow_click_and_keyboard_save_off_in_an_isolated_profile() {
+        const INPUT: &str = "ELEVENRUST_WALLPAPER_SWITCH_FIXTURE_INPUT";
+        const TEST: &str = "gallery::tests::wallpaper_follow_click_and_keyboard_save_off_in_an_isolated_profile";
+        if let Ok(input) = std::env::var(INPUT) {
+            let base = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()).canonicalize().unwrap();
+            let profile = base.parent().unwrap();
+            assert_eq!(fs::read_to_string(profile.join("fixture-marker")).unwrap(), TEST);
+            for var in ["APPDATA","ProgramData"] {
+                let path = PathBuf::from(std::env::var_os(var).unwrap()).canonicalize().unwrap();
+                assert_ne!(path,base);
+                assert_eq!(path.parent(),Some(profile));
+            }
+            assert_eq!(matches_theme(),Some(true));
+            let mut pgs=pages();
+            pgs[PERSONAL_PAGE].rows = vec![Row::Switch(wallpaper_copy::current().toggle.into(), matches_theme, Op::WallpaperColors)];
+            pgs[PERSONAL_PAGE].rows.extend(rows());
+            APP.with_borrow_mut(|a| *a=App { home:false, page:PERSONAL_PAGE, dpi:96, pages:pgs, ..App::default() });
+            unsafe {
+                // Hidden test window: no settings application, user desktop or wallpaper worker.
+                let h=CreateWindowExW(0,wide("STATIC").as_ptr(),null(),WS_POPUP,0,0,820,640,
+                    null_mut(),null_mut(),GetModuleHandleW(null()),null());
+                assert!(!h.is_null());
+                APP.with_borrow(|a| set_frame(a,820,640,0));
+                match input.as_str() {
+                    "mouse" => {
+                        let (x,y)=(740,ROWS_TOP+ROW_H/2);
+                        assert!(matches!(input::click(x,y,820),Some(Act::Do(Op::WallpaperColors))));
+                        handlers::on_lbuttondown(h,((y as isize)<<16)|x as isize);
+                    }
+                    "keyboard" => {
+                        FOCUS.set(Some(Target::Appearance(11)));
+                        assert!(key(h,VK_TAB));
+                        assert_eq!(FOCUS.get(),Some(Target::MatchTheme));
+                        assert!(key(h,VK_SPACE));
+                    }
+                    _ => panic!("unknown fixture input"),
+                }
+                DestroyWindow(h);
+            }
+            assert_eq!(matches_theme(),Some(false));
+            assert!(!theme_wallpaper::preference());
+            let dir=base.join("ElevenRust").join("ThemeWallpapers");
+            assert_eq!(fs::read_to_string(dir.join("match-theme-v1.txt")).unwrap(),"off");
+            assert_eq!(fs::read_dir(dir).unwrap().count(),1,"no background or receipt created");
+            return;
+        }
+        for input in ["mouse","keyboard"] {
+            let profile=fixture();
+            let local=profile.join("Local");
+            let roaming=profile.join("Roaming");
+            let data=profile.join("Data");
+            fs::create_dir(&profile).unwrap();
+            for path in [&local,&roaming,&data] { fs::create_dir(path).unwrap(); }
+            let marker=profile.join("fixture-marker");
+            fs::write(&marker,TEST).unwrap();
+            let result=std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact",TEST,"--nocapture","--test-threads=1"])
+                .env(INPUT,input).env("LOCALAPPDATA",&local).env("APPDATA",&roaming).env("ProgramData",&data)
+                .output().unwrap();
+            assert!(result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
+                "{input}: {}
+{}",String::from_utf8_lossy(&result.stdout),String::from_utf8_lossy(&result.stderr));
+            let product=local.join("ElevenRust");
+            let dir=product.join("ThemeWallpapers");
+            fs::remove_file(dir.join("match-theme-v1.txt")).unwrap();
+            for path in [&dir,&product,&local,&roaming,&data] { fs::remove_dir(path).unwrap(); }
+            fs::remove_file(marker).unwrap();
+            fs::remove_dir(profile).unwrap();
+        }
     }
 
     fn fixture() -> PathBuf {

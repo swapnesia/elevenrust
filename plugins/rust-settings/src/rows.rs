@@ -3,6 +3,9 @@
 
 use super::*;
 
+#[path = "rows/wallpaper_copy.rs"]
+pub(crate) mod wallpaper_copy;
+
 /// Lit bars (1..=4) for a WLAN signal quality (0..=100).
 pub(super) fn bars(q: u32) -> u32 {
     match q {
@@ -454,11 +457,14 @@ pub(super) fn pages() -> Vec<Page> {
     .collect()
 }
 
+fn wallpaper_follow_rows(copy: &wallpaper_copy::WallpaperCopy) -> [Row; 2] {
+    [Row::Header(copy.section.into()), Row::Switch(copy.toggle.into(), gallery::matches_theme, Op::WallpaperColors)]
+}
+
 fn personalization_rows() -> Vec<Row> {
     let head = |s: &str| Row::Header(s.into());
     let mut rows = appearance_editor::rows();
-    rows.push(head(t!("Фон рабочего стола", "Desktop background", ja: "デスクトップの背景", pt: "Plano de fundo", zh: "桌面背景", es: "Fondo de escritorio", de: "Desktophintergrund", fr: "Arrière-plan du bureau", tr: "Masaüstü arka planı", tw: "桌面背景", ko: "바탕 화면 배경")));
-    rows.push(Row::Switch(t!("Цвет встроенных обоев по теме", "Theme colors for built-in wallpapers", ja: "内蔵壁紙をテーマの色に合わせる", pt: "Cores do tema nos papéis de parede incluídos", zh: "内置壁纸使用主题颜色", es: "Colores del tema en los fondos incluidos", de: "Designfarben für integrierte Hintergründe", fr: "Couleurs du thème pour les fonds intégrés", tr: "Yerleşik duvar kâğıdında tema renkleri", tw: "內建桌布使用主題色彩", ko: "기본 배경 화면에 테마 색상 사용", cs: "Barvy motivu pro vestavěné tapety").into(), gallery::matches_theme, Op::WallpaperColors));
+    rows.extend(wallpaper_follow_rows(&wallpaper_copy::current()));
     rows.extend(gallery::rows());
     rows.extend(look::bar_rows());
     rows.extend([

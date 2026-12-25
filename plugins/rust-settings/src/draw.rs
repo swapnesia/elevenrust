@@ -72,6 +72,14 @@ pub(super) unsafe fn text_width(dc: HDC, font: isize, s: &str) -> i32 {
     }
 }
 
+/// Leave the switch and a gap beside the label and both lines of visible help.
+pub(super) fn wallpaper_follow_text_boxes(r: RECT, dpi: i32) -> [RECT; 3] {
+    let p = |n: i32| n * dpi.max(1) / 96;
+    let right = (r.right - p(54)).max(r.left);
+    let line = |a,b| RECT { top:r.top + p(a), bottom:(r.top + p(b)).min(r.bottom), right, ..r };
+    [line(0,20),line(20,36),line(36,ROW_H)]
+}
+
 /// Left and right edge of the content column (device px): at most `COL_MAX` wide, centred in the space beside the sidebar.
 pub(super) fn col(cw: i32, dpi: i32) -> (i32, i32) {
     let p = |v: i32| v * dpi / 96;
@@ -432,9 +440,18 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         text(mem, body, label, inner, t.fg, DT_LEFT);
                         switch(i, inner, r, Some(is_on(sys::dword(HKEY_CURRENT_USER, key, name), *on_when, *default)));
                     }
-                    Row::Switch(label, value, _) => {
+                    Row::Switch(label, value, op) => {
                         let v = value();
-                        text(mem, body, label, inner, if v.is_some() { t.fg } else { t.dim }, DT_LEFT);
+                        let ink = if v.is_some() { t.fg } else { t.dim };
+                        if matches!(op, Op::WallpaperColors) {
+                            let copy = wallpaper_copy::current();
+                            let [title, first, second] = wallpaper_follow_text_boxes(inner, a.dpi);
+                            text(mem, body, label, title, ink, DT_LEFT);
+                            text(mem, small, copy.help[0], first, t.dim, DT_LEFT);
+                            text(mem, small, copy.help[1], second, t.dim, DT_LEFT);
+                        } else {
+                            text(mem, body, label, inner, ink, DT_LEFT);
+                        }
                         switch(i, inner, r, v);
                     }
                     Row::Info(label, value) => {
