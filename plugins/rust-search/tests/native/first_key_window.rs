@@ -40,7 +40,12 @@ fn compact_taskbar_first_input() {
     assert_eq!(profile.parent(), Some(std::env::temp_dir().as_path()));
     assert!(profile.file_name().unwrap().to_string_lossy().starts_with("elevenrust-search-test-"));
     assert_eq!(PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()), profile.join("local"));
-    unsafe { run_fixture() };
+    let pinned = profile.join("\u{043f}\u{0430}\u{0440}\u{0430}-fixture.txt");
+    fs::write(&pinned, "test").unwrap();
+    let pins = profile.join("roaming").join("WinRust");
+    fs::create_dir_all(&pins).unwrap();
+    fs::write(pins.join("search-pins.txt"), pinned.to_string_lossy().as_bytes()).unwrap();
+    unsafe { run_fixture(&pinned.to_string_lossy()) };
 }
 
 unsafe fn pump_until(mut condition: impl FnMut() -> bool, reason: &str) {
@@ -57,7 +62,7 @@ unsafe fn pump_until(mut condition: impl FnMut() -> bool, reason: &str) {
     }
 }
 
-unsafe fn run_fixture() {
+unsafe fn run_fixture(pinned: &str) {
     let name = wide(&format!("ElevenRustTest-{}", std::process::id()));
     let desktop = CreateDesktopW(name.as_ptr(), null(), null(), 0, 0x1ff, null());
     assert_ne!(desktop, 0, "cannot create private desktop: {}", GetLastError());
@@ -96,7 +101,11 @@ unsafe fn run_fixture() {
         assert_eq!(st(|s| String::from_utf16_lossy(&s.text)), word, "rapid query input lost");
         pump_until(|| st(|s| !s.searching), "receive final query");
         assert!(IsWindowVisible(hwnd) != 0 && st(|s| s.ta > 0.0));
-        if word == "2+2" {
+        if word == "settings" {
+            assert!(st(|s| s.results.iter().any(|r| quick::split(r).is_some_and(|v| v.3.starts_with("run:ms-settings:")))), "settings destination missing");
+        } else if word == "\u{043f}\u{0430}\u{0440}\u{0430}" {
+            assert!(st(|s| s.results.iter().any(|r| r == pinned)), "Cyrillic fixture file missing");
+        } else if word == "2+2" {
             assert!(st(|s| s.results.iter().any(|r| quick::split(r).is_some_and(|r| r.0 == "= 4"))), "current calculator result not delivered");
         }
         assert_ne!(PostMessageW(hwnd, WM_HOTKEY, 1, (MOD_ALT | MOD_NOREPEAT) as isize | ((VK_SPACE as isize) << 16)), 0);
