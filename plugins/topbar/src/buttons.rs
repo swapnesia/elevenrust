@@ -295,7 +295,7 @@ pub(super) fn refresh_status() {
             // The empty-tray check below misses this when some icons already reached the bar.
             announce();
         }
-        if n % 4 == 1 {
+        if n % 2 == 0 {
             if !system_switcher() && opt(Opt::NoToasts) == 0 { notif::poll(); }
             else { notif::forget(); } // never replay history when the shell/quiet settings change
         }

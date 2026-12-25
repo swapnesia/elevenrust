@@ -86,7 +86,7 @@ enum Act {
     NoteRequest, // only a deliberate click can present the Windows consent dialog
     NoteNative, // Windows' own history (Win+N), no notification read permission required
     NoteOwned, // the optional ElevenRust tools' local notification history
-    NoteTest, // run the same local sender as real ElevenRust messages, with fixed harmless content
+    NoteTest, // preview our renderer without requiring the optional tools package
     App(usize), // index into the filtered list
     PinItem(usize), // top-level Pinned Start App or Pinned Group index
     PinGroupBackdrop, // dimmed area behind an open Pinned Group card
@@ -1678,6 +1678,11 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
         Act::NoteNative => {
             close();
             if system_switcher() { keys(&[VK_LWIN, b'N' as u16]); }
+        }
+        Act::NoteTest if !system_switcher() => {
+            close();
+            let bar = BAR.load(Relaxed) as HWND;
+            if !bar.is_null() { owned_toast::deliver(bar, &[notif::example()]); }
         }
         Act::NoteOwned | Act::NoteTest => {
             if let Some(exe) = notecenter::own_tool() {

@@ -11,7 +11,7 @@ pub struct Note {
     pub id: u32,
     pub app: String,
     pub text: String,
-    own: bool,
+    sender: String,
     created: i64,
 }
 
@@ -84,13 +84,25 @@ fn note(n: &UserNotification) -> windows::core::Result<Note> {
     let parts: Vec<String> = texts.into_iter().flatten().filter_map(|t| t.Text().ok().map(|s| s.to_string())).collect();
     let info = n.AppInfo().ok();
     let app = info.as_ref().and_then(|a| a.DisplayInfo().ok()).and_then(|d| d.DisplayName().ok()).map(|s| s.to_string()).unwrap_or_default();
-    let own = info.as_ref().and_then(|a| a.AppUserModelId().ok()).is_some_and(|id| own_sender(&id.to_string()));
-    Ok(Note { id: n.Id()?, app, text: one_line(&parts), own, created: n.CreationTime().map_or(0, |t| t.UniversalTime) })
+    let sender = info.and_then(|a| a.AppUserModelId().ok()).map(|s| s.to_string()).unwrap_or_default();
+    let app = if app.trim().is_empty() { sender.clone() } else { app };
+    Ok(Note { id: n.Id()?, app, text: one_line(&parts), sender, created: n.CreationTime().map_or(0, |t| t.UniversalTime) })
 }
 
-fn own_sender(id: &str) -> bool {
-    // Never trust display names and never replay a system/security sender as an ElevenRust banner.
-    ["ElevenRust.notify", "WinRust.notify"].iter().any(|own| id.eq_ignore_ascii_case(own))
+// Windows keeps ownership of system and security messages. No sender is inferred from display text.
+fn app_sender(id: &str) -> bool {
+    let id = id.trim().to_ascii_lowercase();
+    if id == "elevenrust.notify" || id == "winrust.notify" { return true }
+    !id.is_empty() && !id.contains(['\u{0}', '\\', '/']) &&
+        !["windows.", "microsoft.windows.", "microsoft.windowsdefender", "microsoft.sechealthui",
+          "microsoft.security", "microsoft.defender", "microsoft.immersivecontrolpanel",
+          "microsoftwindows.client.", "elevenrust", "winrust"].iter().any(|prefix| id.starts_with(prefix))
+}
+
+fn banners_enabled(id: &str) -> bool {
+    if !app_sender(id) { return false }
+    let key = format!(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\{id}");
+    ["Enabled", "ShowBanner"].iter().all(|name| winrust_common::reg::get_dword(&key, name) != Some(0))
 }
 
 fn read() -> windows::core::Result<Snapshot> {
@@ -161,7 +173,8 @@ pub fn refresh() {
 
 /// Notifications that came since the last look, for the bar's pop-up.
 pub static FRESH: Mutex<Vec<Note>> = Mutex::new(Vec::new());
-static SEEN: Mutex<Option<Vec<u32>>> = Mutex::new(None);
+type Seen = Option<std::collections::HashSet<(u32, i64)>>;
+static SEEN: Mutex<Seen> = Mutex::new(None);
 
 pub fn forget() {
     *SEEN.lock().unwrap() = None;
@@ -169,13 +182,12 @@ pub fn forget() {
 }
 
 /// What is new in `now`; the first look only remembers.
-fn fresh(seen: &mut Option<Vec<u32>>, now: &[Note]) -> Vec<Note> {
-    let old = seen.replace(now.iter().map(|n| n.id).collect());
-    old.map(|o| now.iter().filter(|n| !o.contains(&n.id)).cloned().collect()).unwrap_or_default()
+fn fresh(seen: &mut Seen, now: &[Note]) -> Vec<Note> {
+    let old = seen.replace(now.iter().map(|n| (n.id, n.created)).collect());
+    old.map(|o| now.iter().filter(|n| !o.contains(&(n.id, n.created))).cloned().collect()).unwrap_or_default()
 }
 
-/// Looks for new notifications and tells the bar; nothing pops up over a game, a presentation or in quiet hours.
-// shortcut: asked every 4 s; Windows gives its own event only to packaged apps
+/// Polling also works in the unpackaged desktop shell. Recheck focus on the UI thread before display.
 pub fn poll() {
     if BUSY.swap(true, Relaxed) {
         return;
@@ -185,10 +197,11 @@ pub fn poll() {
         let _serial = SERIAL.lock().unwrap();
         let snapshot = fetch();
         if snapshot.access == Access::Allowed {
-            let new: Vec<_> = fresh(&mut SEEN.lock().unwrap(), &snapshot.entries).into_iter().filter(|n| n.own).collect();
-            if !new.is_empty() && accepts_banner() {
+            let arrivals = fresh(&mut SEEN.lock().unwrap(), &snapshot.entries);
+            let new: Vec<_> = arrivals.into_iter().filter(|n| !n.app.trim().is_empty() && banners_enabled(&n.sender)).take(ROWS).collect();
+            if !new.is_empty() {
                 let mut fresh = FRESH.lock().unwrap();
-                fresh.extend(new.into_iter().take(ROWS));
+                *fresh = new;
                 let bar = super::BAR.load(Relaxed) as windows_sys::Win32::Foundation::HWND;
                 if bar.is_null() || unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(bar, super::TOAST, 0, 0) } == 0 {
                     fresh.clear(); // do not replay stale items on a later successful post
@@ -200,12 +213,25 @@ pub fn poll() {
     });
 }
 
-pub fn accepts_banner() -> bool {
-    use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS};
+fn permits(state: i32, unrestricted: bool, fullscreen: bool) -> bool {
+    use windows_sys::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY};
+    unrestricted && !fullscreen && matches!(state, QUNS_ACCEPTS_NOTIFICATIONS | QUNS_APP | QUNS_BUSY)
+}
+
+/// Only called for the replacement desktop. Windows can report BUSY for an ordinary maximized window
+/// without Explorer. Check actual monitors, explicit presentation mode, session state and Focus Assist.
+pub fn accepts_banner(bar: super::HWND) -> bool {
+    use windows_sys::Win32::UI::Shell::SHQueryUserNotificationState;
     use windows::UI::Notifications::{ToastNotificationManager, ToastNotificationMode};
     let mut state = 0;
-    if unsafe { SHQueryUserNotificationState(&mut state) } < 0 || state != QUNS_ACCEPTS_NOTIFICATIONS { return false }
-    ToastNotificationManager::GetDefault().and_then(|m| m.NotificationMode()).ok() == Some(ToastNotificationMode::Unrestricted)
+    if unsafe { SHQueryUserNotificationState(&mut state) } < 0 { return false }
+    let unrestricted = ToastNotificationManager::GetDefault().and_then(|m| m.NotificationMode()).ok() == Some(ToastNotificationMode::Unrestricted);
+    permits(state, unrestricted, !unsafe { super::fullscreen::fullscreen_monitors(bar) }.is_empty())
+}
+
+pub(super) fn example() -> Note {
+    Note { id: 0, created: 0, sender: "ElevenRust.notify".into(), app: "ElevenRust".into(),
+        text: winrust_common::t!("Проверка доставки уведомлений.", "Testing notification delivery.").into() }
 }
 
 /// The row has room for one line: the whole text in a box (#339).
@@ -289,7 +315,7 @@ mod tests {
     }
     #[test]
     fn only_what_came_since_the_last_look_is_fresh() {
-        let n = |id| super::Note { id, app: String::new(), text: String::new(), own: false, created: 0 };
+        let n = |id| super::Note { id, app: String::new(), text: String::new(), sender: String::new(), created: 0 };
         let ids = |v: Vec<super::Note>| v.iter().map(|n| n.id).collect::<Vec<_>>();
         let mut seen = None;
         assert!(super::fresh(&mut seen, &[n(1), n(2)]).is_empty()); // the bar just started
@@ -298,20 +324,60 @@ mod tests {
     }
 
     #[test]
+    fn regular_application_toasts_can_reach_the_shell() {
+        for id in ["TelegramDesktop", "Chrome", "MSTeams_8wekyb3d8bbwe!MSTeams", "Microsoft.Outlook"] {
+            assert!(super::app_sender(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_replaced_toast_with_a_new_creation_time_is_delivered_once() {
+        let n = |created| super::Note { id: 7, app: "Chat".into(), text: "Hi".into(), sender: "Chat".into(), created };
+        let mut seen = None;
+        assert!(super::fresh(&mut seen, &[n(100)]).is_empty());
+        assert_eq!(super::fresh(&mut seen, &[n(200)]).len(), 1);
+        assert!(super::fresh(&mut seen, &[n(200)]).is_empty());
+    }
+
+    #[test]
+    fn quiet_hours_lock_presentation_and_fullscreen_block_even_on_the_replacement_desktop() {
+        use windows_sys::Win32::UI::Shell::*;
+        for state in [QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY] {
+            assert!(super::permits(state, true, false));
+            assert!(!super::permits(state, false, false));
+            assert!(!super::permits(state, true, true));
+        }
+        for state in [QUNS_QUIET_TIME, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, 0] {
+            assert!(!super::permits(state, true, false));
+        }
+    }
+
+    #[test]
+    #[ignore = "manual check of the current user's Windows notification permission; no content is read"]
+    fn listener_can_enumerate_without_prompting() -> windows::core::Result<()> {
+        use super::*;
+        let _com = Apartment::new();
+        let listener = UserNotificationListener::Current()?;
+        assert_eq!(listener.GetAccessStatus()?, Status::Allowed);
+        let _ = listener.GetNotificationsAsync(NotificationKinds::Toast)?.join()?.Size()?;
+        Ok(())
+    }
+
+    #[test]
     fn toast_lines_become_one() {
         assert_eq!(super::one_line(&["Title".into(), "two\r\n lines".into(), String::new()]), "Title two lines");
     }
     #[test]
-    fn foreign_and_security_senders_are_not_redrawn_as_our_banners() {
-        for id in ["", "ElevenRust", "Windows.SystemToast.SecurityAndMaintenance", "ElevenRust.notify.other"] {
-            assert!(!super::own_sender(id));
+    fn unknown_system_and_security_senders_stay_out_of_banners() {
+        for id in ["", "ElevenRust", "Windows.SystemToast.SecurityAndMaintenance", "ElevenRust.notify.other", "Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI", "Microsoft.Windows.ShellExperienceHost", "  "] {
+            assert!(!super::app_sender(id));
         }
-        assert!(super::own_sender("ElevenRust.notify"));
-        assert!(super::own_sender("WinRust.notify"));
+        assert!(super::app_sender("ElevenRust.notify"));
+        assert!(super::app_sender("WinRust.notify"));
     }
     #[test]
     fn newest_message_surfaces_even_when_windows_enumerates_in_mixed_order() {
-        let n = |id,created| super::Note { id,created,app:String::new(),text:String::new(),own:false };
+        let n = |id,created| super::Note { id,created,app:String::new(),text:String::new(),sender:String::new() };
         let mut rows = [n(1,500),n(3,100),n(12,200),n(7,200)];
         super::newest_first(&mut rows);
         assert_eq!(rows.map(|n|n.id), [1,12,7,3]);

@@ -111,7 +111,8 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
     let has_tool = HAS_TOOL.get();
     let system = if system_switcher() { Some(Act::NoteNative) } else { has_tool.then_some(Act::NoteOwned) };
     let recovery_action = match access { Access::Ask => Some(Act::NoteRequest), Access::Denied => Some(PRIVACY), _ => None };
-    PAINTED_ACTIONS.set([recovery_action, system, has_tool.then_some(Act::NoteTest)]);
+    let can_test = if system_switcher() { has_tool } else { opt(Opt::NoToasts) == 0 };
+    PAINTED_ACTIONS.set([recovery_action, system, can_test.then_some(Act::NoteTest)]);
     PAINTED_IDS.with_borrow_mut(|ids| {
         ids.clear();
         ids.extend(entries.iter().map(|n| n.id));
@@ -218,10 +219,12 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
     text(dc, t!("Параметры уведомлений", "Notification settings", ja: "通知設定", pt: "Opções de notificação", zh: "通知设置", tw: "通知設定"),
         footer, p.accent, DT_CENTER | DT_END_ELLIPSIS);
     let label = if system_switcher() { t!("Баннеры приложений: Windows", "App banners: Windows") }
-        else { t!("Без оболочки Windows", "No Windows shell") };
+        else if !can_test { t!("Баннеры отключены", "Banners off") }
+        else if access != Access::Allowed { t!("Только проверка", "Preview only") }
+        else { t!("Баннеры: ElevenRust", "Banners: ElevenRust") };
     let (t, b) = footer_line(&l, true);
     text(dc, label, r(16, t, w / 2 - 4, b), p.dim, DT_LEFT | DT_END_ELLIPSIS);
-    if has_tool {
+    if can_test {
         let c = test_link(w, &l);
         g(Act::NoteTest, c, p.bg, p.hover, 6);
         text(dc, t!("Тест уведомления", "Test notification", ja: "通知をテスト", pt: "Testar notificação", zh: "测试通知",
