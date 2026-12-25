@@ -8,18 +8,6 @@ pub(crate) struct Material {
     pub edge: u32,
     pub brand: u32,
 }
-fn blend(a: u32, b: u32, percent: u32) -> u32 {
-    let ch = |shift: u32| ((((a >> shift) & 255) * (100-percent) + ((b >> shift) & 255)*percent + 50)/100) << shift;
-    ch(0) | ch(8) | ch(16)
-}
-impl Material {
-    pub fn new(light: bool, custom_background: Option<u32>, accent: u32, text: u32) -> Self {
-        let paper = custom_background.unwrap_or(if light { 0xfbefe9 } else { 0x33231c });
-        let tile = blend(paper, if light { 0xffffff } else { 0 }, if light { 72 } else { 24 });
-        Self { paper, tile, group: blend(paper, text, if light { 4 } else { 5 }), edge: blend(paper, text, 19),
-            brand: blend(accent, text, if light { 35 } else { 58 }) }
-    }
-}
 /// Optical inset only: never change click/drag regions or minimum app widths.
 pub(crate) fn face([l,t,r,b]: [i32;4], scale: f32) -> [i32;4] {
     let gap = (2. * scale).round().max(1.) as i32;
@@ -30,17 +18,6 @@ pub(crate) fn face([l,t,r,b]: [i32;4], scale: f32) -> [i32;4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn surfaces_follow_system_polarity_and_do_not_replace_custom_backgrounds() {
-        let dark = Material::new(false, None, 0xff7700, 0xffffff);
-        let light = Material::new(true, None, 0xff7700, 0x101010);
-        assert_eq!(dark.paper, 0x33231c);
-        assert_eq!(light.paper, 0xfbefe9);
-        assert_ne!(dark.tile, dark.paper);
-        assert_ne!(light.tile, light.paper);
-        assert_ne!(dark.brand, light.brand);
-        assert_eq!(Material::new(false, Some(0x304050), 0x223344, 0xffffff).paper, 0x304050);
-    }
     #[test]
     fn all_tile_bounds_are_inside_the_unchanged_hit_target() {
         for scale in [1., 1.25, 1.5, 2.] {

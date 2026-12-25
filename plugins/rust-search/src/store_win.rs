@@ -338,13 +338,16 @@ unsafe fn restyle(h: HWND) {
     winrust_common::icons::apply(h, 1);
 }
 
-unsafe extern "system" fn proc_(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if m == winrust_common::style::msg() {
-        winrust_common::style::reload(); // style or language switched: whichever window gets it first must not paint stale
+// The hidden search owner receives both saved and native appearance notices.
+pub(super) unsafe fn refresh_appearance() {
+    let h = ss(|s| s.hwnd) as HWND;
+    if !h.is_null() && IsWindow(h) != 0 {
         restyle(h);
         InvalidateRect(h, null(), 0);
-        return 0;
     }
+}
+
+unsafe extern "system" fn proc_(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let pos = || ((lp & 0xffff) as i16 as i32, ((lp >> 16) & 0xffff) as i16 as i32);
     match m {
         WM_NCHITTEST => {
@@ -509,7 +512,7 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32) {
     let p = |v: i32| (v as f32 * scale).round() as i32;
     let rect = |(l, t, r, b): (i32, i32, i32, i32)| RECT { left: p(l), top: p(t), right: p(r), bottom: p(b) };
     let (bg, txt, dim, acc, line) = (c_bg(), c_text(), c_dim(), c_accent(), c_border());
-    let card_bg = mix(bg, line, 0.38);
+    let card_bg = cr(winrust_common::style::card());
     SetBkMode(dc, TRANSPARENT as i32);
     fill(dc, 0, 0, w, hgt, bg);
     let mut g: *mut GpGraphics = null_mut();
@@ -662,7 +665,7 @@ unsafe fn draw(dc: HDC, w: i32, hgt: i32) {
         let r = (l, 130, l + TAB_W, 166);
         let on = tab == i;
         rr(g, r, 18, if on { acc } else if hover == Some(Hit::Tab(i)) { c_sel() } else { c_menu_bg() });
-        text(dc, fonts[F_BUTTON], if on { bg } else { txt }, rect(r), &format!("{}  {}", names[i as usize], counts[i as usize]), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        text(dc, fonts[F_BUTTON], if on { cr(winrust_common::style::on_accent()) } else { txt }, rect(r), &format!("{}  {}", names[i as usize], counts[i as usize]), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
     }
 
     GdipDeleteGraphics(g);

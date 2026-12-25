@@ -73,22 +73,17 @@ pub fn theme(dark: bool) -> Theme {
     }
 }
 
-/// The shell owns the shared accent; explicit local light/dark choices still own their surfaces.
-pub fn palette_theme(mode: u8, shell_dark: bool, p: winrust_common::style::Pal) -> Theme {
+pub fn palette_theme(dark: bool, p: winrust_common::style::Pal) -> Theme {
     let unpack = |c: u32| Rgb(c as u8, (c >> 8) as u8, (c >> 16) as u8);
-    let follow = mode > 1;
-    let dark = if follow { shell_dark } else { mode == 1 };
     let mut th = theme(dark);
-    if follow {
-        th.bg = unpack(p.bg);
-        th.text = unpack(p.text);
-        th.dim = unpack(p.dim);
-        th.border = unpack(p.line);
-        th.nav = th.bg.lerp(th.text, 0.035);
-        th.panel = th.bg.lerp(th.text, 0.065);
-        th.sel = unpack(p.active);
-        th.hover = unpack(p.hover);
-    }
+    th.bg = unpack(p.bg);
+    th.text = unpack(p.text);
+    th.dim = unpack(p.dim);
+    th.border = unpack(p.line);
+    th.nav = unpack(p.input());
+    th.panel = unpack(p.card());
+    th.sel = unpack(p.active);
+    th.hover = unpack(p.hover);
     th.accent = unpack(p.accent);
     th.heat0 = th.bg.lerp(th.accent, 0.09);
     th.heat1 = th.bg.lerp(th.accent, if dark { 0.52 } else { 0.34 });
@@ -406,23 +401,20 @@ mod tests {
 
     #[test]
     fn task_manager_follows_shell_palette_without_a_light_dark_flip() {
-        use winrust_common::style::{Pal, rgb};
-        let p = Pal { bg: rgb(25, 21, 36), line: rgb(54, 49, 66), hover: rgb(44, 39, 54), active: rgb(56, 48, 73),
-            accent: rgb(203, 93, 171), text: rgb(241, 240, 246), dim: rgb(174, 167, 182) };
-        let th = palette_theme(2, true, p);
-        assert_eq!(th.bg.c(), p.bg);
-        assert_eq!(th.text.c(), p.text);
-        assert_eq!(th.accent.c(), p.accent);
-        assert_eq!(th.sel.c(), p.active);
-        let next = palette_theme(2, true, Pal { accent: rgb(45, 201, 124), ..p });
-        assert_ne!(next.accent, th.accent);
+        use winrust_common::style::{tonal_palette, rgb};
+        let raw = rgb(203, 93, 171);
+        let p = tonal_palette(false, raw);
+        let th = palette_theme(true, p);
+        assert_eq!((th.bg.c(), th.panel.c(), th.nav.c()), (p.bg, p.card(), p.input()));
+        assert_eq!((th.text.c(), th.accent.c(), th.sel.c()), (p.text, p.accent, p.active));
+        let other = rgb(45, 201, 124);
+        let next = palette_theme(true, tonal_palette(false, other));
+        assert_ne!(next.bg, th.bg);
         assert_ne!(next.heat1, th.heat1);
-        for mode in [0, 1] {
-            let local = palette_theme(mode, false, p);
-            assert_eq!(local.dark, mode == 1);
-            assert_eq!(local.bg, theme(mode == 1).bg);
-            assert_eq!(local.accent.c(), p.accent);
-        }
+        let light = tonal_palette(true, raw);
+        let next = palette_theme(false, light);
+        assert!(!next.dark);
+        assert_eq!((next.bg.c(), next.panel.c(), next.accent.c()), (light.bg, light.card(), light.accent));
     }
 
     #[test]

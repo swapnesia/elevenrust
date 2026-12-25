@@ -230,7 +230,8 @@ fn main() {
     let ui = Ui {
         page,
         nav_open: false,
-        th: theme(true),
+        th: palette_theme(!winrust_common::style::style().light(), winrust_common::style::pal()),
+        theme_mode: 2,
         rows: vec![],
         sel: None,
         hold: None,

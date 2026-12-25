@@ -3,7 +3,7 @@
 mod listing;
 mod paint;
 
-use std::{cell::RefCell, path::{Path, PathBuf}, ptr::{null, null_mut}};
+use std::{cell::{Cell, RefCell}, path::{Path, PathBuf}, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*, Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*},
     System::LibraryLoader::GetModuleHandleW,
@@ -38,7 +38,7 @@ struct View {
     dpi: i32,
     font: HFONT,
     glyphs: HFONT,
-    surface: HBRUSH,
+    appearance: Cell<(bool, u32, u32)>,
     rows: RefCell<Vec<listing::Row>>,
     visible: RefCell<Vec<usize>>,
 }
@@ -52,7 +52,6 @@ impl Drop for View {
         unsafe {
             DeleteObject(self.font);
             DeleteObject(self.glyphs);
-            DeleteObject(self.surface);
         }
     }
 }
@@ -67,6 +66,28 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
     let state = GetWindowLongPtrW(h, GWLP_USERDATA) as *const View;
     if state.is_null() { return DefWindowProcW(h,msg,wp,lp); }
     let v = &*state;
+    let saved=winrust_common::style::is_saved_change(msg,wp,lp);
+    if saved || winrust_common::style::is_windows_appearance_change(msg,wp) {
+        if saved {
+            winrust_common::style::reload();
+        } else if winrust_common::style::refresh_windows_look() {
+            // This modal may receive Windows' notification before its ElevenRust owner.
+            // Give only a same-process owner its normal payload-free repaint notice.
+            let owner=GetWindow(h,GW_OWNER);
+            let mut pid=0;
+            if !owner.is_null() && GetWindowThreadProcessId(owner,&mut pid)!=0
+                && pid==windows_sys::Win32::System::Threading::GetCurrentProcessId() {
+                PostMessageW(owner,winrust_common::style::msg(),0,0);
+            }
+        }
+        // Another window can observe the Windows change first; compare this dialog's own last paint.
+        let ink=picker_appearance();
+        if v.appearance.replace(ink)!=ink || saved {
+            picker_frame(h,ink.0);
+            RedrawWindow(h,null(),null_mut(),RDW_INVALIDATE|RDW_ERASE|RDW_ALLCHILDREN|RDW_FRAME);
+        }
+        if saved { return 0; }
+    }
     match msg {
         WM_NCDESTROY => { SetWindowLongPtrW(h, GWLP_USERDATA, 0); }
         WM_CLOSE => { PostMessageW(h, ACTION, IDCANCEL as _, 0); return 0; }
@@ -75,13 +96,16 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
         WM_ERASEBKGND => {
             let mut r = RECT::default();
             GetClientRect(h,&mut r);
-            FillRect(wp as _, &r,v.surface);
+            SetDCBrushColor(wp as _,pal().bg);
+            FillRect(wp as _, &r,GetStockObject(DC_BRUSH) as _);
             return 1;
         }
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX => {
             SetTextColor(wp as _, if GetDlgCtrlID(lp as _) == STATUS { pal().dim } else { pal().text });
-            SetBkColor(wp as _, pal().bg);
-            return v.surface as _;
+            let bg=match msg { WM_CTLCOLOREDIT=>pal().input(), WM_CTLCOLORLISTBOX=>pal().card(), _=>pal().bg };
+            SetBkColor(wp as _,bg);
+            SetDCBrushColor(wp as _,bg);
+            return GetStockObject(DC_BRUSH) as _;
         }
         WM_DRAWITEM if lp != 0 => { paint::draw(v, &*(lp as *const DRAWITEMSTRUCT)); return 1; }
         WM_GETMINMAXINFO if lp != 0 => {
@@ -91,6 +115,16 @@ unsafe extern "system" fn wnd(h: HWND, msg: u32, wp: usize, lp: isize) -> isize 
         _ => {}
     }
     DefWindowProcW(h,msg,wp,lp)
+}
+
+fn picker_appearance() -> (bool,u32,u32) {
+    let p=pal();
+    (!style().light(),p.bg,p.accent)
+}
+
+unsafe fn picker_frame(h: HWND,dark: bool) {
+    let dark=dark as i32;
+    DwmSetWindowAttribute(h,20,&dark as *const _ as _,4);
 }
 
 unsafe fn layout(h: HWND,v: &View) {
@@ -417,9 +451,10 @@ pub fn open(owner: HWND, folder: Option<&Path>, spec: &str, external: bool) -> C
             WS_POPUP|WS_CAPTION|WS_SYSMENU|WS_THICKFRAME|WS_CLIPCHILDREN,(r.left+r.right-width)/2,(r.top+r.bottom-height)/2,width,height,parent,null_mut(),instance,null());
         if h.is_null() { return Choice::Windows; }
         let font=|face:&str| CreateFontW(-15*dpi/96,0,0,0,400,0,0,0,DEFAULT_CHARSET as _,0,0,CLEARTYPE_QUALITY as _,0,w(face).as_ptr());
-        let view=View { dpi,font:font(ui_face()),glyphs:font(icon_face()),surface:CreateSolidBrush(pal().bg),rows:RefCell::default(),visible:RefCell::default() };
-        let dark=(!style().light()) as i32;
-        DwmSetWindowAttribute(h,20,&dark as *const _ as _,4);
+        // The optional companion may have missed changes while there was no dialog.
+        winrust_common::style::reload();
+        let view=View { dpi,font:font(ui_face()),glyphs:font(icon_face()),appearance:Cell::new(picker_appearance()),rows:RefCell::default(),visible:RefCell::default() };
+        picker_frame(h,view.appearance.get().0);
         SetWindowLongPtrW(h,GWLP_USERDATA,&view as *const _ as _);
         let disable=!external && !owner.is_null() && IsWindowEnabled(owner)!=0;
         if disable { EnableWindow(owner,0); }

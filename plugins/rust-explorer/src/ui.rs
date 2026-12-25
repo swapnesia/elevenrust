@@ -9,11 +9,9 @@ use windows_sys::Win32::{Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*}, System:
 // The colours come from the WinRust style the topbar gear picks (normal, terminal, dock, tiling): the same palette as the bar.
 pub use winrust_common::style::{pal, ui_face};
 use winrust_common::{lang, Lang, t, tf};
-// sunk surfaces: darker than the window on the dark styles, white on the light one
-// a background the user picked is used as is: darkened, a white one turned grey (#355)
-fn own_bg() -> bool { winrust_common::style::custom_colors().is_some_and(|c| c[0] != u32::MAX) }
-pub fn listbg() -> u32 { if own_bg() { pal().bg } else if winrust_common::style::style().light() { winrust_common::style::card() } else { mix(pal().bg, 0, 0.22) } }
-pub fn pill() -> u32 { if own_bg() { mix(pal().bg, pal().text, 0.06) } else if winrust_common::style::style().light() { mix(pal().bg, pal().text, 0.06) } else { mix(pal().bg, 0, 0.35) } }
+// Shared surfaces apply to file rows, the address field, and the Recycle Bin.
+pub fn listbg() -> u32 { winrust_common::style::card() }
+pub fn pill() -> u32 { winrust_common::style::input() }
 pub fn off() -> u32 { mix(pal().dim, pal().bg, 0.45) }
 
 pub const CHROME_H: i32 = 128;
@@ -210,7 +208,9 @@ pub fn dark_title(h: HWND) {
 /// Dark context menus / scrollbars for the whole process (uxtheme's unnamed exports 135 and 136). Missing = stays light.
 pub fn dark_mode() {
     unsafe {
-        let m = LoadLibraryW(w("uxtheme.dll").as_ptr());
+        // Keep one reference for the Explorer process, not another on every accent change.
+        static UXTHEME: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let m = *UXTHEME.get_or_init(|| LoadLibraryW(w("uxtheme.dll").as_ptr()) as usize) as HMODULE;
         if m.is_null() { return; }
         if let Some(f) = GetProcAddress(m, 135usize as *const u8) { std::mem::transmute::<_, extern "system" fn(i32) -> i32>(f)(if winrust_common::style::style().light() { 3 } else { 2 }); } // SetPreferredAppMode: ForceLight on the light style, else ForceDark (#547)
         if let Some(f) = GetProcAddress(m, 136usize as *const u8) { std::mem::transmute::<_, extern "system" fn()>(f)(); } // FlushMenuThemes

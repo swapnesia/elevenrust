@@ -10,7 +10,7 @@ pub(super) fn rr(v: i32) -> i32 {
 
 /// The bar sits at the top of the screen (by position setting or tiling theme).
 pub(super) fn at_top() -> bool {
-    !vert() && (i18n::style::side() == i18n::style::Side::Top || (style() == Style::Tiling && !dock()))
+    !vert() && (i18n::style::side() == i18n::style::Side::Top || (i18n::style::layout_style() == Style::Tiling && !dock()))
 }
 
 /// The bar stands on the left or right edge of the screen (its "width" is bar_h(), it spans the screen height).
@@ -25,14 +25,37 @@ pub(super) fn floats(s: Style, side: i18n::style::Side, autohide: bool, enabled:
     side == i18n::style::Side::Bottom && (matches!(s, Style::Dock | Style::Mac) || float_dock || (autohide && enabled))
 }
 
-pub(super) fn floating_bar() -> bool {
-    !matches!(style(), Style::Dock | Style::Mac) && floats(style(), i18n::style::side(), i18n::style::autohide(), i18n::style::floating(), opt(Opt::FloatDock) != 0)
+fn dock_for(layout: Style, explicit_top: bool, side: i18n::style::Side, autohide: bool, enabled: bool, float_dock: bool) -> bool {
+    !explicit_top && floats(layout, side, autohide, enabled, float_dock)
 }
 
-/// The floating dock (a pill in the middle of the bottom edge); the macOS style is a dock too.
-pub(super) fn dock() -> bool {
-    floats(style(), i18n::style::side(), i18n::style::autohide(), i18n::style::floating(), opt(Opt::FloatDock) != 0)
+pub(super) fn floating_bar() -> bool {
+    !matches!(i18n::style::layout_style(), Style::Dock | Style::Mac) && dock()
 }
+
+/// A selected top strip takes precedence over saved floating toggles without deleting them.
+/// Returning to "Bar settings" reuses those toggles and a manual side edge always wins.
+pub(super) fn dock() -> bool {
+    let saved = i18n::style::layout_override();
+    dock_for(saved.unwrap_or_else(i18n::style::layout_style), saved == Some(Style::Tiling),
+        i18n::style::side(), i18n::style::autohide(), i18n::style::floating(), opt(Opt::FloatDock) != 0)
+}
+
+#[cfg(test)]
+mod layout_override_tests {
+    use super::*;
+    use i18n::style::Side;
+    #[test]
+    fn selected_top_strip_suspends_rather_than_clears_floating_options() {
+        assert!(!dock_for(Style::Tiling, true, Side::Bottom, true, true, true));
+        assert!(dock_for(Style::Tiling, false, Side::Bottom, true, true, true));
+        assert!(dock_for(Style::Normal, false, Side::Bottom, true, true, true));
+        for side in [Side::Left, Side::Right, Side::Top] {
+            assert!(!dock_for(Style::Dock, false, side, true, true, true));
+        }
+    }
+}
+
 /// The macOS style.
 pub(super) fn mac() -> bool {
     style() == Style::Mac

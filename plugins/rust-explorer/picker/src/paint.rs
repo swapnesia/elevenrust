@@ -13,7 +13,7 @@ pub(super) unsafe fn draw(v:&View,item:&DRAWITEMSTRUCT) {
     let (dc,mut r,id)=(item.hDC,item.rcItem,item.CtlID as i32);
     let selected=item.itemState & ODS_SELECTED!=0;
     let p=pal();
-    let bg=if id==IDOK { p.accent } else if selected { p.active } else if id==LIST { p.bg } else { p.hover };
+    let bg=if id==IDOK { p.accent } else if selected { p.active } else if id==LIST { p.card() } else { p.hover };
     let old=SetDCBrushColor(dc,bg);
     FillRect(dc,&r,GetStockObject(DC_BRUSH) as _);
     SetDCBrushColor(dc,old);
@@ -42,7 +42,7 @@ pub(super) unsafe fn draw(v:&View,item:&DRAWITEMSTRUCT) {
             r.left+=v.px(27);
             align=DT_LEFT;
         }
-        let color=if item.itemState & ODS_DISABLED!=0 { p.dim } else if id==IDOK { 0xffffff } else { p.text };
+        let color=if item.itemState & ODS_DISABLED!=0 { p.dim } else if id==IDOK { winrust_common::style::on_accent() } else { p.text };
         label(dc,r,v.font,&text(item.hwndItem),color,align);
     }
 }

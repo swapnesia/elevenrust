@@ -82,6 +82,7 @@ pub struct Ui {
     pub page: Page,
     pub nav_open: bool,
     pub th: Theme,
+    pub theme_mode: u8,
     pub rows: Vec<Row>,
     pub sel: Option<String>,
     /// Row order held while the pointer is over the list or a row is selected (see `keep_order`).
@@ -1400,12 +1401,13 @@ impl App {
 
     fn more_menu(&self) -> Vec<MI> {
         let d = self.data.borrow();
+        let mode = self.ui.borrow().theme_mode;
         vec![
             MI::Item(t!("Запустить новую задачу", "Run new task", ja: "新しいタスクの実行", pt: "Executar nova tarefa", zh: "运行新任务", es: "Ejecutar nueva tarea", de: "Neuen Task ausführen", fr: "Exécuter une nouvelle tâche", tr: "Yeni görev çalıştır", tw: "執行新工作"), Act::RunTask),
             MI::Item(t!("Экспорт в CSV", "Export to CSV", ja: "CSV にエクスポート", pt: "Exportar para CSV", zh: "导出为 CSV", es: "Exportar a CSV", de: "Als CSV exportieren", fr: "Exporter au format CSV", tr: "CSV'ye aktar", tw: "匯出為 CSV"), Act::Export),
             MI::Item(t!("Хранилище: анализ диска", "Storage: disk analysis"), Act::StoragePreview),
             MI::Sep,
-            MI::Sub(t!("Тема", "Theme", ja: "テーマ", pt: "Tema", zh: "主题", es: "Tema", de: "Design", fr: "Thème", tr: "Tema", tw: "佈景主題", ko: "테마"), vec![MI::Check(t!("Светлая", "Light", ja: "ライト", pt: "Claro", zh: "浅色", es: "Claro", de: "Hell", fr: "Clair", tr: "Açık", tw: "淺色"), Act::SetTheme(0), d.cfg.theme == 0), MI::Check(t!("Тёмная", "Dark", ja: "ダーク", pt: "Escuro", zh: "深色", es: "Oscuro", de: "Dunkel", fr: "Sombre", tr: "Koyu", tw: "深色"), Act::SetTheme(1), d.cfg.theme == 1), MI::Check(t!("Системная", "System", ja: "システム", pt: "Sistema", zh: "系统", es: "Sistema", fr: "Système", tr: "Sistem", tw: "系統"), Act::SetTheme(2), d.cfg.theme == 2)]),
+            MI::Sub(shared_theme_label(), vec![MI::Check(t!("Светлая", "Light", ja: "ライト", pt: "Claro", zh: "浅色", es: "Claro", de: "Hell", fr: "Clair", tr: "Açık", tw: "淺色"), Act::SetTheme(0), mode == 0), MI::Check(t!("Тёмная", "Dark", ja: "ダーク", pt: "Escuro", zh: "深色", es: "Oscuro", de: "Dunkel", fr: "Sombre", tr: "Koyu", tw: "深色"), Act::SetTheme(1), mode == 1), MI::Check(t!("Системная", "System", ja: "システム", pt: "Sistema", zh: "系统", es: "Sistema", fr: "Système", tr: "Sistem", tw: "系統"), Act::SetTheme(2), mode == 2)]),
             MI::Item(t!("Параметры", "Settings", ja: "設定", pt: "Configurações", zh: "设置", es: "Configuración", de: "Einstellungen", fr: "Paramètres", tr: "Ayarlar", tw: "設定"), Act::Go(Page::Settings)),
         ]
         .into_iter()
@@ -1522,9 +1524,12 @@ impl App {
                 return;
             }
             Act::SetTheme(t) => {
-                self.data.borrow_mut().cfg.theme = t;
-                self.apply_theme();
-                self.save_settings();
+                use winrust_common::style::{AppearanceMode, editor_appearance, try_set_appearance};
+                let mut appearance = editor_appearance();
+                appearance.mode = match t { 0 => AppearanceMode::Light, 1 => AppearanceMode::Dark, _ => AppearanceMode::System };
+                if try_set_appearance(appearance).is_ok() { self.apply_theme(); } else {
+                    self.toast(t!("Не удалось сохранить тему ElevenRust", "Could not save the ElevenRust theme", ja: "ElevenRust のテーマを保存できませんでした", pt: "Não foi possível salvar o tema ElevenRust", zh: "无法保存 ElevenRust 主题", cs: "Motiv ElevenRust se nepodařilo uložit", es: "No se pudo guardar el tema de ElevenRust", de: "ElevenRust-Design konnte nicht gespeichert werden", fr: "Impossible d’enregistrer le thème ElevenRust", tr: "ElevenRust teması kaydedilemedi", tw: "無法儲存 ElevenRust 佈景主題", ko: "ElevenRust 테마를 저장할 수 없습니다"));
+                }
                 return;
             }
             Act::ToggleTray => {
@@ -1872,16 +1877,18 @@ impl App {
 
     // ================= окно, тема, настройки =================
     pub fn apply_theme(&self) {
-        let (Ok(data), Ok(mut ui)) = (self.data.try_borrow(), self.ui.try_borrow_mut()) else {
+        use winrust_common::style::{self, AppearanceMode};
+        let Ok(mut ui) = self.ui.try_borrow_mut() else {
             self.theme_refresh_pending.set(true);
             return;
         };
-        let th = palette_theme(data.cfg.theme, !winrust_common::style::style().light(), *winrust_common::style::pal());
+        // Old settings files can still contain a local theme; only the shared choice drives the UI.
+        ui.theme_mode = match style::editor_appearance().mode { AppearanceMode::Light => 0, AppearanceMode::Dark => 1, _ => 2 };
+        let th = palette_theme(!style::style().light(), style::pal());
         self.theme_refresh_pending.set(false);
         if self.edit_brush.get() != 0 && ui.th == th { return }
         ui.th = th;
         drop(ui);
-        drop(data);
         if let Some(h) = self.win.handle.hwnd() {
             sys::set_titlebar(h, th);
         }

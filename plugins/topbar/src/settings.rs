@@ -30,7 +30,6 @@ enum Kind {
     Choice(Vec<String>, Option<usize>), // chips at the right end, the current one lit
     Action,
     Danger,
-    Field, // an inline text box (rename a look, paste a look code); its text and hint come from FIELD
 }
 
 struct Row {
@@ -113,10 +112,9 @@ unsafe fn autoscroll(h: HWND, on: bool, x: i32, y: i32) {
     }
 }
 
-/// Puts every setting of section `s` back to what a fresh install shows there. The saved looks of section 1 go
-/// with it (the reset asks twice).
+/// Reset only the settings owned by this section. Global appearance is owned by Personalization.
 unsafe fn reset_section(h: HWND, s: usize) {
-    use i18n::style::{self as st, Side, Style};
+    use i18n::style::{self as st, Side};
     if bar_settings_locked() && s != 7 {
         RESET_ARMED.set(false);
         InvalidateRect(h, null(), 0);
@@ -126,17 +124,14 @@ unsafe fn reset_section(h: HWND, s: usize) {
         ($($o:expr),*) => {{ $(crate::set_opt($o, 0));* }};
     }
     match s {
-        0 => {
-            st::Theme { name: String::new(), style: Style::Normal, colors: [u32::MAX; 7], opacity: 100 }.apply();
+        0 => {}, // the Personalization link has no local state
+        1 => {
+            st::set_bar_opacity(100);
             off!(Opt::PreviewGlass);
             relook(false);
         }
-        1 => {
-            st::save_themes(&[]);
-            let _ = st::set_windows_looks(&Default::default());
-            relook(true);
-        }
         2 => {
+            let _ = st::try_set_layout_style(Style::Normal);
             st::set_side(Side::Bottom);
             st::set_bar_size(1);
             st::set_icon_size(st::default_icon_size());
@@ -257,222 +252,6 @@ unsafe fn current_rows() -> Vec<Row> {
 }
 
 
-#[derive(Clone, PartialEq)]
-enum FieldMode {
-    Import,
-    Rename(usize),
-}
-
-/// The one text box open in the settings window, drawn in its row (no pop-up window).
-#[derive(Clone)]
-struct Field {
-    mode: FieldMode,
-    text: String,
-    caret: usize, // byte offset
-    all: bool,    // the whole text is selected: typing replaces it
-    error: String,
-}
-
-thread_local! {
-    static FIELD: RefCell<Option<Field>> = const { RefCell::new(None) };
-    static COPIED: Cell<Option<usize>> = const { Cell::new(None) }; // the look whose code was just copied
-    static ACTIVE_LOOK: RefCell<Option<String>> = const { RefCell::new(None) }; // the saved look clicked last
-}
-
-fn clean_name(s: &str) -> String {
-    let one: String = s.chars().map(|c| if matches!(c, '\t' | '\r' | '\n') { ' ' } else { c }).collect();
-    one.trim().chars().take(60).collect::<String>().trim_end().to_string()
-}
-
-/// True when saved look `th` is on screen: its colors and opacity match now. The base theme may differ
-/// (a look sits on top of any theme); a look that only changes the theme needs that theme.
-fn look_is_on(th: &i18n::style::Theme, now: &i18n::style::Theme) -> bool {
-    let overlay = th.colors.iter().any(|&c| c != u32::MAX) || th.opacity != 100;
-    th.colors == now.colors && th.opacity == now.opacity && (th.style == now.style || overlay)
-}
-
-/// The saved look that is lit in the list: the one clicked last while its colors are on, else one whose colors
-/// match and whose base theme is current, else the first one whose colors match.
-fn active_look(list: &[i18n::style::Theme], now: &i18n::style::Theme) -> Option<usize> {
-    let clicked = ACTIVE_LOOK.with(|a| a.borrow().clone());
-    list.iter()
-        .position(|t| clicked.as_deref() == Some(t.name.as_str()) && look_is_on(t, now))
-        .or_else(|| list.iter().position(|t| look_is_on(t, now) && t.style == now.style))
-        .or_else(|| list.iter().position(|t| look_is_on(t, now)))
-}
-
-fn unique_look_name(list: &[i18n::style::Theme], base: &str) -> String {
-    let taken = |n: &str| list.iter().any(|t| t.name.to_lowercase() == n.to_lowercase());
-    if !taken(base) {
-        return base.to_string();
-    }
-    (2..).map(|i| format!("{base} ({i})")).find(|n| !taken(n)).unwrap_or_else(|| base.to_string())
-}
-
-fn open_field(mode: FieldMode, text: String) {
-    let caret = text.len();
-    FIELD.with(|f| *f.borrow_mut() = Some(Field { mode, text, caret, all: true, error: String::new() }));
-    COPIED.set(None);
-}
-
-fn rename_look(k: usize, s: &str) -> Result<(), String> {
-    let name = clean_name(s);
-    if name.is_empty() {
-        return Err(t!("Имя не может быть пустым", "The name cannot be empty", ja: "名前は空にできません", pt: "O nome não pode ficar vazio", zh: "名称不能为空", tw: "名稱不可為空白").to_string());
-    }
-    let mut list = i18n::style::themes();
-    let Some(old) = list.get(k).map(|t| t.name.clone()) else {
-        return Err(t!("Этот вид больше не существует", "This look no longer exists", ja: "この外観はもうありません", pt: "Esta aparência não existe mais", zh: "此外观已不存在", tw: "此外觀已不存在").to_string());
-    };
-    if list.iter().enumerate().any(|(i, t)| i != k && t.name.to_lowercase() == name.to_lowercase()) {
-        return Err(t!("Такое имя уже есть", "That name is already used", ja: "その名前はすでに使われています", pt: "Esse nome já está em uso", zh: "该名称已被使用", tw: "此名稱已被使用").to_string());
-    }
-    if name == old {
-        return Ok(());
-    }
-    list[k].name = name.clone();
-    i18n::style::save_themes(&list);
-    let mut wn = i18n::style::windows_looks();
-    let mut changed = false;
-    if wn.light == old {
-        wn.light = name.clone();
-        changed = true;
-    }
-    if wn.dark == old {
-        wn.dark = name;
-        changed = true;
-    }
-    if changed {
-        let _ = i18n::style::set_windows_looks(&wn);
-    }
-    Ok(())
-}
-
-fn import_code(s: &str) -> Result<(), String> {
-    let Some(mut th) = i18n::style::Theme::from_share_code(s) else {
-        return Err(t!("Это не код вида ElevenRust", "This is not an ElevenRust look code", ja: "ElevenRust の外観コードではありません", pt: "Este não é um código de aparência do ElevenRust", zh: "这不是 ElevenRust 外观代码", tw: "這不是 ElevenRust 外觀代碼").to_string());
-    };
-    let mut list = i18n::style::themes();
-    let name = clean_name(&th.name);
-    let base = if name.is_empty() { t!("Импортированный вид", "Imported look", ja: "インポートした外観", pt: "Aparência importada", zh: "导入的外观", tw: "匯入的外觀").to_string() } else { name };
-    th.name = unique_look_name(&list, &base);
-    list.push(th);
-    i18n::style::save_themes(&list);
-    Ok(())
-}
-
-fn prev_boundary(s: &str, i: usize) -> usize {
-    s[..i].char_indices().next_back().map_or(0, |(j, _)| j)
-}
-
-fn next_boundary(s: &str, i: usize) -> usize {
-    s[i..].chars().next().map_or(s.len(), |c| i + c.len_utf8())
-}
-
-fn field_insert(fl: &mut Field, s: &str) {
-    if fl.all {
-        fl.text.clear();
-        fl.caret = 0;
-        fl.all = false;
-    }
-    let limit = if fl.mode == FieldMode::Import { 1024 } else { 60 };
-    for c in s.chars() {
-        if fl.text.chars().count() >= limit {
-            break;
-        }
-        fl.text.insert(fl.caret, c);
-        fl.caret += c.len_utf8();
-    }
-    fl.error.clear();
-}
-
-unsafe fn field_edit(h: HWND, f: impl FnOnce(&mut Field)) {
-    FIELD.with(|cell| {
-        if let Some(fl) = cell.borrow_mut().as_mut() {
-            f(fl);
-            fl.error.clear();
-        }
-    });
-    InvalidateRect(h, null(), 0);
-}
-
-unsafe fn field_commit(h: HWND) {
-    let Some(fl) = FIELD.with(|f| f.borrow().clone()) else { return };
-    let res = match fl.mode {
-        FieldMode::Import => import_code(&fl.text),
-        FieldMode::Rename(k) => rename_look(k, &fl.text),
-    };
-    match res {
-        Ok(()) => FIELD.with(|f| *f.borrow_mut() = None),
-        Err(e) => FIELD.with(|f| {
-            if let Some(fl) = f.borrow_mut().as_mut() {
-                fl.error = e;
-                fl.all = false;
-            }
-        }),
-    }
-    InvalidateRect(h, null(), 0);
-}
-
-/// A key press while a text field is open: Enter saves, Esc cancels, Ctrl+V pastes.
-unsafe fn field_key(h: HWND, vk: u16) {
-    let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
-    match vk {
-        VK_RETURN => field_commit(h),
-        VK_ESCAPE => {
-            FIELD.with(|f| *f.borrow_mut() = None);
-            InvalidateRect(h, null(), 0);
-        }
-        VK_BACK => field_edit(h, |fl| {
-            if fl.all {
-                fl.text.clear();
-                fl.caret = 0;
-                fl.all = false;
-            } else if fl.caret > 0 {
-                let to = prev_boundary(&fl.text, fl.caret);
-                fl.text.drain(to..fl.caret);
-                fl.caret = to;
-            }
-        }),
-        VK_DELETE => field_edit(h, |fl| {
-            if fl.all {
-                fl.text.clear();
-                fl.caret = 0;
-                fl.all = false;
-            } else if fl.caret < fl.text.len() {
-                let to = next_boundary(&fl.text, fl.caret);
-                fl.text.drain(fl.caret..to);
-            }
-        }),
-        VK_LEFT | VK_RIGHT | VK_HOME | VK_END => field_edit(h, |fl| {
-            fl.all = false;
-            fl.caret = match vk {
-                VK_LEFT => prev_boundary(&fl.text, fl.caret),
-                VK_RIGHT => next_boundary(&fl.text, fl.caret),
-                VK_HOME => 0,
-                _ => fl.text.len(),
-            };
-        }),
-        _ if ctrl && vk == b'A' as u16 => field_edit(h, |fl| fl.all = true),
-        _ if ctrl && vk == b'V' as u16 => {
-            if let Some(pasted) = super::hist::get_text_capped(h, 2048) {
-                let add = match FIELD.with(|f| f.borrow().as_ref().map(|fl| fl.mode.clone())) {
-                    Some(FieldMode::Rename(_)) => pasted.replace(['\t', '\r', '\n'], " "),
-                    _ => pasted.chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect(),
-                };
-                field_edit(h, |fl| field_insert(fl, &add));
-            }
-        }
-        _ => {}
-    }
-}
-
-unsafe fn field_char(h: HWND, ch: u32) {
-    let Some(c) = char::from_u32(ch).filter(|c| !c.is_control()) else { return };
-    let s = c.to_string();
-    field_edit(h, |fl| field_insert(fl, &s));
-
-}
 
 thread_local! {
     static WIN: Cell<HWND> = const { Cell::new(null_mut()) };
@@ -520,8 +299,8 @@ fn title() -> &'static str {
 /// (glyph, name, what it holds) of each section, in order.
 fn sections() -> [(&'static str, &'static str, &'static str); 10] {
     [
-        ("\u{E790}", t!("Тема и цвета", "Theme and colors", ja: "テーマと色", pt: "Tema e cores", zh: "主题与颜色", es: "Tema y colores", de: "Design und Farben", fr: "Thème et couleurs", tr: "Tema ve renkler", tw: "佈景主題與色彩", ko: "테마 및 색상"), t!("Готовый вид панели и окон и ваши цвета поверх него", "A ready-made look for the bar and windows, and your colors on top", ja: "バーとウィンドウのできあいの外観と、その上に適用する色", pt: "Uma aparência pronta para a barra e as janelas, e suas cores por cima", zh: "任务栏和窗口的现成外观，以及在其上的自定义颜色", es: "Un aspecto listo para la barra y las ventanas, y tus colores encima", de: "Ein fertiges Aussehen für Leiste und Fenster, darüber Ihre Farben", fr: "Une apparence prête à l’emploi pour la barre et les fenêtres, personnalisée avec vos couleurs", tr: "Çubuk ve pencereler için hazır görünüm; üstüne kendi renklerini ekle", tw: "工作列與視窗的現成外觀，以及套用在其上的自訂色彩", ko: "작업 표시줄과 창의 기본 모양 및 사용자 지정 색상")),
-        ("\u{E8F1}", t!("Сохранённые виды", "Saved looks", ja: "保存した外観", pt: "Aparências salvas", zh: "已保存的外观", es: "Aspectos guardados", de: "Gespeicherte Designs", fr: "Apparences enregistrées", tr: "Kayıtlı görünümler", tw: "已儲存的外觀", ko: "저장된 모양"), t!("Свои наборы на любое настроение", "Your own looks for any mood", ja: "気分に合わせたオリジナルの外観", pt: "Suas próprias aparências para qualquer humor", zh: "随心保存自己的外观", es: "Tus propias apariencias para cada momento", de: "Eigene Designs für jede Stimmung", fr: "Vos apparences, selon vos envies", tr: "Her ruh hâline bir görünüm", tw: "依心情儲存自己的外觀", ko: "원하는 모양을 저장하고 다시 사용")),
+        ("\u{E790}", t!("Персонализация", "Personalization", ja: "個人用設定", pt: "Personalização", zh: "个性化", cs: "Přizpůsobení", es: "Personalización", de: "Personalisierung", fr: "Personnalisation", tr: "Kişiselleştirme", tw: "個人化", ko: "개인 설정"), t!("Режим и цвет акцента", "Mode and accent color", ja: "モードとアクセント カラー", pt: "Modo e cor de destaque", zh: "模式和强调色", cs: "Režim a barva motivu", es: "Modo y color de énfasis", de: "Modus und Akzentfarbe", fr: "Mode et couleur d’accentuation", tr: "Mod ve vurgu rengi", tw: "模式與輔色", ko: "모드 및 강조 색")),
+        ("\u{E91B}", t!("Прозрачность", "Transparency", ja: "透明度", pt: "Transparência", zh: "透明度", cs: "Průhlednost", es: "Transparencia", de: "Transparenz", fr: "Transparence", tr: "Saydamlık", tw: "透明度", ko: "투명도"), t!("Панель задач", "Taskbar", ja: "タスク バー", pt: "Barra de tarefas", zh: "任务栏", cs: "Hlavní panel", es: "Barra de tareas", de: "Taskleiste", fr: "Barre des tâches", tr: "Görev çubuğu", tw: "工作列", ko: "작업 표시줄")),
         ("\u{E740}", t!("Положение и размер", "Position and size", ja: "位置とサイズ", pt: "Posição e tamanho", zh: "位置与大小", es: "Posición y tamaño", de: "Position und Größe", fr: "Position et taille", tr: "Konum ve boyut", tw: "位置與大小", ko: "위치 및 크기"), t!("У какого края экрана и насколько крупно", "Which edge of the screen, and how big", ja: "画面のどの端に置くか、どのくらいの大きさか", pt: "Em qual borda da tela e de que tamanho", zh: "位于屏幕哪一边，以及大小", es: "En qué borde de la pantalla y de qué tamaño", de: "An welchem Bildschirmrand und wie groß", fr: "Bord de l’écran et dimensions", tr: "Ekranın hangi kenarında, ne kadar büyük?", tw: "螢幕的哪一側，以及大小", ko: "작업 표시줄을 둘 화면 가장자리와 크기")),
         ("\u{E8A9}", t!("Кнопки на панели", "Buttons on the bar", ja: "バーのボタン", pt: "Botões na barra", zh: "任务栏按钮", es: "Botones de la barra", de: "Schaltflächen in der Leiste", fr: "Boutons de la barre", tr: "Çubuktaki düğmeler", tw: "工作列按鈕", ko: "작업 표시줄 버튼"), t!("Где они стоят и какие видны", "Where they sit and which are shown", ja: "ボタンの位置と表示するもの", pt: "Onde ficam e quais aparecem", zh: "按钮的位置以及显示哪些", es: "Dónde van y cuáles se muestran", de: "Wo sie stehen und welche angezeigt werden", fr: "Leur position et ceux qui sont affichés", tr: "Nerede duracaklar ve hangileri görünecek?", tw: "按鈕的位置與顯示項目", ko: "버튼 위치와 표시할 항목")),
         ("\u{E7F4}", t!("Окна и уведомления", "Windows and notifications", ja: "ウィンドウと通知", pt: "Janelas e notificações", zh: "窗口与通知", es: "Ventanas y notificaciones", de: "Fenster und Benachrichtigungen", fr: "Fenêtres et notifications", tr: "Pencereler ve bildirimler", tw: "視窗與通知", ko: "창 및 알림"), t!("Как ведут себя окна, мониторы и уведомления", "How windows, monitors and notifications behave", ja: "ウィンドウ、モニター、通知の動作", pt: "Como janelas, monitores e notificações se comportam", zh: "窗口、显示器和通知的行为", es: "Cómo se comportan las ventanas, los monitores y las notificaciones", de: "Wie sich Fenster, Monitore und Benachrichtigungen verhalten", fr: "Comportement des fenêtres, des écrans et des notifications", tr: "Pencereler, ekranlar ve bildirimler nasıl davransın?", tw: "視窗、顯示器與通知的運作方式", ko: "창, 모니터 및 알림 동작 설정")),
@@ -531,10 +310,6 @@ fn sections() -> [(&'static str, &'static str, &'static str); 10] {
         ("\u{E777}", t!("Сброс", "Reset", ja: "リセット", pt: "Restaurar", zh: "重置", es: "Restablecer", de: "Zurücksetzen", fr: "Réinitialiser", tr: "Sıfırla", tw: "重設", ko: "초기화"), t!("Тема, цвета, панель. Сохранённые виды останутся", "Theme, colors, bar. Saved looks stay", ja: "テーマ、色、バー。保存した外観は残ります", pt: "Tema, cores, barra. As aparências salvas permanecem", zh: "主题、颜色、任务栏。已保存的外观保留", es: "Tema, colores, barra. Los aspectos guardados se conservan", de: "Design, Farben, Leiste. Gespeicherte Designs bleiben erhalten", fr: "Thème, couleurs et barre. Les apparences enregistrées sont conservées", tr: "Tema, renkler ve çubuk sıfırlanır. Kayıtlı görünümler kalır", tw: "佈景主題、色彩、工作列。已儲存的外觀會保留", ko: "테마, 색상, 작업 표시줄을 초기화합니다. 저장한 모양은 유지됩니다.")),
         ("\u{E700}", t!("Меню панели", "Bar menu", ja: "バーのメニュー", pt: "Menu da barra", zh: "任务栏菜单", es: "Menú de la barra", de: "Leistenmenü", fr: "Menu de la barre", tr: "Çubuk menüsü", tw: "工作列選單", ko: "작업 표시줄 메뉴"), t!("Что открывает правый клик по панели, и в каком порядке", "What a right click on the bar opens, and in what order", ja: "バーを右クリックしたときの項目とその順序", pt: "O que um clique direito na barra abre, e em que ordem", zh: "右键点击任务栏打开的内容及其顺序", es: "Lo que abre un clic derecho en la barra, y en qué orden", de: "Was ein Rechtsklick auf die Leiste öffnet, und in welcher Reihenfolge", fr: "Ce qu'ouvre un clic droit sur la barre, et dans quel ordre", tr: "Çubuğa sağ tıklamanın açtığı şey ve sırası", tw: "右鍵點擊工作列會開啟的項目及其順序", ko: "작업 표시줄을 오른쪽 클릭했을 때 열리는 항목과 순서")),
     ]
-}
-
-pub(crate) fn style_name(s: i18n::style::Style) -> &'static str {
-    s.title()
 }
 
 pub(crate) fn side_name(s: i18n::style::Side) -> &'static str {
@@ -762,188 +537,22 @@ unsafe fn shot_rows() -> Vec<Row> {
     v
 }
 
+/// Historical skins only contribute their geometry, never their paint.
+fn layout_choice(style: Style) -> Style {
+    match style { Style::Mac | Style::Dock => Style::Dock, Style::Tiling => Style::Tiling, _ => Style::Normal }
+}
+
 /// The rows of section `s`, with what each one does.
 unsafe fn rows(s: usize) -> Vec<Row> {
-    use i18n::style::{self as st, ALL, PALS, Side, Theme};
+    use i18n::style::{self as st, Side};
     let mut v = match s {
-        0 => {
-            let mut v = vec![head(t!("Тема", "Theme", ja: "テーマ", pt: "Tema", zh: "主题", es: "Tema", de: "Design", fr: "Thème", tr: "Tema", tw: "佈景主題", ko: "테마"))];
-            if st::custom_colors().is_some() && !st::following_windows() {
-                v.push(Row::new(t!("Цвета вашего вида остаются при смене темы", "Your look's colors stay on when you switch the theme", ja: "テーマを切り替えても外観の色はそのままです", pt: "As cores da sua aparência continuam ao trocar o tema", zh: "切换主题时，外观的颜色保持不变", tw: "切換佈景主題時，外觀的色彩會維持不變"), Kind::Note, |_| {}));
-            }
-            for (k, &s) in ALL.iter().enumerate() {
-                v.push(radio(style_name(s), s == style(), move || {
-                    st::set_style(s);
-                    relook(false);
-                }).swatch(PALS[k].accent).hint(if s.beta() { "BETA" } else { "" }));
-            }
-            v.push(head(t!("Цвета поверх темы", "Colors on top of the theme", ja: "テーマの上に適用する色", pt: "Cores sobre o tema", zh: "在主题之上的颜色", es: "Colores sobre el tema", de: "Farben über dem Design", fr: "Couleurs personnalisées par-dessus le thème", tr: "Temanın üstüne renk ekle", tw: "覆蓋於佈景主題上的色彩", ko: "테마 색상 사용자 지정")));
-            let names = [
-                t!("Фон", "Background", ja: "背景", pt: "Fundo", zh: "背景", es: "Fondo", de: "Hintergrund", fr: "Arrière-plan", tr: "Arka plan", tw: "背景", ko: "배경"),
-                t!("Линии и рамки", "Lines and borders", ja: "線と枠", pt: "Linhas e bordas", zh: "线条与边框", es: "Líneas y bordes", de: "Linien und Rahmen", fr: "Lignes et bordures", tr: "Çizgiler ve kenarlıklar", tw: "線條與邊框", ko: "선 및 테두리"),
-                t!("Наведение", "Hover", ja: "ホバー", pt: "Passar o mouse", zh: "悬停", es: "Al pasar el puntero", fr: "Survol", tr: "Üzerine gelince", tw: "滑鼠懸停", ko: "마우스를 올렸을 때"),
-                t!("Нажатие и выбранное", "Pressed and selected", ja: "押下中と選択中", pt: "Pressionado e selecionado", zh: "按下和选中", es: "Presionado y seleccionado", de: "Gedrückt und ausgewählt", fr: "Enfoncé et sélectionné", tr: "Basılı ve seçili", tw: "按下與選取", ko: "눌림 및 선택"),
-                t!("Акцент", "Accent", ja: "アクセント", pt: "Destaque", zh: "强调色", es: "Énfasis", de: "Akzent", fr: "Accentuation", tr: "Vurgu", tw: "強調色", ko: "강조색"),
-                t!("Текст", "Text", ja: "テキスト", pt: "Texto", zh: "文本", es: "Texto", fr: "Texte", tr: "Metin", tw: "文字", ko: "글자 크기"),
-                t!("Второстепенный текст", "Secondary text", ja: "補助テキスト", pt: "Texto secundário", zh: "次要文本", es: "Texto secundario", de: "Sekundärer Text", fr: "Texte secondaire", tr: "İkincil metin", tw: "次要文字", ko: "보조 텍스트"),
-            ];
-            let cur = st::custom_colors().unwrap_or([u32::MAX; 7]);
-            let p = st::pal();
-            let now = [p.bg, p.line, p.hover, p.active, p.accent, p.text, p.dim]; // what is shown now: the dialog starts there
-            for (i, n) in names.into_iter().enumerate() {
-                let mine = if cur[i] != u32::MAX { t!("свой", "custom", ja: "カスタム", pt: "personalizada", zh: "自定义", es: "personalizado", de: "eigene", fr: "personnalisé", tr: "özel", tw: "自訂", ko: "사용자 지정") } else { "" };
-                v.push(Row::new(n, Kind::Action, move |_| pick_color(i, now[i])).swatch(now[i]).hint(mine));
-            }
-            v.push(Row::new(t!("Вернуть цвета темы", "Back to the theme's colors", ja: "テーマの色に戻す", pt: "Voltar às cores do tema", zh: "恢复主题颜色", es: "Volver a los colores del tema", de: "Zurück zu den Farben des Designs", fr: "Rétablir les couleurs du thème", tr: "Temanın renklerine dön", tw: "還原為佈景主題色彩", ko: "테마 색상으로 되돌리기"), Kind::Danger, |_| {
-                st::reset_custom();
-                relook(false);
-            }));
-            v.push(head(t!("Прозрачность", "Transparency", ja: "透明度", pt: "Transparência", zh: "透明度", es: "Transparencia", de: "Transparenz", fr: "Transparence", tr: "Saydamlık", tw: "透明度", ko: "투명도")));
-            let opts: Vec<_> = st::OPACITIES.into_iter().map(|v| (v, pct(v))).collect();
-            v.push(choice(t!("Непрозрачность панели", "Bar opacity", ja: "バーの不透明度", pt: "Opacidade da barra", zh: "任务栏不透明度", es: "Opacidad de la barra", de: "Deckkraft der Leiste", fr: "Opacité de la barre", tr: "Çubuk opaklığı", tw: "工作列不透明度", ko: "작업 표시줄 불투명도"), &opts, st::bar_opacity(), |v| {
-                st::set_bar_opacity(v);
-                relook(false);
-            }));
-            v.push(toggle(t!("Прозрачный фон превью окон", "Transparent preview background", ja: "プレビューの背景を透過", pt: "Fundo transparente nas prévias", zh: "透明预览背景", tw: "視窗預覽透明背景"), opt(Opt::PreviewGlass) != 0, || flip(Opt::PreviewGlass)));
-            v
-        }
-        1 => {
-            let list = st::themes();
-            let now = Theme::current("");
-            let mut v = vec![head(if list.is_empty() { t!("Пока пусто: настройте вид и сохраните", "None yet: set up a look and save it", ja: "まだありません: 外観を設定して保存してください", pt: "Nenhum ainda: monte uma aparência e salve", zh: "暂无：设置好外观后保存", es: "Ninguna todavía: crea una apariencia y guárdala", de: "Noch keine: Gestalten Sie ein Design und speichern Sie es", fr: "Aucune pour le moment : configurez une apparence et enregistrez-la", tr: "Henüz yok: bir görünüm ayarla ve kaydet", tw: "尚無外觀：設定好外觀後即可儲存", ko: "저장된 모양이 없습니다. 모양을 설정한 뒤 저장하세요.") } else { t!("Мои виды", "My looks", ja: "マイ外観", pt: "Minhas aparências", zh: "我的外观", es: "Mis aspectos", de: "Meine Designs", fr: "Mes apparences", tr: "Görünümlerim", tw: "我的外觀", ko: "내 모양") })];
-            let active = active_look(&list, &now);
-            for (k, th) in list.iter().enumerate() {
-                let accent = if th.colors[4] != u32::MAX { th.colors[4] } else { PALS[ALL.iter().position(|&s| s == th.style).unwrap_or(0)].accent };
-                let same = active == Some(k);
-                let hint = if same && th.style != now.style {
-                    tf!("{} (сейчас {})", "{} (now {})", ja: "{} (現在 {})", pt: "{} (agora {})", zh: "{}（当前 {}）", tw: "{}（目前為 {}）", style_name(th.style), style_name(now.style))
-                } else {
-                    style_name(th.style).to_string()
-                };
-                let name = th.name.clone();
-                v.push(radio(th.name.clone(), same, move || {
-                    if let Some(t) = st::themes().get(k) {
-                        t.apply();
-                        ACTIVE_LOOK.with(|a| *a.borrow_mut() = Some(name.clone()));
-                        relook(false);
-                    }
-                }).swatch(accent).hint(hint));
-            }
-            // Follow Windows: one saved look for the light app mode, one for the dark; a click takes the next one
-            if !list.is_empty() {
-                let names = st::windows_looks();
-                v.push(head(t!("Как в Windows", "Follow Windows", ja: "Windows に合わせる", pt: "Seguir o Windows", zh: "跟随 Windows", tw: "跟隨 Windows")));
-                for light in [true, false] {
-                    let label = if light { t!("Светлый", "Light", ja: "ライト", pt: "Claro", zh: "浅色", tw: "淺色") } else { t!("Тёмный", "Dark", ja: "ダーク", pt: "Escuro", zh: "深色", tw: "深色") };
-                    let cur = if light { &names.light } else { &names.dark };
-                    let hint = if cur.is_empty() { t!("Выбрать…", "Choose…", ja: "選択…", pt: "Escolher…", zh: "选择…", tw: "選擇…").to_string() } else { cur.clone() };
-                    v.push(Row::new(label, Kind::Action, move |_| {
-                        let list = st::themes();
-                        let mut names = st::windows_looks();
-                        let slot = if light { &mut names.light } else { &mut names.dark };
-                        let next = list.iter().position(|t| t.name == *slot).map_or(0, |i| (i + 1) % list.len().max(1));
-                        if let Some(t) = list.get(next) {
-                            *slot = t.name.clone();
-                            let _ = st::set_windows_looks(&names);
-                            relook(true);
-                        }
-                    }).hint(hint));
-                }
-                if names != st::WindowsLooks::default() {
-                    v.push(Row::new(t!("Использовать постоянный вид", "Use the fixed look", ja: "固定の外観を使う", pt: "Usar aparência fixa", zh: "恢复固定外观", tw: "改用單一外觀"), Kind::Action, |_| {
-                        let _ = st::set_windows_looks(&Default::default());
-                        relook(true);
-                    }));
-                }
-            }
-            if !list.is_empty() {
-                v.push(head("")); // the button on a card of its own
-            }
-            v.push(Row::new(t!("Запомнить то, что сейчас на экране", "Save what is on screen now", ja: "今の外観を保存", pt: "Salvar o que está na tela agora", zh: "保存当前外观", es: "Guardar lo que se ve ahora", de: "Aktuelle Ansicht speichern", fr: "Enregistrer l’apparence actuelle", tr: "Ekrandaki görünümü kaydet", tw: "儲存目前畫面外觀", ko: "현재 모양 저장"), Kind::Action, |_| {
-                let mut list = st::themes();
-                let name = |n: usize| tf!("Шаблон {}", "Template {}", ja: "テンプレート {}", pt: "Modelo {}", zh: "模板 {}", es: "Plantilla {}", de: "Vorlage {}", fr: "Modèle {}", tr: "Şablon {}", tw: "範本 {}", ko: "테마 {}", n);
-                let n = (1..).find(|&n| !list.iter().any(|t| t.name == name(n))).unwrap_or(1);
-                list.push(Theme::current(&name(n)));
-                st::save_themes(&list);
-            }));
-            v.push(Row::new(t!("Сохранить виды в файл…", "Export the looks to a file…", ja: "外観をファイルに書き出す…", pt: "Exportar as aparências para um arquivo…", zh: "将外观导出到文件…", es: "Exportar los aspectos a un archivo…", de: "Designs in eine Datei exportieren…", fr: "Exporter les apparences vers un fichier…", tr: "Görünümleri bir dosyaya aktar…", tw: "將外觀匯出到檔案…", ko: "모양을 파일로 내보내기…"), Kind::Action, |_| {
-                export_looks();
-            }));
-            v.push(Row::new(t!("Добавить виды из файла…", "Import looks from a file…", ja: "外観をファイルから読み込む…", pt: "Importar aparências de um arquivo…", zh: "从文件导入外观…", es: "Importar aspectos de un archivo…", de: "Designs aus einer Datei importieren…", fr: "Importer des apparences depuis un fichier…", tr: "Görünümleri bir dosyadan al…", tw: "從檔案匯入外觀…", ko: "파일에서 모양 가져오기…"), Kind::Action, |_| {
-                import_looks();
-            }));
-            // every saved look has its own Share, Rename and Delete chips; Import and Rename open a text box in the row itself
-            let field = FIELD.with(|f| f.borrow().clone());
-            let field_hint = |f: &Field| -> String {
-                if !f.error.is_empty() {
-                    f.error.clone()
-                } else if f.mode == FieldMode::Import {
-                    t!("Вставьте код (Ctrl+V), Enter: импорт, Esc: отмена", "Paste the code (Ctrl+V), Enter: import, Esc: cancel", ja: "コードを貼り付け (Ctrl+V)、Enter: インポート、Esc: キャンセル", pt: "Cole o código (Ctrl+V), Enter: importar, Esc: cancelar", zh: "粘贴代码（Ctrl+V），Enter 导入，Esc 取消", tw: "貼上代碼（Ctrl+V），Enter：匯入，Esc：取消").to_string()
-                } else {
-                    t!("Enter: сохранить, Esc: отмена", "Enter: save, Esc: cancel", ja: "Enter: 保存、Esc: キャンセル", pt: "Enter: salvar, Esc: cancelar", zh: "Enter 保存，Esc 取消", tw: "Enter：儲存，Esc：取消").to_string()
-                }
-            };
-            match &field {
-                Some(f) if f.mode == FieldMode::Import => {
-                    v.push(Row::new(f.text.clone(), Kind::Field, |_| {}).hint(field_hint(f)));
-                }
-                _ => {
-                    v.push(Row::new(t!("Импортировать вид из кода", "Import a look from code", ja: "コードから外観をインポート", pt: "Importar aparência de um código", zh: "从代码导入外观", tw: "從代碼匯入外觀"), Kind::Action, |_| open_field(FieldMode::Import, String::new())));
-                }
-            }
-            if !list.is_empty() {
-                v.push(head(t!("Мои виды: поделиться, переименовать, удалить", "My looks: share, rename, delete", ja: "マイ外観: 共有・名前の変更・削除", pt: "Minhas aparências: compartilhar, renomear, excluir", zh: "我的外观：分享、重命名、删除", tw: "我的外觀：分享、重新命名、刪除")));
-                let now = Theme::current("");
-                let active = active_look(&list, &now);
-                for (k, th) in list.iter().enumerate() {
-                    if let Some(f) = field.as_ref().filter(|f| f.mode == FieldMode::Rename(k)) {
-                        v.push(Row::new(f.text.clone(), Kind::Field, |_| {}).hint(field_hint(f)));
-                        continue;
-                    }
-                    let accent = if th.colors[4] != u32::MAX { th.colors[4] } else { PALS[ALL.iter().position(|&s| s == th.style).unwrap_or(0)].accent };
-                    let chips = vec![
-                        t!("Поделиться", "Share", ja: "共有", pt: "Compartilhar", zh: "分享", tw: "分享").to_string(),
-                        t!("Переименовать", "Rename", ja: "名前を変更", pt: "Renomear", zh: "重命名", tw: "重新命名").to_string(),
-                        t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除", tw: "刪除").to_string(),
-                    ];
-                    let (name, style) = (th.name.clone(), style_name(th.style));
-                    let on = active == Some(k);
-                    let hint = if COPIED.get() == Some(k) {
-                        t!("Скопировано", "Copied", ja: "コピーしました", pt: "Copiado", zh: "已复制", tw: "已複製").to_string()
-                    } else if on && th.style != now.style {
-                        tf!("{} (сейчас {})", "{} (now {})", ja: "{} (現在 {})", pt: "{} (agora {})", zh: "{}（当前 {}）", tw: "{}（目前為 {}）", style, style_name(now.style))
-                    } else {
-                        style.to_string()
-                    };
-                    v.push(Row::new(th.name.clone(), Kind::Choice(chips, None), move |opt| match opt {
-                        0 => {
-                            if let Some(mut t) = st::themes().get(k).cloned() {
-                                // the code carries the base theme that is on screen now, so the receiver matches
-                                let cur = Theme::current("");
-                                if look_is_on(&t, &cur) {
-                                    t.style = cur.style;
-                                }
-                                if super::hist::set_text(WIN.get(), &t.share_code()) {
-                                    COPIED.set(Some(k));
-                                }
-                            }
-                        }
-                        1 => open_field(FieldMode::Rename(k), name.clone()),
-                        2 => {
-                            let mut list = st::themes();
-                            if k < list.len() {
-                                list.remove(k);
-                                st::save_themes(&list);
-                                relook(false);
-                            }
-                            COPIED.set(None);
-                        }
-                        _ => {}
-                    }).swatch(accent).hint(hint));
-                }
-            }
-            v
-        }
+        0 => vec![Row::new(t!("Режим и цвет акцента", "Mode and accent color", ja: "モードとアクセント カラー", pt: "Modo e cor de destaque", zh: "模式和强调色", cs: "Režim a barva motivu", es: "Modo y color de énfasis", de: "Modus und Akzentfarbe", fr: "Mode et couleur d’accentuation", tr: "Mod ve vurgu rengi", tw: "模式與輔色", ko: "모드 및 강조 색"), Kind::Action, |_| crate::fly::menus::open_appearance())
+            .swatch(st::effective_accent())],
+        1 => vec![
+            Row::new(t!("Прозрачность", "Transparency", ja: "透明度", pt: "Transparência", zh: "透明度", cs: "Průhlednost", es: "Transparencia", de: "Transparenz", fr: "Transparence", tr: "Saydamlık", tw: "透明度", ko: "투명도"), Kind::Action, |_| crate::opacity_dialog::open())
+                .hint(pct(crate::opacity_slider::transparency(crate::opacity_dialog::opacity()))),
+            toggle(t!("Прозрачный фон превью окон", "Transparent preview background", ja: "プレビューの背景を透過", pt: "Fundo transparente nas prévias", zh: "透明预览背景", tw: "視窗預覽透明背景"), opt(Opt::PreviewGlass) != 0, || flip(Opt::PreviewGlass)),
+        ],
         2 => {
             let sides: Vec<_> = [Side::Bottom, Side::Top, Side::Left, Side::Right].into_iter().map(|s| (s, side_name(s).to_string())).collect();
             let delays: Vec<_> = [500u32, 1000, 2000, 5000].into_iter().map(|ms| (ms, tf!("{} с", "{} s", ja: "{} 秒", pt: "{} s", zh: "{} 秒", tr: "{} sn", tw: "{} 秒", ko: "{}초", ms as f32 / 1000.0))).collect();
@@ -968,6 +577,16 @@ unsafe fn rows(s: usize) -> Vec<Row> {
             .collect();
             let mut rows = vec![
                 head(t!("Положение", "Position", ja: "位置", pt: "Posição", zh: "位置", es: "Posición", tr: "Konum", tw: "位置", ko: "위치")),
+                choice(t!("Компоновка", "Layout", ja: "レイアウト", pt: "Layout", zh: "布局", cs: "Rozložení", es: "Diseño", de: "Layout", fr: "Disposition", tr: "Düzen", tw: "版面配置", ko: "레이아웃"), &[
+                    (Style::Normal, t!("По настройкам", "Bar settings", ja: "バー設定", pt: "Da barra", zh: "按栏设置", cs: "Podle lišty", es: "Según la barra", de: "Leistenoptionen", fr: "Selon la barre", tr: "Çubuğa göre", tw: "依工作列設定", ko: "작업 표시줄 설정").to_string()),
+                    (Style::Dock, t!("Док", "Dock", ja: "ドック", pt: "Dock", zh: "程序坞", cs: "Dok", es: "Dock", de: "Dock", fr: "Dock", tr: "Dock", tw: "Dock", ko: "독").to_string()),
+                    (Style::Tiling, t!("Сверху", "Top strip", ja: "上部バー", pt: "Barra superior", zh: "顶栏", cs: "Horní lišta", es: "Barra superior", de: "Obere Leiste", fr: "Barre en haut", tr: "Üst şerit", tw: "上方列", ko: "상단 바").to_string()),
+                ], layout_choice(st::layout_style()), |layout| {
+                    if st::try_set_layout_style(layout).is_err() {
+                        let message = t!("Не удалось сохранить компоновку панели.", "Could not save the bar layout.", ja: "バーのレイアウトを保存できませんでした。", pt: "Não foi possível salvar o layout.", zh: "无法保存任务栏布局。", cs: "Rozložení se nepodařilo uložit.", es: "No se pudo guardar el diseño.", de: "Das Layout konnte nicht gespeichert werden.", fr: "Impossible d’enregistrer la disposition.", tr: "Çubuk düzeni kaydedilemedi.", tw: "無法儲存工作列版面配置。", ko: "레이아웃을 저장할 수 없습니다.");
+                        MessageBoxW(WIN.get(), wide(message).as_ptr(), wide("ElevenRust").as_ptr(), MB_OK | MB_ICONWARNING);
+                    } else { relook(true); }
+                }),
                 choice(t!("Где панель", "Where the bar is", ja: "バーの位置", pt: "Onde fica a barra", zh: "任务栏位置", es: "Dónde está la barra", de: "Wo die Leiste ist", fr: "Position de la barre", tr: "Çubuk nerede dursun?", tw: "工作列所在位置", ko: "작업 표시줄 위치"), &sides, st::side(), |s| {
                     st::set_side(s);
                     relook(true);
@@ -1043,14 +662,14 @@ unsafe fn rows(s: usize) -> Vec<Row> {
                     relook(false);
                 }),
             ];
-            if st::autohide() && !matches!(st::style(), Style::Dock | Style::Mac) {
+            if st::autohide() && !matches!(st::layout_style(), Style::Dock | Style::Mac) {
                 rows.push(toggle(t!("Floating bar", "Floating bar", ja: "フローティングバー", pt: "Barra flutuante", zh: "悬浮任务栏", fr: "Barre flottante", tw: "浮動工作列"), st::floating(), || {
                     st::set_floating(!st::floating());
                     relook(true);
                 }));
             }
             // the floating dock works without auto-hide: windows keep the whole screen and the bar floats over them
-            if !matches!(st::style(), Style::Dock | Style::Mac) && st::side() == Side::Bottom {
+            if !matches!(st::layout_style(), Style::Dock | Style::Mac) && st::side() == Side::Bottom {
                 rows.push(toggle(t!("Плавающий док: панель парит над окнами во весь экран", "Floating dock: the bar floats over full-screen windows", ja: "フローティングドック: 全画面ウィンドウの上にバーを浮かせる", pt: "Doca flutuante: a barra flutua sobre janelas em tela cheia", zh: "悬浮停靠栏：任务栏悬浮在占满全屏的窗口上方", es: "Dock flotante: la barra flota sobre ventanas a pantalla completa", fr: "Dock flottant : la barre flotte au-dessus des fenêtres plein écran", de: "Floating Dock: Leiste schwebt über bildfüllenden Fenstern", ko: "플로팅 도크: 전체 화면 창 위에 작업 표시줄이 떠 있음", tw: "浮動 Dock：工作列浮動於全螢幕視窗上方"), crate::opt(Opt::FloatDock) != 0, || {
                     flip(Opt::FloatDock);
                     relook(true);
@@ -1381,14 +1000,6 @@ unsafe fn rows(s: usize) -> Vec<Row> {
     v
 }
 
-/// One colour of the look, from the Windows colour dialog.
-unsafe fn pick_color(i: usize, now: u32) {
-    if let Some(c) = ask_color(WIN.get(), now) {
-        i18n::style::set_custom_color(i, Some(c));
-        relook(false);
-    }
-}
-
 /// The Windows colour dialog, starting at `now`; None when cancelled.
 pub(crate) unsafe fn ask_color(owner: HWND, now: u32) -> Option<u32> {
     use windows_sys::Win32::UI::Controls::Dialogs::{CC_FULLOPEN, CC_RGBINIT, CHOOSECOLORW, ChooseColorW};
@@ -1404,92 +1015,6 @@ pub(crate) unsafe fn ask_color(owner: HWND, now: u32) -> Option<u32> {
     let ok = ChooseColorW(&mut cc) != 0;
     *CUST.lock().unwrap() = cust;
     ok.then_some(cc.rgbResult)
-}
-
-/// A file to save the looks to (`save`) or to read them from, the usual save/open dialog; None when cancelled.
-unsafe fn ask_look_file(save: bool) -> Option<String> {
-    use windows_sys::Win32::UI::Controls::Dialogs::{OFN_FILEMUSTEXIST, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW, GetOpenFileNameW, GetSaveFileNameW};
-    let mut buf = [0u16; 260];
-    let name = wide(if save { "ElevenRust looks.txt" } else { "" });
-    buf[..name.len()].copy_from_slice(&name);
-    // the filter needs its second 0: `wide` appends one, the text itself carries the first
-    let filter = wide("Text (*.txt)\0*.txt\0All files (*.*)\0*.*\0");
-    let defext = wide("txt");
-    let mut ofn: OPENFILENAMEW = zeroed();
-    ofn.lStructSize = size_of::<OPENFILENAMEW>() as u32;
-    ofn.hwndOwner = WIN.get();
-    ofn.lpstrFilter = filter.as_ptr();
-    ofn.lpstrFile = buf.as_mut_ptr();
-    ofn.nMaxFile = buf.len() as u32;
-    if save {
-        ofn.lpstrDefExt = defext.as_ptr();
-        ofn.Flags = OFN_OVERWRITEPROMPT;
-    } else {
-        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
-    }
-    (if save { GetSaveFileNameW(&mut ofn) } else { GetOpenFileNameW(&mut ofn) } != 0).then(|| {
-        let end = buf.iter().position(|&c| c == 0).unwrap_or(0);
-        String::from_utf16_lossy(&buf[..end])
-    })
-}
-
-/// A small message under the saved looks' own name (what the import and the export tell the user).
-unsafe fn look_msg(text: &str, flags: u32) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW;
-    MessageBoxW(WIN.get(), wide(text).as_ptr(), wide(t!("Сохранённые виды", "Saved looks", ja: "保存した外観", pt: "Aparências salvas", zh: "已保存的外观", es: "Aspectos guardados", de: "Gespeicherte Designs", fr: "Apparences enregistrées", tr: "Kayıtlı görünümler", tw: "已儲存的外觀", ko: "저장된 모양")).as_ptr(), flags);
-}
-
-/// Writes every saved look to one text file (the same lines `themes.txt` carries), so the set travels between
-/// machines and stays readable in an editor.
-unsafe fn export_looks() {
-    let list = i18n::style::themes();
-    if list.is_empty() {
-        look_msg(t!("Пока нечего экспортировать — сохраните вид", "Nothing to export yet — save a look first", ja: "まだ書き出すものがありません — 外観を保存してください", pt: "Nada para exportar ainda — salve uma aparência primeiro", zh: "暂无可导出的内容——请先保存外观", es: "Nada que exportar todavía — guarda un aspecto primero", de: "Noch nichts zu exportieren — speichern Sie zuerst ein Design", fr: "Rien à exporter pour l'instant — enregistrez d'abord une apparence", tr: "Henüz aktarılacak bir şey yok — önce bir görünüm kaydet", tw: "尚無可匯出的內容——請先儲存外觀", ko: "아직 내보낼 것이 없습니다 — 먼저 모양을 저장하세요"), windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION);
-        return;
-    }
-    let Some(path) = ask_look_file(true) else { return };
-    if std::fs::write(&path, i18n::style::themes_text(&list)).is_err() {
-        look_msg(t!("Не удалось записать файл", "Could not write the file", ja: "ファイルを書き込めませんでした", pt: "Não foi possível gravar o arquivo", zh: "无法写入文件", es: "No se pudo escribir el archivo", de: "Die Datei konnte nicht geschrieben werden", fr: "Impossible d'écrire le fichier", tr: "Dosya yazılamadı", tw: "無法寫入檔案", ko: "파일을 쓸 수 없습니다"), windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONWARNING);
-    }
-}
-
-/// Adds the looks a text file carries to the saved set: every look that parses, in order, under its own name —
-/// a name the set already holds comes in as "Name 2", and a look the set has word for word stays out.
-unsafe fn import_looks() {
-    let Some(path) = ask_look_file(false) else { return };
-    let Ok(bytes) = std::fs::read(&path) else {
-        look_msg(t!("Не удалось прочитать файл", "Could not read the file", ja: "ファイルを読み込めませんでした", pt: "Não foi possível ler o arquivo", zh: "无法读取文件", es: "No se pudo leer el archivo", de: "Die Datei konnte nicht gelesen werden", fr: "Impossible de lire le fichier", tr: "Dosya okunamadı", tw: "無法讀取檔案", ko: "파일을 읽을 수 없습니다"), windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONWARNING);
-        return;
-    };
-    // UTF-8, or the UTF-16 a Notepad "Unicode" save leaves (a byte order mark says which)
-    let text = if bytes.starts_with(&[0xFF, 0xFE]) {
-        String::from_utf16_lossy(&bytes[2..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<u16>>())
-    } else {
-        String::from_utf8_lossy(&bytes).into_owned()
-    };
-    let mut list = i18n::style::themes();
-    let mut added = 0usize;
-    for t in i18n::style::themes_from_text(&text) {
-        let mut name = t.name.clone();
-        let mut k = 2;
-        loop {
-            match list.iter().find(|x| x.name == name) {
-                None => break,
-                Some(x) if x.style == t.style && x.colors == t.colors && x.opacity == t.opacity => { name.clear(); break; } // the set has this look already
-                Some(_) => { name = format!("{} {}", t.name, k); k += 1; }
-            }
-        }
-        if !name.is_empty() {
-            list.push(i18n::style::Theme { name, ..t });
-            added += 1;
-        }
-    }
-    if added == 0 {
-        look_msg(t!("В файле нет новых видов", "No new looks in the file", ja: "ファイルに新しい外観はありません", pt: "Nenhuma aparência nova no arquivo", zh: "文件中没有新外观", es: "No hay aspectos nuevos en el archivo", de: "Keine neuen Designs in der Datei", fr: "Aucune nouvelle apparence dans le fichier", tr: "Dosyada yeni görünüm yok", tw: "檔案中沒有新外觀", ko: "파일에 새로운 모양이 없습니다"), windows_sys::Win32::UI::WindowsAndMessaging::MB_ICONINFORMATION);
-    } else {
-        i18n::style::save_themes(&list);
-        relook(false);
-    }
 }
 
 /// The next row the keyboard can stand on after `from`, downwards or upwards; stays put at the ends.
@@ -1597,8 +1122,6 @@ unsafe fn goto(h: HWND, s: usize) {
     RESET_ARMED.set(false); // a reset that was asked for the last section stays behind
     if s != SEC.get() {
         SEC.set(s); FOCUS.set(None); SCROLL.set(0); ARMED.set(false);
-        FIELD.with(|f| *f.borrow_mut() = None);
-        COPIED.set(None);
     }
     if Q.with_borrow(|q| !q.is_empty()) {
         Q.with_borrow_mut(|q| q.clear()); // a section picked while the search is on: its own rows come back
@@ -1819,14 +1342,15 @@ unsafe fn paint(h: HWND) {
     } else {
         (t!("Найдено в настройках", "Search results", ja: "検索結果", pt: "Resultados da busca", zh: "搜索结果", es: "Resultados de la búsqueda", de: "Suchergebnisse", fr: "Résultats de la recherche", tr: "Arama sonuçları", tw: "搜尋結果", ko: "검색 결과"), t!("Клик по строке открывает настройку в её разделе", "A click opens the setting in its section", ja: "クリックでその設定のセクションを開きます", pt: "Um clique abre a configuração em sua seção", zh: "点击后在对应分区中打开该设置", es: "Un clic abre la configuración en su sección", de: "Ein Klick öffnet die Einstellung in ihrem Bereich", fr: "Un clic ouvre le réglage dans sa section", tr: "Tıklama, ayarı kendi bölümünde açar", tw: "點擊後在其分類中開啟該設定", ko: "클릭하면 해당 설정의 섹션에서 엽니다"))
     };
-    let reset_w = if q.is_empty() { sc(104) } else { 0 };
+    let can_reset = q.is_empty() && SEC.get() != 0;
+    let reset_w = if can_reset { sc(104) } else { 0 };
     SelectObject(dc, f_title);
     text(dc, name, RECT { left: cl, top: sc(14), right: crt - reset_w, bottom: sc(48) }, p.text, DT_LEFT);
     SelectObject(dc, f_small);
     text(dc, sub, RECT { left: cl, top: sc(46), right: crt, bottom: sc(66) }, p.dim, DT_LEFT);
     // the section's reset, at the top right corner: the first click asks (the pill turns red), the second puts
     // every setting of the section back to how a fresh install shows them. The search's list has no section.
-    if q.is_empty() {
+    if can_reset {
         let armed = RESET_ARMED.get();
         let reset_rc = RECT { left: crt - sc(96), top: sc(15), right: crt, bottom: sc(45) };
         let pill_c = if armed { mix(card, i18n::style::BAD, 0.18) } else if hov == Some(Hit::Reset) { mix(card, p.text, 0.09) } else { mix(side, p.text, 0.03) };
@@ -1888,45 +1412,6 @@ unsafe fn paint(h: HWND) {
             continue;
         }
         // Reverse hit testing gives the choice chips priority over their enclosing row.
-        hits.push((rc, Hit::Row(i)));
-        if let Kind::Field = r.kind {
-            // an inline text box: accent border, the text (or the selected text), a caret and a hint or the error
-            let inner = RECT { left: rc.left + sc(8), top: rc.top + sc(5), right: rc.right - sc(8), bottom: rc.bottom - sc(5) };
-            fill(dc, inner, p.accent, rr(10));
-            let b = RECT { left: inner.left + sc(1), top: inner.top + sc(1), right: inner.right - sc(1), bottom: inner.bottom - sc(1) };
-            fill(dc, b, mix(card, p.bg, 0.4), rr(9));
-            let fl = FIELD.with(|f| f.borrow().clone());
-            let (txt, caret, all) = fl.as_ref().map(|f| (f.text.clone(), f.caret, f.all)).unwrap_or((r.label.clone(), r.label.len(), false));
-            let mut hint_w = 0;
-            if !r.hint.is_empty() {
-                SelectObject(dc, f_small);
-                hint_w = text_size(dc, f_small, &r.hint).0.min((inner.right - inner.left) / 2) + sc(16);
-                let err = fl.as_ref().is_some_and(|f| !f.error.is_empty());
-                text(dc, &r.hint, RECT { left: inner.right - hint_w, right: inner.right - sc(10), ..inner }, if err { i18n::style::BAD } else { p.dim }, DT_RIGHT);
-            }
-            let tr = RECT { left: inner.left + sc(10), top: inner.top, right: (inner.right - hint_w - sc(4)).max(inner.left + sc(20)), bottom: inner.bottom };
-            SelectObject(dc, f_body);
-            let tw = text_size(dc, f_body, &txt).0;
-            if all && !txt.is_empty() {
-                let hl = RECT { left: tr.left - sc(2), top: tr.top + sc(6), right: (tr.left + tw + sc(2)).min(tr.right), bottom: tr.bottom - sc(6) };
-                fill(dc, hl, p.accent, rr(6));
-                text(dc, &txt, tr, on_accent(), DT_LEFT);
-            } else {
-                // long text (a pasted code) scrolls so its end, where the caret is, stays in view
-                let x = tr.left - (tw - (tr.right - tr.left)).max(0);
-                let saved2 = SaveDC(dc);
-                IntersectClipRect(dc, tr.left, tr.top, tr.right, tr.bottom);
-                text(dc, &txt, RECT { left: x, right: tr.right, ..tr }, p.text, DT_LEFT);
-                let cx = x + text_size(dc, f_body, &txt[..caret.min(txt.len())]).0;
-                if cx >= tr.left && cx <= tr.right - sc(2) {
-                    fill(dc, RECT { left: cx, top: tr.top + sc(9), right: cx + sc(2), bottom: tr.bottom - sc(9) }, p.text, 0);
-                }
-                RestoreDC(dc, saved2);
-            }
-            SelectObject(dc, f_body);
-            continue;
-        }
-        // Reverse hit testing gives the choice chips priority over their enclosing row.
         if i > 0 && rs[i - 1].live() {
             fill(dc, RECT { left: cl + sc(16), top: rc.top, right: crt - sc(16), bottom: rc.top + 1 }, line, 0);
         }
@@ -1935,7 +1420,7 @@ unsafe fn paint(h: HWND) {
         if focused {
             ring(inner, rr(12));
         }
-        if hov == Some(Hit::Row(i)) && !matches!(r.kind, Kind::Choice(..) | Kind::Field) {
+        if hov == Some(Hit::Row(i)) && !matches!(r.kind, Kind::Choice(..)) {
             fill(dc, if focused { RECT { left: inner.left + sc(2), top: inner.top + sc(2), right: inner.right - sc(2), bottom: inner.bottom - sc(2) } } else { inner }, hover_c, rr(10));
         }
         let (mut lx, mut rx) = (rc.left + sc(16), rc.right - sc(16));
@@ -1997,7 +1482,7 @@ unsafe fn paint(h: HWND) {
                 rx -= sc(26);
             }
             Kind::Danger => label_c = i18n::style::BAD,
-            Kind::Head | Kind::Note | Kind::Field => {}
+            Kind::Head | Kind::Note => {}
             Kind::MenuList => {} // the picture draws itself (and its own chips) above
         }
         let hint = if r.confirm && ARMED.get() { t!("Нажмите ещё раз, чтобы подтвердить", "Click again to confirm", ja: "もう一度クリックして確定", pt: "Clique de novo para confirmar", zh: "再次点击以确认", es: "Haz clic otra vez para confirmar", de: "Zum Bestätigen erneut klicken", fr: "Cliquez à nouveau pour confirmer", tr: "Onaylamak için tekrar tıkla", tw: "再按一下以確認", ko: "한 번 더 눌러 확인") } else { r.hint.as_str() };
@@ -2161,14 +1646,6 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             KEYS.set(false);
             autoscroll(h, false, x, y);
             let clicked = hit(x, y);
-            if FIELD.with(|f| f.borrow().is_some()) {
-                let on_field = matches!(clicked, Some(Hit::Row(i)) if matches!(rows(SEC.get()).get(i).map(|r| &r.kind), Some(Kind::Field)));
-                if !on_field {
-                    FIELD.with(|f| *f.borrow_mut() = None); // a click elsewhere drops the open text box
-                } else {
-                    return 0;
-                }
-            }
             match clicked {
                 Some(Hit::Search) => {
                     SEARCH_F.set(true); // the caret comes up: what is typed goes to the search
@@ -2268,21 +1745,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_KEYDOWN => {
             autoscroll(h, false, 0, 0); // any key lets go of the autoscroll, Esc included
-            if FIELD.with(|f| f.borrow().is_some()) {
-                field_key(h, wp as u16);
-            } else {
-                key(h, wp as u16);
-            }
+            key(h, wp as u16);
         }
         WM_CHAR => {
             RESET_ARMED.set(false); // the search's list has no section to reset
-            if FIELD.with(|f| f.borrow().is_some()) {
-                if wp < 32 || wp == 127 {
-                    return 0; // keys that closed a field still send their character: never beep
-                }
-                field_char(h, wp as u32);
-                return 0;
-            }
             // the search takes what is typed wherever the keyboard sits: Backspace erases, Enter and Esc stay WM_KEYDOWN's
             let c = wp as u32;
             match c {
@@ -2308,8 +1774,6 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             HITS.set(Vec::new());
             Q.with_borrow_mut(|q| q.clear()); // the next window opens on a section, not on the last search
             SEARCH_F.set(false);
-            FIELD.with(|f| *f.borrow_mut() = None);
-            COPIED.set(None);
         }
         m if m == i18n::style::msg() => {
             i18n::style::reload(); // the bar's own window procedure may not have run yet
@@ -2395,31 +1859,6 @@ mod tests {
     }
 
     #[test]
-    fn look_names_are_clean_and_unique() {
-        let list = vec![i18n::style::Theme { name: "Night".into(), style: i18n::style::Style::Normal, colors: [u32::MAX; 7], opacity: 100 }];
-        assert_eq!(clean_name("  a\tb\n "), "a b");
-        assert_eq!(clean_name(""), "");
-        assert_eq!(unique_look_name(&list, "Day"), "Day");
-        assert_eq!(unique_look_name(&list, "night"), "night (2)");
-    }
-
-    #[test]
-    fn a_look_stays_on_over_another_base_theme() {
-        use i18n::style::{Style, Theme};
-        let mut colors = [u32::MAX; 7];
-        colors[0] = 0x112233;
-        let look = Theme { name: "Mine".into(), style: Style::Normal, colors, opacity: 100 };
-        let mut other = Theme { style: Style::Mac, ..look.clone() };
-        assert!(look_is_on(&look, &look));
-        assert!(look_is_on(&look, &other)); // same colors, Oxid base
-        other.colors[0] = 0x445566;
-        assert!(!look_is_on(&look, &other));
-        let theme_only = Theme { name: "Oxid".into(), style: Style::Mac, colors: [u32::MAX; 7], opacity: 100 };
-        assert!(!look_is_on(&theme_only, &look.clone()));
-        assert!(look_is_on(&theme_only, &Theme { style: Style::Mac, ..theme_only.clone() }));
-    }
-
-    #[test]
     fn keys_skip_captions_and_stop_at_the_ends() {
         let live = [false, true, true, false, true];
         assert_eq!(step(&live, None, true), Some(1)); // the caption on top is skipped
@@ -2490,8 +1929,23 @@ mod tests {
     }
 
     #[test]
-    fn oxid_uses_its_official_name_in_the_theme_picker() {
-        assert_eq!(style_name(i18n::style::Style::Mac), "Oxid");
+    fn position_exposes_layout_without_exposing_retired_skins() {
+        let page = unsafe { rows(2) };
+        assert!(page.iter().any(|r| matches!(&r.kind, Kind::Choice(labels, Some(_))
+            if labels.len() == 3 && labels[1] == "Док" && labels[2] == "Сверху")));
+        assert_eq!(layout_choice(Style::Mac), Style::Dock);
+        assert_eq!(layout_choice(Style::Tiling), Style::Tiling);
+        assert_eq!(layout_choice(Style::Ruby), Style::Normal);
+    }
+
+    #[test]
+    fn appearance_is_one_link_and_opacity_is_independent() {
+        let appearance = unsafe { rows(0) };
+        assert_eq!(appearance.iter().filter(|r| r.live()).count(), 1);
+        assert!(appearance.iter().any(|r| matches!(r.kind, Kind::Action) && r.swatch.is_some()));
+        let opacity = unsafe { rows(1) };
+        assert!(opacity.iter().any(|r| matches!(r.kind, Kind::Action)));
+        assert!(!opacity.iter().any(|r| r.swatch.is_some()));
     }
 
     #[test]

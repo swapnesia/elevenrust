@@ -93,7 +93,6 @@ struct Ch {
     loading: bool,
     icons: HashMap<String, HBITMAP>, // by name, loaded when a row is first painted; null = none
     fonts: (isize, isize), // text, glyphs
-    pill: isize, // the search field's brush
     inbox: Arc<Mutex<Option<Vec<App>>>>,
     out: Option<Out>,
     done: bool,
@@ -211,6 +210,14 @@ unsafe fn draw(dc: HDC, cr: RECT, c: &mut Ch) {
     SelectObject(dc, old);
 }
 
+/// Called by the Explorer owner while the modal message loop is running.
+pub(super) unsafe fn restyle() {
+    if let Some(win) = CH.with_borrow(|c| c.as_ref().map(|c| c.win)).filter(|h| !h.is_null()) {
+        ui::dark_title(win);
+        RedrawWindow(win, ptr::null(), ptr::null_mut(), RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+    }
+}
+
 unsafe fn paint(h: HWND) {
     let mut ps: PAINTSTRUCT = std::mem::zeroed();
     let wdc = BeginPaint(h, &mut ps);
@@ -251,8 +258,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_SETFOCUS => { if let Some(e) = CH.with_borrow(|c| c.as_ref().map(|c| c.edit)) { SetFocus(e); } }
         WM_CTLCOLOREDIT => {
             SetTextColor(wp as HDC, pal().text);
-            SetBkColor(wp as HDC, ui::pill());
-            return CH.with_borrow(|c| c.as_ref().map_or(0, |c| c.pill));
+            let fill = ui::pill();
+            SetBkColor(wp as HDC, fill);
+            SetDCBrushColor(wp as HDC, fill);
+            return GetStockObject(DC_BRUSH) as _;
         }
         WM_COMMAND if wp >> 16 == EN_CHANGE => {
             let mut buf = [0u16; 256];
@@ -353,8 +362,7 @@ pub(super) unsafe fn choose(h: HWND, file: &Path) {
     RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, lpszClassName: class.as_ptr(), hCursor: LoadCursorW(0 as _, IDC_ARROW), ..std::mem::zeroed() });
     let owner = if desk() { ptr::null_mut() } else { GetAncestor(h, GA_ROOT) };
     let (ui_font, glyph_font) = (ui::font(14, 400, ui_face()), ui::font(16, 400, winrust_common::style::icon_face()));
-    let pill = CreateSolidBrush(ui::pill()) as isize;
-    let mut ch = Ch { win: ptr::null_mut(), edit: ptr::null_mut(), apps: first.clone(), shown: vec![], q: String::new(), sel: 0, top: 0, hot: -1, tracking: false, loading: true, icons: HashMap::new(), fonts: (ui_font, glyph_font), pill, inbox: inbox.clone(), out: None, done: false };
+    let mut ch = Ch { win: ptr::null_mut(), edit: ptr::null_mut(), apps: first.clone(), shown: vec![], q: String::new(), sel: 0, top: 0, hot: -1, tracking: false, loading: true, icons: HashMap::new(), fonts: (ui_font, glyph_font), inbox: inbox.clone(), out: None, done: false };
     ch.refilter(1, false);
     CH.set(Some(ch));
     let (style, ex) = (WS_POPUP | WS_CAPTION | WS_SYSMENU, WS_EX_DLGMODALFRAME);
@@ -366,7 +374,6 @@ pub(super) unsafe fn choose(h: HWND, file: &Path) {
     let win = CreateWindowExW(ex, class.as_ptr(), title.as_ptr(), style, x, y, ww, wh, owner, ptr::null_mut(), inst, ptr::null());
     if win.is_null() {
         CH.set(None);
-        DeleteObject(pill as _);
         for f in [ui_font, glyph_font] { DeleteObject(f as _); }
         return;
     }
@@ -406,7 +413,7 @@ pub(super) unsafe fn choose(h: HWND, file: &Path) {
     if !owner.is_null() { SetForegroundWindow(owner); }
     let Some(done) = CH.take() else { return };
     for b in done.icons.into_values().filter(|b| !b.is_null()) { DeleteObject(b as _); }
-    for f in [ui_font, glyph_font, pill] { DeleteObject(f as _); }
+    for f in [ui_font, glyph_font] { DeleteObject(f as _); }
     match done.out {
         Some(Out::Browse) => run_other(h, file),
         Some(Out::App(a)) if a.program => run_exe(h, &a.exe, file),

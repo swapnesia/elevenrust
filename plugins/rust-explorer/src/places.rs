@@ -91,7 +91,7 @@ pub(super) fn saved_place() -> Option<(bool, RECT)> {
 /// The bar's actual edge wins over a stale work area left by its previous position.
 pub(super) fn bar_strips(side: winrust_common::style::Side, theme: winrust_common::style::Style, autohide: bool, b: RECT, sh: i32) -> (i32, i32) {
     use winrust_common::style::{Side, Style};
-    if autohide || (theme == Style::Dock && side == Side::Bottom) { return (0, 0); }
+    if autohide || (matches!(theme, Style::Dock | Style::Mac) && side == Side::Bottom) { return (0, 0); }
     if side == Side::Top || (side == Side::Bottom && theme == Style::Tiling) {
         (b.bottom.max(0), 0)
     } else if side == Side::Bottom {
@@ -112,8 +112,7 @@ pub(super) fn work_strips() -> (i32, i32) {
     use winrust_common::style;
     let mut b: RECT = unsafe { std::mem::zeroed() };
     if unsafe { GetWindowRect(bar, &mut b) } == 0 { return fallback; }
-    let floats = style::style() == style::Style::Mac && (style::glass_cfg().fill || !style::dock_apps().is_empty());
-    bar_strips(style::side(), style::style(), style::autohide() || floats, b, sh)
+    bar_strips(style::side(), style::layout_style(), style::autohide(), b, sh)
 }
 
 /// What a side bar covers on the left and right (#295).
@@ -138,5 +137,5 @@ pub(super) fn desk_bottom() -> i32 {
     if reserved > 0 { return reserved + ui::sc(4); }
     if top > 0 { return 0; } // a top bar leaves the bottom edge available for desktop icons
     let bar_up = unsafe { !FindWindowW(w("topbar").as_ptr(), ptr::null()).is_null() };
-    if bar_up && matches!(winrust_common::style::style(), winrust_common::style::Style::Dock | winrust_common::style::Style::Mac) { ui::sc(52) } else { ui::sc(8) }
+    if bar_up && matches!(winrust_common::style::layout_style(), winrust_common::style::Style::Dock | winrust_common::style::Style::Mac) { ui::sc(52) } else { ui::sc(8) }
 }

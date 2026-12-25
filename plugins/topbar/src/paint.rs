@@ -418,8 +418,7 @@ unsafe fn replace_dc_bitmap(dc: HDC, old: HBITMAP, next: HBITMAP) -> HBITMAP {
     next
 }
 
-/// Only the default and modern Windows looks adopt the ElevenRust rail. Explicit custom
-/// colours still win; the alternate historic, glass, and monospace themes keep their own chrome.
+/// Presentation is independent of the saved dock/tiling geometry.
 pub(super) fn native_rail_style(s: Style) -> bool {
     matches!(s, Style::Normal | Style::Win11Dark | Style::Win11Light)
 }
@@ -428,14 +427,9 @@ pub(super) fn native_rail() -> Option<crate::rail_material::Material> {
     let s = style();
     if !native_rail_style(s) { return None }
     let p = pal();
-    let colors = winrust_common::style::custom_colors();
-    let bg = colors.and_then(|c| (c[0] != u32::MAX).then_some(p.bg));
-    let mut rail = crate::rail_material::Material::new(s.light(), bg, p.accent, p.text);
-    if let Some(c) = colors {
-        if c[1] != u32::MAX { rail.edge = p.line; }
-        if c[2] != u32::MAX { rail.group = p.hover; }
-    }
-    Some(rail)
+    Some(crate::rail_material::Material {
+        paper: p.bg, tile: p.card(), group: p.input(), edge: p.line, brand: p.accent,
+    })
 }
 
 pub(super) unsafe fn rail_base(dc: HDC, cr: RECT, m: crate::rail_material::Material, vertical: bool, top: bool, left: bool) {

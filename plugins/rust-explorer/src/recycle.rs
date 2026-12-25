@@ -40,7 +40,6 @@ thread_local! {
     static LOADING: Cell<bool> = const { Cell::new(false) }; // a scan is under way: show progress, grey the buttons
     static QUERY: RefCell<String> = const { RefCell::new(String::new()) };
     static EDIT: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
-    static EDIT_BRUSH: Cell<isize> = const { Cell::new(0) };
     static LIST: Cell<HWND> = const { Cell::new(ptr::null_mut()) };
     static HOT: Cell<usize> = const { Cell::new(0) }; // header button under the pointer, 0: none
     static FONTS: Cell<[isize; 4]> = const { Cell::new([0; 4]) }; // title, body, small, glyphs
@@ -702,11 +701,9 @@ unsafe fn apply(h: HWND) {
 
 /// The search box: borderless, in the window's font and colours, with a hint while empty.
 unsafe fn style_edit(edit: HWND) {
-    SendMessageW(edit, WM_SETFONT, ui::font(14, 400, ui::ui_face()) as usize, 1);
+    SendMessageW(edit, WM_SETFONT, fonts()[1] as usize, 1);
     let hint = w(t!("Поиск в корзине", "Search the Recycle Bin", ja: "ごみ箱を検索", pt: "Pesquisar na Lixeira", zh: "搜索回收站", es: "Buscar en la Papelera de reciclaje", de: "Papierkorb durchsuchen", fr: "Rechercher dans la Corbeille", tr: "Geri Dönüşüm Kutusu'nda ara", tw: "搜尋資源回收筒"));
     SendMessageW(edit, 0x1501, 1, hint.as_ptr() as isize); // EM_SETCUEBANNER, shown while focused too
-    let old = EDIT_BRUSH.replace(0);
-    if old != 0 { DeleteObject(old as _); }
 }
 
 /// Esc clears the search, Down / Enter go to the list.
@@ -815,8 +812,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         // the topbar switched the WinRust style: new colours and fonts now, like the file manager
         if style_changed { winrust_common::style::reload(); }
         let old = FONTS.replace([0; 4]);
-        for f in old.into_iter().filter(|&f| f != 0) { DeleteObject(f as _); }
         style_edit(EDIT.get());
+        for f in old.into_iter().filter(|&f| f != 0) { DeleteObject(f as _); }
         ui::restyle(h);
         winrust_common::icons::apply(h, 1);
         layout(h);
@@ -856,9 +853,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
         WM_CTLCOLOREDIT => {
             let dc = wp as HDC;
             SetTextColor(dc, ui::pal().text);
-            SetBkColor(dc, ui::pill());
-            if EDIT_BRUSH.get() == 0 { EDIT_BRUSH.set(CreateSolidBrush(ui::pill()) as isize); }
-            EDIT_BRUSH.get()
+            let fill = ui::pill();
+            SetBkColor(dc, fill);
+            SetDCBrushColor(dc, fill);
+            GetStockObject(DC_BRUSH) as _
         }
         WM_SIZE => { layout(h); 0 }
         WM_ERASEBKGND => 1, // WM_PAINT covers it all, double buffered

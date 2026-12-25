@@ -63,29 +63,13 @@ use winrust_common::style::{pal, style, ui_face};
 fn cr(c: u32) -> Rgb {
     (c as u8, (c >> 8) as u8, (c >> 16) as u8)
 }
-fn mixc(a: u32, b: u32, t: f32) -> u32 {
-    let ch = |sh: u32| (((a >> sh) & 255) as f32 + ((((b >> sh) & 255) as f32) - ((a >> sh) & 255) as f32) * t) as u32;
-    ch(0) | ch(8) << 8 | ch(16) << 16
-}
-// Resolve the shell chrome once per appearance change, not for every row or caret blink.
-// Custom surface colours and intentionally retro themes remain authoritative.
+// Resolve once on broadcast (or on reopen), never from a per-row paint path.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct SearchInk { surface: Rgb, field: Rgb, border: Rgb, tone: Rgb, accent: Rgb, text: Rgb, dim: Rgb }
 fn search_ink() -> SearchInk {
-    use winrust_common::style::{Style, custom_colors};
     let p = pal();
-    let accent = cr(p.accent);
-    let has_custom_surface = custom_colors().is_some_and(|c| c.iter().enumerate().any(|(i, &v)| i != 4 && v != u32::MAX));
-    let mode = style();
-    if !has_custom_surface && matches!(mode, Style::Normal | Style::Win11Light | Style::Win11Dark) {
-        let (surface, field, border, text, dim) = if mode.light() {
-            ((247,248,251), (255,255,255), (210,216,226), (25,33,49), (78,89,107))
-        } else {
-            ((32,36,45), (41,46,57), (65,73,88), (242,244,248), (184,192,206))
-        };
-        return SearchInk { surface, field, border, tone: cr(mixc(rgb(surface), p.accent, 0.18)), accent, text, dim };
-    }
-    SearchInk { surface: cr(p.bg), field: cr(p.hover), border: cr(p.line), tone: cr(p.active), accent, text: cr(p.text), dim: cr(p.dim) }
+    SearchInk { surface: cr(p.bg), field: cr(p.input()), border: cr(p.line), tone: cr(p.active),
+        accent: cr(p.accent), text: cr(p.text), dim: cr(p.dim) }
 }
 thread_local!(static INK: std::cell::Cell<SearchInk> = std::cell::Cell::new(search_ink()));
 fn c_bg() -> Rgb { INK.with(|c| c.get().surface) }
@@ -1144,6 +1128,7 @@ unsafe fn apply_style(main: HWND) {
 
 unsafe fn apply_style_ink(main: HWND, ink: SearchInk) {
     INK.with(|c| c.set(ink));
+    store_win::refresh_appearance();
     let fonts = search_fonts(st(|s| s.scale));
     for f in st(|s| std::mem::replace(&mut s.fonts, fonts)) {
         if f != 0 {
@@ -2817,18 +2802,24 @@ mod tests {
             });
             let saved = winrust_common::style::msg();
             SendMessageW(hwnd, saved, 0, 0);
-            assert_eq!((c_bg(), c_accent()), ((32, 36, 45), (0xcc, 0x44, 0x22)));
+            let first = winrust_common::style::tonal_palette(false, rgb((0xcc, 0x44, 0x22)));
+            assert_eq!((c_bg(), c_menu_bg(), c_accent()), (cr(first.bg), cr(first.input()), cr(first.accent)));
+            // Changing only the accent must repaint the outer window, not just the selection stripe.
+            fs::write(&config, "mode=dark\naccent=#1177AA\n").unwrap();
+            SendMessageW(hwnd, saved, 0, 0);
+            assert_ne!(c_bg(), cr(first.bg));
             ValidateRect(hwnd, null());
             fs::write(&config, "mode=light\naccent=#1177AA\n").unwrap();
             SendMessageW(hwnd, saved, 0, 0);
             assert_ne!(GetUpdateRect(hwnd, null_mut(), 0), 0);
-            assert_eq!((c_bg(), c_accent()), ((247, 248, 251), (0x11, 0x77, 0xaa)));
+            let next = winrust_common::style::tonal_palette(true, rgb((0x11, 0x77, 0xaa)));
+            assert_eq!((c_bg(), c_menu_bg(), c_accent()), (cr(next.bg), cr(next.input()), cr(next.accent)));
             SendMessageW(hwnd, WM_DWMCOLORIZATIONCOLORCHANGED, 0xffff0000, 0);
-            assert_eq!(c_accent(), (0x11, 0x77, 0xaa), "Windows may not override a saved accent");
+            assert_eq!(c_accent(), cr(next.accent), "Windows may not override a saved accent");
 
             fs::write(&config, "mode=system\n").unwrap();
             SendMessageW(hwnd, saved, 0, 0);
-            let windows = cr(winrust_common::style::system_accent());
+            let windows = cr(winrust_common::style::tonal_palette(style().light(), winrust_common::style::system_accent()).accent);
             let actual = search_ink();
             assert_eq!(c_accent(), windows);
             ValidateRect(hwnd, null());
@@ -2918,61 +2909,69 @@ mod tests {
             let mut input: GdiplusStartupInput = zeroed();
             input.GdiplusVersion = 1;
             assert_eq!(GdiplusStartup(&mut token, &input, null_mut()), 0);
-            let fonts = search_fonts(1.0);
-            assert!(fonts.iter().all(|&font| font != 0));
-            let recent = std::env::var_os("ELEVENRUST_SEARCH_RECENT_PROOF").is_some();
-            let (text, rows) = if recent {
-                let icon = LoadIconW(null_mut(), IDI_APPLICATION) as isize;
-                (Vec::new(), vec![("Discord".into(), "Приложение".into(), icon, String::new()),
-                    ("AyuGram".into(), "Приложение".into(), icon, String::new())])
-            } else {
-                ("параметры".encode_utf16().collect(), vec![("Параметры ElevenRust".into(), "Приложение".into(), 0, "\u{E713}".into()),
-                    ("Параметры Windows".into(), "Приложение".into(), 0, "\u{E70F}".into())])
-            };
-            let view = View {
-                scale: 1.0, fonts, text, rows,
-                total: 2, sel_f: 0.0, caret: false, all: false, renaming: false,
-                menu: None, menu_items: vec![], menu_pinned: false, menu_search_pinned: false, purge: None,
-                run: false, recent, searching: false, index_answered: Some(true),
-            };
-            let h = result_row_y(1.0, view.rows.len()) + FOOT_H;
-            let screen = GetDC(null_mut());
-            assert!(!screen.is_null());
-            let dc = CreateCompatibleDC(screen);
-            let mut bi: BITMAPINFO = zeroed();
-            bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-            bi.bmiHeader.biWidth = W;
-            bi.bmiHeader.biHeight = -h;
-            bi.bmiHeader.biPlanes = 1;
-            bi.bmiHeader.biBitCount = 32;
-            let mut bits = null_mut();
-            let bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
-            assert!(!dc.is_null() && !bmp.is_null() && !bits.is_null());
-            let old = SelectObject(dc, bmp);
-            draw(dc, W, h, &view);
-            GdiFlush();
-            assert_eq!(GetPixel(dc, W / 2, 7), rgb(c_bg()));
-            assert_eq!(GetPixel(dc, W - 125, 34), rgb(c_menu_bg()));
-            assert_eq!(GetPixel(dc, W - 125, 53), rgb(c_accent()), "the entry underline uses the effective accent");
-            assert_eq!(GetPixel(dc, W / 2, result_row_y(1.0, 0) + 12), rgb(c_sel()));
-            assert_eq!(GetPixel(dc, W / 2, result_row_y(1.0, 1) + 12), rgb(c_bg()));
-            assert_eq!(GetPixel(dc, W / 2, result_row_y(1.0, 2) + 1), rgb(c_border()));
-            // Optional visual QA: 32-bit, top-down BGRA generated by draw(), no screenshot of the desktop.
-            if let Some(path) = std::env::var_os("ELEVENRUST_SEARCH_PROOF_BMP") {
-                let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), (W * h * 4) as usize);
-                let mut bytes = Vec::with_capacity(54 + pixels.len());
-                bytes.extend(b"BM"); bytes.extend(((54 + pixels.len()) as u32).to_le_bytes());
-                bytes.extend(0u32.to_le_bytes()); bytes.extend(54u32.to_le_bytes()); bytes.extend(40u32.to_le_bytes());
-                bytes.extend(W.to_le_bytes()); bytes.extend((-h).to_le_bytes());
-                bytes.extend(1u16.to_le_bytes()); bytes.extend(32u16.to_le_bytes());
-                bytes.resize(54, 0); bytes.extend_from_slice(pixels);
-                std::fs::write(path, bytes).unwrap();
+            for dpi in [96, 144, 192] {
+                let scale = dpi as f32 / 96.0;
+                let p = |x: i32| px(scale, x);
+                let width = p(W);
+                let fonts = search_fonts(scale);
+                assert!(fonts.iter().all(|&font| font != 0));
+                let recent = std::env::var_os("ELEVENRUST_SEARCH_RECENT_PROOF").is_some();
+                let (text, rows) = if recent {
+                    let icon = LoadIconW(null_mut(), IDI_APPLICATION) as isize;
+                    (Vec::new(), vec![("Discord".into(), "Приложение".into(), icon, String::new()),
+                        ("AyuGram".into(), "Приложение".into(), icon, String::new())])
+                } else {
+                    ("параметры".encode_utf16().collect(), vec![("Параметры ElevenRust".into(), "Приложение".into(), 0, "\u{E713}".into()),
+                        ("Параметры Windows".into(), "Приложение".into(), 0, "\u{E70F}".into())])
+                };
+                let view = View {
+                    scale, fonts, text, rows,
+                    total: 2, sel_f: 0.0, caret: false, all: false, renaming: false,
+                    menu: None, menu_items: vec![], menu_pinned: false, menu_search_pinned: false, purge: None,
+                    run: false, recent, searching: false, index_answered: Some(true),
+                };
+                let h = result_row_y(scale, view.rows.len()) + p(FOOT_H);
+                let screen = GetDC(null_mut());
+                assert!(!screen.is_null());
+                let dc = CreateCompatibleDC(screen);
+                let mut bi: BITMAPINFO = zeroed();
+                bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+                bi.bmiHeader.biWidth = width;
+                bi.bmiHeader.biHeight = -h;
+                bi.bmiHeader.biPlanes = 1;
+                bi.bmiHeader.biBitCount = 32;
+                let mut bits = null_mut();
+                let bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+                assert!(!dc.is_null() && !bmp.is_null() && !bits.is_null());
+                let old = SelectObject(dc, bmp);
+                draw(dc, width, h, &view);
+                GdiFlush();
+                assert_eq!(GetPixel(dc, width / 2, p(7)), rgb(c_bg()));
+                assert_eq!(GetPixel(dc, width - p(125), p(34)), rgb(c_menu_bg()));
+                assert_eq!(GetPixel(dc, width - p(125), p(54) - 1), rgb(c_accent()), "the entry underline uses the effective accent");
+                assert_eq!(GetPixel(dc, width / 2, result_row_y(scale, 0) + p(12)), rgb(c_sel()));
+                assert_eq!(GetPixel(dc, width / 2, result_row_y(scale, 1) + p(12)), rgb(c_bg()));
+                assert_eq!(GetPixel(dc, width / 2, result_row_y(scale, 2) + p(1)), rgb(c_border()));
+                // Optional visual QA: 32-bit, top-down BGRA generated by draw(), no screenshot of the desktop.
+                let output = std::env::var_os("ELEVENRUST_SEARCH_PROOF_DIR")
+                    .map(|dir| std::path::PathBuf::from(dir).join(format!("Search-{dpi}dpi.bmp")))
+                    .or_else(|| (dpi == 96).then(|| std::env::var_os("ELEVENRUST_SEARCH_PROOF_BMP")).flatten().map(Into::into));
+                if let Some(path) = output {
+                    let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), (width * h * 4) as usize);
+                    let mut bytes = Vec::with_capacity(54 + pixels.len());
+                    bytes.extend(b"BM"); bytes.extend(((54 + pixels.len()) as u32).to_le_bytes());
+                    bytes.extend(0u32.to_le_bytes()); bytes.extend(54u32.to_le_bytes()); bytes.extend(40u32.to_le_bytes());
+                    bytes.extend(width.to_le_bytes()); bytes.extend((-h).to_le_bytes());
+                    bytes.extend(1u16.to_le_bytes()); bytes.extend(32u16.to_le_bytes());
+                    bytes.resize(54, 0); bytes.extend_from_slice(pixels);
+                    std::fs::write(path, bytes).unwrap();
+                }
+                SelectObject(dc, old);
+                DeleteObject(bmp);
+                DeleteDC(dc);
+                ReleaseDC(null_mut(), screen);
+                for font in fonts { DeleteObject(font as _); }
             }
-            SelectObject(dc, old);
-            DeleteObject(bmp);
-            DeleteDC(dc);
-            ReleaseDC(null_mut(), screen);
-            for font in fonts { DeleteObject(font as _); }
             GdiplusShutdown(token);
         }
     }

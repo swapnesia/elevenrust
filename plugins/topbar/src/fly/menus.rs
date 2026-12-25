@@ -202,10 +202,12 @@ pub(crate) fn bar_menu_hint(i: crate::barmenu::Item) -> &'static str {
 }
 
 /// The separate appearance editor, reached via the installed Settings executable as the session user.
-pub(super) fn open_appearance() {
-    if let Some(exe) = crate::winrust_settings() {
-        let _ = winrust_common::launch::executable_args(&exe, &["ms-settings:personalization-colors"]);
+pub(crate) fn open_appearance() {
+    if crate::winrust_settings().is_some_and(|exe| winrust_common::launch::executable_args(&exe, &["ms-settings:personalization-colors"])) {
+        return;
     }
+    let tip = t!("Не удалось открыть настройки ElevenRust. Проверьте, установлен ли компонент «Параметры».", "Could not open ElevenRust Settings. Check that the Settings component is installed.", ja: "ElevenRust 設定を開けません。設定コンポーネントがインストールされているか確認してください。", pt: "Não foi possível abrir as Configurações do ElevenRust. Verifique se o componente está instalado.", zh: "无法打开 ElevenRust 设置。请检查是否已安装设置组件。", cs: "Nastavení ElevenRust nelze otevřít. Ověřte, zda je součást nainstalována.", es: "No se pudo abrir Configuración de ElevenRust. Comprueba que el componente esté instalado.", de: "ElevenRust-Einstellungen konnten nicht geöffnet werden. Prüfen Sie, ob die Komponente installiert ist.", fr: "Impossible d’ouvrir les paramètres ElevenRust. Vérifiez que ce composant est installé.", tr: "ElevenRust Ayarları açılamadı. Ayarlar bileşeninin yüklü olduğunu kontrol edin.", tw: "無法開啟 ElevenRust 設定。請檢查設定元件是否已安裝。", ko: "ElevenRust 설정을 열 수 없습니다. 설정 구성 요소가 설치되어 있는지 확인하세요.");
+    unsafe { MessageBoxW(BAR.load(Relaxed) as HWND, wide(tip).as_ptr(), wide("ElevenRust").as_ptr(), MB_OK | MB_ICONINFORMATION); }
 }
 
 fn command_row(i: crate::barmenu::Item, op: u8) -> MItem {
