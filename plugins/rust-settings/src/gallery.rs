@@ -197,10 +197,6 @@ pub(super) fn leave() { FRAME.set(None); HOVER.set(None); FOCUS.set(None); }
 
 fn outside_target(row: &Row) -> Option<Target> {
     match row {
-        Row::Cycle(_, _, Op::AppearanceMode) => Some(Target::Mode),
-        Row::Cycle(_, _, Op::AppearanceAccent) => Some(Target::Accent),
-        Row::Item(_, _, Cmd::ApplyAppearance) => Some(Target::ApplyTheme),
-        Row::Item(_, _, Cmd::DiscardAppearance) => Some(Target::DiscardTheme),
         Row::Item(_, _, Cmd::Wallpaper) => Some(Target::Browse),
         Row::Switch(_, _, Op::WallpaperColors) => Some(Target::MatchTheme),
         _ => None,
@@ -224,6 +220,10 @@ unsafe fn reveal(hwnd: HWND, target: Target) {
     let by = APP.with_borrow(|a| {
         let Some(first) = first_row(a) else { return 0 };
         let (row, span) = match target {
+            Target::Appearance(i) => {
+                let Some(start) = a.pages[a.page].rows.iter().position(|r| matches!(r, Row::AppearanceControls(0))) else {return 0};
+                if i < 2 {(start,2)} else if i < 10 {(start+3,1)} else {(start+4,1)}
+            }
             Target::Toggle => (first, 1),
             Target::Tile(i) => (first + 1 + i / COLUMNS * 2, 2),
             Target::Apply => (first + 1 + SLOTS as usize, 1),
@@ -248,15 +248,7 @@ pub(super) unsafe fn activate(hwnd: HWND, target: Target) {
     FOCUS.set(Some(target));
     let cmd = match target {
         Target::Back => { unsafe { input::go_home(hwnd) }; return }
-        Target::Mode | Target::Accent => {
-            let op = if target == Target::Mode { Op::AppearanceMode } else { Op::AppearanceAccent };
-            if let Some(row) = APP.with_borrow(|a| outside_row(a, target)) {
-                unsafe { open_pick(hwnd, op, row); }
-            }
-            return;
-        }
-        Target::ApplyTheme => Cmd::ApplyAppearance,
-        Target::DiscardTheme => Cmd::DiscardAppearance,
+        Target::Appearance(i) => { unsafe {appearance_editor::activate(hwnd, i)}; return; }
         Target::MatchTheme => {
             if let Err(e) = toggle_matching() { input::note(tf!("Не удалось изменить привязку обоев: {e}", "Could not change wallpaper matching: {e}")); }
             return;
@@ -276,7 +268,6 @@ pub(super) unsafe fn activate(hwnd: HWND, target: Target) {
 
 fn cancel_drafts() {
     STATE.update(|mut state| { state.discard_preview(); state });
-    appearance_editor::discard();
     clear_focus();
     HOVER.set(None);
 }
@@ -285,21 +276,19 @@ pub(super) unsafe fn key(hwnd: HWND, key: u16) -> bool {
     if !matches!(key, VK_TAB | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_RETURN | VK_SPACE | VK_ESCAPE)
         || unsafe { GetKeyState(i32::from(VK_CONTROL)) < 0 || GetKeyState(i32::from(VK_MENU)) < 0 }
         || !APP.with_borrow(|a| first_row(a).is_some() && a.pending == 0 && a.prompt.is_none()
-            && a.pick.as_ref().is_none_or(|pk| key == VK_TAB && matches!(pk.op, Op::AppearanceMode | Op::AppearanceAccent))) {
+            && a.pick.is_none()) {
         return false;
     }
     let state = STATE.get();
     let ready = state.selection().is_some();
     let active = FOCUS.get();
     if key == VK_ESCAPE {
-        if active.is_none() && !ready && !appearance_editor::has_draft() { return false; }
+        if active.is_none() && !ready { return false; }
         cancel_drafts();
         unsafe { InvalidateRect(hwnd, null(), 0) };
         return true;
     }
     let target = if key == VK_TAB {
-        // Leave a theme dropdown without choosing a value before advancing through the page.
-        APP.with_borrow_mut(|a| a.pick = None);
         let target = layout::tab(active, unsafe { GetKeyState(i32::from(VK_SHIFT)) < 0 }, state.open, ready);
         let Some(target) = target else {
             // Personalization has no dialog tab manager beyond this custom order.
@@ -316,7 +305,10 @@ pub(super) unsafe fn key(hwnd: HWND, key: u16) -> bool {
             unsafe { InvalidateRect(hwnd, null(), 0) };
             return true;
         }
-        if state.open && matches!(active, Target::Toggle | Target::Tile(_) | Target::Apply) {
+        if let Target::Appearance(i) = active {
+            let n = match key {VK_LEFT | VK_UP => i.saturating_sub(1), _ => (i+1).min(11)};
+            Target::Appearance(n)
+        } else if state.open && matches!(active, Target::Toggle | Target::Tile(_) | Target::Apply) {
             let (dx, dy) = match key { VK_LEFT => (-1,0), VK_RIGHT => (1,0), VK_UP => (0,-1), _ => (0,1) };
             layout::step(active, dx, dy, ready)
         } else { return false }
@@ -324,6 +316,7 @@ pub(super) unsafe fn key(hwnd: HWND, key: u16) -> bool {
     FOCUS.set(Some(target));
     HOVER.set(None);
     unsafe { reveal(hwnd, target); InvalidateRect(hwnd, null(), 0); }
+    if let Target::Appearance(i) = target { unsafe {appearance_editor::focus(hwnd, i)} } else {unsafe {SetFocus(hwnd);}}
     true
 }
 
@@ -583,7 +576,6 @@ mod tests {
         assert!(STATE.get().open);
         assert_eq!(STATE.get().selection(), None);
         assert_eq!(FOCUS.get(), None);
-        assert!(!appearance_editor::has_draft());
     }
 
     fn fixture_apply(state: GalleryState, assets: &[Asset], dir: &Path, set: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<ApplyOutcome> {
@@ -760,4 +752,12 @@ mod tests {
         assert_eq!(fs::read(&dir).unwrap(), b"not a directory");
         fs::remove_file(&dir).unwrap();
     }
+}
+
+pub(super) fn set_appearance_focus(i: usize) { FOCUS.set(Some(Target::Appearance(i))); }
+
+pub(super) unsafe fn focus_appearance(hwnd: HWND, i: usize) {
+    let target = Target::Appearance(i);
+    FOCUS.set(Some(target));
+    unsafe { reveal(hwnd,target); appearance_editor::focus(hwnd,i); InvalidateRect(hwnd,null(),0); }
 }

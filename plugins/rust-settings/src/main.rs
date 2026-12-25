@@ -102,14 +102,10 @@ enum Row {
     Menu(menu::Entry),
     /// An optional Windows update (id, title, picked): its switch picks it for "Install selected".
     Optional(String, String, bool),
-    /// One row of the style gallery; like `Arrange`, every row draws its part of a two-row line of cards.
-    Styles(u8),
-    /// The colour circles, over two rows.
-    Swatches(u8),
+    /// Native mode and accent controls, laid out within these slots.
+    AppearanceControls(u8),
     /// One of the four slots of the wallpaper's picture, drawn like `Arrange`.
     Preview(u8),
-    /// Two clipped rows of the local, unapplied theme preview.
-    ThemePreview(u8),
     /// One clipped slot of the six-thumbnail wallpaper grid.
     WallpaperGrid(u8),
 }
@@ -153,8 +149,6 @@ enum Op {
     HotPass, // asks for the hotspot's password
     UiLang, // the language of every WinRust program
     Look(u8), // a setting of the WinRust bar, see look.rs
-    AppearanceMode,
-    AppearanceAccent,
     WallpaperColors,
     WinRustAutoUpdate, // turns WinRust's scheduled auto-update on/off
     LiveScreen, // which display the video rows below act on
@@ -206,9 +200,6 @@ enum Cmd {
     Engine,
     /// Asks for a video of the user's own and plays it.
     AddVideo,
-    ResetColors,
-    ApplyAppearance,
-    DiscardAppearance,
     UiFont,
     ResetUiFont,
     /// Opens Windows Settings > Default apps on the page of this registered app; `true`: it is already the default.
@@ -368,9 +359,7 @@ enum Act {
     Volume(f32, audio::Src),
     Cmd(Cmd),
     Arr(i32, i32),
-    Gallery(i32, u8), // x and the gallery row
     Wallpaper(gallery::Target),
-    Swatch(i32),
     Wifi(wifi::Net),
     Adapter(String),
     SecCard(usize),
@@ -431,10 +420,6 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 draw::invalidate_appearance();
                 frame(hwnd);
                 sync_ui_font_row(hwnd);
-            } else if appearance_editor::has_draft() {
-                // A System draft may follow Windows even when the applied theme is fixed.
-                draw::invalidate_appearance();
-                InvalidateRect(hwnd, null(), 0);
             }
         }
         match msg {
@@ -456,6 +441,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 InvalidateRect(hwnd, null(), 0); // a changed theme repaints in it
                 0
             }
+            WM_COMMAND if appearance_editor::command(hwnd, wp, lp) => 0,
             WM_COMMAND if wp & 0xffff == APP_SEARCH as usize && wp >> 16 == EN_CHANGE as usize && lp != 0 && GetDlgItem(hwnd, APP_SEARCH) == lp as HWND => {
                 let text = edit_text(lp);
                 APP.with_borrow_mut(|a| filter_apps(a, &text));

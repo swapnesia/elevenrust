@@ -119,7 +119,7 @@ pub(super) fn orient_names() -> [&'static str; 4] {
 
 /// Rows whose value is picked from a list (the others act on a click). Screen modes need a second screen.
 pub(super) fn listed(op: Op) -> bool {
-    matches!(op, Op::Res | Op::Hz | Op::Orient | Op::Scale | Op::Monitor | Op::Plan | Op::Screen | Op::Sleep | Op::OutDev | Op::InDev | Op::Night | Op::UiLang | Op::Look(_) | Op::AppearanceMode | Op::AppearanceAccent | Op::LiveScreen)
+    matches!(op, Op::Res | Op::Hz | Op::Orient | Op::Scale | Op::Monitor | Op::Plan | Op::Screen | Op::Sleep | Op::OutDev | Op::InDev | Op::Night | Op::UiLang | Op::Look(_) | Op::LiveScreen)
         || (matches!(op, Op::Topology) && display::connected() > 1)
 }
 
@@ -128,8 +128,6 @@ pub(super) fn choices(op: Op) -> Option<(Vec<String>, Option<usize>)> {
     let list = match op {
         Op::UiLang => (LANGS.iter().map(|l| l.name().to_string()).collect(), LANGS.iter().position(|l| *l == lang!())),
         Op::Look(id) => look::choices(id),
-        Op::AppearanceMode => appearance_editor::choices(true),
-        Op::AppearanceAccent => appearance_editor::choices(false),
         Op::LiveScreen => live::screen_choices(),
         Op::Res => {
             let (modes, c) = (display::modes(), display::current()?);
@@ -166,10 +164,6 @@ pub(super) fn choices(op: Op) -> Option<(Vec<String>, Option<usize>)> {
 
 /// Applies entry `i` of `choices(op)`. Display modes are temporary until confirmed (the 15 s countdown in the bottom bar).
 pub(super) unsafe fn choose(hwnd: HWND, op: Op, i: usize) {
-    if matches!(op, Op::AppearanceMode | Op::AppearanceAccent) {
-        unsafe { appearance_editor::select(hwnd, matches!(op, Op::AppearanceMode), i) };
-        return;
-    }
     let confirm = || unsafe {
         APP.with_borrow_mut(|a| a.pending = CONFIRM_SECS);
         SetTimer(hwnd, 1, 1000, None);

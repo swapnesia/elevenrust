@@ -55,7 +55,7 @@ pub(super) unsafe fn on_mousemove(hwnd: HWND, lp: LPARAM) -> LRESULT {
             } else if a.page == SECURITY_PAGE && security::is_home() {
                 security::card_at(rc.right, a.dpi, a.scroll, x, y)
             } else {
-                a.pages.get(a.page).and_then(|pg| row_at_scrolled(a, y).filter(|&i| !gallery::is_gallery(&pg.rows[i]) && !matches!(pg.rows[i], Row::Info(..) | Row::Header(_) | Row::Arrange(_) | Row::Styles(_) | Row::Swatches(_) | Row::Preview(_) | Row::ThemePreview(_))))
+                a.pages.get(a.page).and_then(|pg| row_at_scrolled(a, y).filter(|&i| !gallery::is_gallery(&pg.rows[i]) && !matches!(pg.rows[i], Row::Info(..) | Row::Header(_) | Row::Arrange(_) | Row::AppearanceControls(_) | Row::Preview(_))))
             };
             if a.home && now.is_some() {
                 a.focus = None; // the pointer takes over from the arrow keys
@@ -71,6 +71,7 @@ pub(super) unsafe fn on_mousemove(hwnd: HWND, lp: LPARAM) -> LRESULT {
 }
 
 pub(super) unsafe fn on_lbuttondown(hwnd: HWND, lp: LPARAM) -> LRESULT {
+        if APP.with_borrow(|a| !a.home && a.page==PERSONAL_PAGE) {SetFocus(hwnd);}
         let mut rc: RECT = std::mem::zeroed();
         GetClientRect(hwnd, &mut rc);
         // an open list takes the click: an item is chosen, anywhere else only closes it
@@ -126,16 +127,6 @@ pub(super) unsafe fn on_lbuttondown(hwnd: HWND, lp: LPARAM) -> LRESULT {
                 }));
                 run_cmd(hwnd, &label.unwrap_or_default(), cmd);
             }
-            Some(Act::Gallery(x, slot)) => {
-                let (l, r) = col(rc.right, APP.with_borrow(|a| a.dpi));
-                look::pick_style(x, l, r, slot);
-                InvalidateRect(hwnd, null(), 0);
-            }
-            Some(Act::Swatch(x)) => {
-                let (l, r) = col(rc.right, APP.with_borrow(|a| a.dpi));
-                look::pick_color(hwnd, x, l, r);
-                InvalidateRect(hwnd, null(), 0);
-            }
             Some(Act::Arr(x, y)) => {
                 let started = APP.with_borrow_mut(|a| {
                     let bx = arr_box(a, rc.right)?;
@@ -181,9 +172,7 @@ pub(super) unsafe fn on_lbuttondown(hwnd: HWND, lp: LPARAM) -> LRESULT {
 }
 
 pub(super) unsafe fn on_keydown(hwnd: HWND, wp: WPARAM) -> LRESULT {
-        if unsafe { GetKeyState(VK_CONTROL as i32) < 0 && appearance_editor::key(hwnd, wp as u16) } {
-            return 0;
-        }
+        if GetKeyState(VK_CONTROL as i32)<0 && appearance_editor::shortcut(hwnd, wp as u16) {return 0;}
         if gallery::key(hwnd, wp as u16) { return 0; }
         match wp as u16 {
             VK_ESCAPE | VK_UP | VK_DOWN | VK_RETURN if APP.with_borrow(|a| a.pick.is_some()) => {

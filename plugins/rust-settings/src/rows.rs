@@ -460,11 +460,6 @@ fn personalization_rows() -> Vec<Row> {
     rows.push(head(t!("Фон рабочего стола", "Desktop background", ja: "デスクトップの背景", pt: "Plano de fundo", zh: "桌面背景", es: "Fondo de escritorio", de: "Desktophintergrund", fr: "Arrière-plan du bureau", tr: "Masaüstü arka planı", tw: "桌面背景", ko: "바탕 화면 배경")));
     rows.push(Row::Switch(t!("Цвет встроенных обоев по теме", "Theme colors for built-in wallpapers", ja: "内蔵壁紙をテーマの色に合わせる", pt: "Cores do tema nos papéis de parede incluídos", zh: "内置壁纸使用主题颜色", es: "Colores del tema en los fondos incluidos", de: "Designfarben für integrierte Hintergründe", fr: "Couleurs du thème pour les fonds intégrés", tr: "Yerleşik duvar kâğıdında tema renkleri", tw: "內建桌布使用主題色彩", ko: "기본 배경 화면에 테마 색상 사용", cs: "Barvy motivu pro vestavěné tapety").into(), gallery::matches_theme, Op::WallpaperColors));
     rows.extend(gallery::rows());
-    rows.push(head(t!("Стиль ElevenRust", "ElevenRust style", ja: "ElevenRust のスタイル", pt: "Estilo ElevenRust", zh: "ElevenRust 风格", es: "Estilo ElevenRust", de: "ElevenRust-Stil", fr: "Style ElevenRust", tr: "ElevenRust stili", tw: "ElevenRust 風格", ko: "ElevenRust 스타일")));
-    rows.extend((0..look::GALLERY_SLOTS).map(Row::Styles));
-    rows.push(head(t!("Свои цвета", "Your colors", ja: "カスタム カラー", pt: "Suas cores", zh: "自定义颜色", es: "Tus colores", de: "Eigene Farben", fr: "Vos couleurs", tr: "Renkleriniz", tw: "自訂色彩", ko: "사용자 색상")));
-    rows.extend((0..2).map(Row::Swatches));
-    rows.push(Row::Item(t!("Вернуть цвета темы", "Back to the theme's colors", ja: "テーマの色に戻す", pt: "Voltar às cores do tema", zh: "恢复主题颜色", es: "Volver a los colores del tema", de: "Zurück zu den Farben des Designs", fr: "Rétablir les couleurs du thème", tr: "Temanın renklerine dön", tw: "還原為佈景主題色彩", ko: "테마 색상으로 되돌리기").into(), String::new(), Cmd::ResetColors));
     rows.extend(look::bar_rows());
     rows.extend([
         head(t!("Текущий фон Windows", "Current Windows background", ja: "デスクトップの背景", pt: "Plano de fundo", zh: "桌面背景", es: "Fondo de escritorio", de: "Desktophintergrund", fr: "Arrière-plan du bureau", tr: "Masaüstü arka planı", tw: "桌面背景", ko: "바탕 화면 배경")),
@@ -474,7 +469,7 @@ fn personalization_rows() -> Vec<Row> {
         Row::Item(t!("Выбрать картинку…", "Choose a picture…", ja: "画像を選択…", pt: "Escolher imagem…", zh: "选择图片…", es: "Elegir una imagen…", de: "Bild auswählen …", fr: "Choisir une image…", tr: "Bir resim seç…", tw: "選擇圖片…", ko: "사진 선택…").into(), String::new(), Cmd::Wallpaper),
     ]);
     rows.extend([
-        head(t!("Оформление", "Appearance", ja: "外観", pt: "Aparência", zh: "外观", es: "Apariencia", de: "Darstellung", fr: "Apparence", tr: "Görünüm", tw: "外觀", ko: "모양")),
+        head(t!("Оформление Windows", "Windows appearance", ja: "Windows の外観", pt: "Aparência do Windows", zh: "Windows 外观", es: "Apariencia de Windows", de: "Windows-Darstellung", fr: "Apparence de Windows", tr: "Windows görünümü", tw: "Windows 外觀", ko: "Windows 모양", cs: "Vzhled Windows")),
         toggle_row(t!("Тёмная тема для приложений", "Dark theme for apps", ja: "アプリのダーク テーマ", pt: "Tema escuro para apps", zh: "应用深色主题", es: "Tema oscuro para las aplicaciones", de: "Dunkles Design für Apps", fr: "Thème sombre pour les applications", tr: "Uygulamalar için koyu tema", tw: "應用程式深色主題", ko: "앱에 어두운 테마 사용"), PERSONALIZE, "AppsUseLightTheme", 0, 1),
         toggle_row(t!("Тёмная тема для системы", "Dark theme for the system", ja: "システムのダーク テーマ", pt: "Tema escuro para o sistema", zh: "系统深色主题", es: "Tema oscuro para el sistema", de: "Dunkles Design für das System", fr: "Thème sombre pour le système", tr: "Sistem için koyu tema", tw: "系統深色主題", ko: "시스템에 어두운 테마 사용"), PERSONALIZE, "SystemUsesLightTheme", 0, 1),
         toggle_row(t!("Эффекты прозрачности", "Transparency effects", ja: "透明効果", pt: "Efeitos de transparência", zh: "透明效果", es: "Efectos de transparencia", de: "Transparenzeffekte", fr: "Effets de transparence", tr: "Saydamlık efektleri", tw: "透明效果", ko: "투명 효과"), PERSONALIZE, "EnableTransparency", 1, 1),

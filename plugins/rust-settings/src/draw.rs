@@ -15,7 +15,7 @@ pub(super) fn theme() -> Theme {
     let p = winrust_common::style::pal();
     let up = |t: f32| mix(p.bg, p.text, t);
     let card = winrust_common::style::card();
-    Theme { bg: p.bg, side: up(0.03), card, sep: up(0.1), hover: mix(card, p.text, 0.045), accent: p.accent, fg: p.text, dim: p.dim, off: up(0.2), square: winrust_common::style::style().square() }
+    Theme { bg: p.bg, side: mix(p.bg, card, 0.58), card, sep: p.line, hover: p.hover, accent: p.accent, fg: p.text, dim: p.dim, off: up(0.2), square: winrust_common::style::style().square() }
 }
 
 /// Fills `r`; `d` is the corner diameter (0 = square corners). Rounded shapes go through GDI+ for smooth edges;
@@ -280,6 +280,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         let old = SelectObject(mem, bmp);
         let t = theme();
         home::FX.with_borrow_mut(|f| f.begin());
+        let mut actual_scroll = 0;
         let mut fast = false; // only the scroll moved
         APP.with_borrow(|a| {
             let p = |v: i32| (v as f64 * (a.dpi as f64 / 96.0)) as i32;
@@ -306,6 +307,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 a.pages.get(a.page).map_or(0, |pg| if a.home { 0 } else { a.scroll.min(max_scroll(pg.rows.len(), ch * 96 / a.dpi.max(1))) })
             };
             let scroll = home::FX.with_borrow_mut(|f| f.scroll(p(target)));
+            actual_scroll = scroll;
             gallery::set_frame(a, cw, ch, scroll);
             if a.page == SOUND_PAGE { SOUND_SCROLL.set(scroll); }
             let plain = !matches!(winrust_common::style::style(), Style::Road | Style::Ruby | Style::Win98); // no backdrop to smear
@@ -373,12 +375,12 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 }
                 // rows slide up and fade in, one after another
                 // Keep sliced gallery cards on the same pixel geometry during entrance and scroll.
-                let ap = if gallery::is_gallery(row) { 1.0 } else {
+                let ap = if gallery::is_gallery(row) || matches!(row, Row::AppearanceControls(_)) { 1.0 } else {
                     home::FX.with_borrow_mut(|f| f.appear(i.saturating_sub(top_row), 0.3))
                 };
                 // Mixer sliders fade in but keep their click targets on the painted row.
                 let y = if matches!(row, Row::Slider(..)) { y } else { y + ((1.0 - home::ease_out(ap)) * p(26) as f32) as i32 };
-                let bottom = if gallery::is_gallery(row) { p(ROWS_TOP + ROW_H * (i + 1) as i32) - scroll } else { y + p(ROW_H) };
+                let bottom = if gallery::is_gallery(row) || matches!(row, Row::AppearanceControls(_)) { p(ROWS_TOP + ROW_H * (i + 1) as i32) - scroll } else { y + p(ROW_H) };
                 let r = RECT { left: cl, top: y, right: cr, bottom };
                 if r.bottom <= band.0 {
                     continue;
@@ -400,7 +402,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                 if last {
                     shape(mem, RECT { top: mid, bottom: r.bottom - rad, ..r }, t.card, 0);
                 }
-                if !first && !matches!(row, Row::Styles(_) | Row::Swatches(_) | Row::Preview(1..) | Row::ThemePreview(1..) | Row::WallpaperGrid(_)) {
+                if !first && !matches!(row, Row::AppearanceControls(_) | Row::Preview(1..) | Row::WallpaperGrid(_)) {
                     shape(mem, RECT { left: r.left + p(16), top: r.top, right: r.right - p(16), bottom: r.top + 1 }, t.sep, 0);
                 }
                 if hover == Some(i) {
@@ -453,24 +455,6 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         if check {
                             text(mem, icon_s, "\u{E73E}", inner, ink, DT_RIGHT);
                         }
-                    }
-                    Row::Cycle(label, value, Op::AppearanceMode | Op::AppearanceAccent) => {
-                        let open = a.pick.as_ref().is_some_and(|pk| pk.row == i);
-                        let value = value();
-                        let mut lr = inner;
-                        let mut vr = RECT { right: inner.right - p(22), ..inner };
-                        let w = vr.right - inner.left;
-                        let both = text_width(mem, body, label) + text_width(mem, small, &value) + p(14);
-                        if w >= both {
-                            lr.right = lr.left + text_width(mem, body, label);
-                            vr.left = lr.right + p(14);
-                        } else {
-                            lr.bottom = mid + p(2);
-                            vr.top = mid;
-                        }
-                        text(mem, body, label, lr, t.fg, DT_LEFT);
-                        text(mem, small, &value, vr, if open { t.accent } else { t.dim }, if w >= both { DT_RIGHT } else { DT_LEFT });
-                        text(mem, icon_s, if open { "\u{E70E}" } else { "\u{E70D}" }, inner, t.dim, DT_RIGHT);
                     }
                     Row::Cycle(label, value, op) => {
                         text(mem, body, label, inner, if matches!(op, Op::Hidden) { t.accent } else { t.fg }, DT_LEFT);
@@ -576,29 +560,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
                         picture(mem, RECT { left: mid - w / 2, top: top + p(10), right: mid - w / 2 + w, bottom: top + p(10) + h }, rd(12), live::shown(&playing).unwrap_or_else(winrust_common::wallpaper::stamp));
                         RestoreDC(mem, sv);
                     }
-                    Row::ThemePreview(k) => {
-                        let top = r.top - p(ROW_H * *k as i32);
-                        let sv = SaveDC(mem);
-                        IntersectClipRect(mem, r.left, r.top, r.right, r.bottom);
-                        appearance_editor::preview(mem, RECT { top, bottom: top + p(ROW_H * 2), ..r }, small, a.dpi);
-                        RestoreDC(mem, sv);
-                    }
-                    Row::Styles(k) | Row::Swatches(k) => {
-                        // drawn whole in each of its two rows, clipped to it
-                        let top = r.top - p(ROW_H * (*k % 2) as i32);
-                        let sv = SaveDC(mem);
-                        IntersectClipRect(mem, r.left, r.top, r.right, r.bottom);
-                        if matches!(row, Row::Swatches(_)) {
-                            look::swatches(mem, RECT { top, ..r }, small, &t, a.dpi);
-                        } else {
-                            let w = (r.right - r.left) / look::GALLERY_COLS as i32;
-                            for c in 0..look::GALLERY_COLS {
-                                let x = r.left + w * c as i32;
-                                look::card(mem, RECT { left: x, top, right: x + w, bottom: top + p(ROW_H * 2) }, *k as usize / 2 * look::GALLERY_COLS + c, small, &t, a.dpi);
-                            }
-                        }
-                        RestoreDC(mem, sv);
-                    }
+                    Row::AppearanceControls(_) => {} // native radio/button children paint their own faces
                     Row::Arrange(k) => {
                         // the whole picture is drawn in every slot, clipped to it: scrolling shows the right part of it
                         let top = r.top - p(ROW_H * *k as i32);
@@ -730,6 +692,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
             }
 
         });
+        appearance_editor::sync_controls(hwnd, cw, ch, actual_scroll);
         BitBlt(dc, 0, 0, cw, ch, mem, 0, 0, SRCCOPY);
         SelectObject(mem, old);
         DeleteDC(mem);
