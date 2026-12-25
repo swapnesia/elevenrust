@@ -154,6 +154,7 @@ fn search_list_height(scale: f32, rows: usize) -> i32 {
     result_row_y(scale, rows) + px(scale, FOOT_H)
 }
 
+const WM_FIRST_QUERY: u32 = WM_APP + 12;
 const T_DEBOUNCE: usize = 1;
 const T_ANIM: usize = 2;
 const T_CARET: usize = 3;
@@ -382,6 +383,7 @@ unsafe fn show(h: HWND, run: bool) {
 }
 
 unsafe fn hide(h: HWND) {
+    KillTimer(h, T_DEBOUNCE);
     QUERY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // stops a content search nobody waits for
     content::release(); // the cache is hundreds of MB: not kept while the card is hidden
     st(|s| s.ta = 0.0);
@@ -469,7 +471,9 @@ unsafe fn refresh(h: HWND) {
     }
     std::thread::spawn(move || {
         // Pinned matches still lead apps, calculator and mod rows; only index availability is new.
+        if QUERY_SEQ.load(SeqCst) != seq { return; }
         let (mut found, answered) = winrust_common::search::ask_all_with_index_status(&q);
+        if QUERY_SEQ.load(SeqCst) != seq { return; }
         let pins = winrust_common::search::pins();
         let n = found.iter().take_while(|p| winrust_common::search::is_pinned(&pins, p)).count();
         let mut res: Vec<String> = found.drain(..n).collect();
@@ -484,6 +488,7 @@ unsafe fn refresh(h: HWND) {
         let (pinned_apps, apps): (Vec<String>, Vec<String>) = apps.into_iter().partition(|p| winrust_common::search::is_pinned(&pins, p));
         res.extend(pinned_apps);
         res.extend(apps);
+        if QUERY_SEQ.load(SeqCst) != seq { return; }
         res.extend(quick::answers(&q, &mods, winrust_common::proc::list));
         res.extend(mods_rt::search_rows(&q, &scripts));
         res.extend(found);
@@ -1038,9 +1043,21 @@ fn append_input(s: &mut St, c: u16) -> bool {
 }
 
 unsafe fn on_char(h: HWND, c: u16) {
-    if c >= 0x20 && c != 0x7f && st(|s| s.menu.is_none() && s.purge.is_none() && append_input(s, c)) {
-        text_changed(h);
-    }
+    on_input(h, std::iter::once(c));
+}
+
+// A paste is one edit: one invalidation, IME update and query, even for 200 UTF-16 units.
+unsafe fn on_input(h: HWND, units: impl Iterator<Item = u16>) {
+    let first = st(|s| {
+        if s.menu.is_some() || s.purge.is_some() { return None; }
+        let first = s.text.is_empty() || s.all;
+        let mut changed = false;
+        for c in units {
+            if c >= 0x20 && c != 0x7f { changed |= append_input(s, c); }
+        }
+        changed.then_some(first)
+    });
+    if let Some(first) = first { text_edited(h, first); }
 }
 
 unsafe fn backspace(h: HWND, word: bool) {
@@ -1072,9 +1089,15 @@ unsafe fn clear_query(h: HWND) {
     text_changed(h); // cancel the previous query; keep keyboard focus and update IME
 }
 
-unsafe fn text_changed(h: HWND) {
+fn query_pending(s: &mut St) -> bool {
+    s.ta > 0.0 && s.searching && !s.run && s.rename.is_none() && !s.text.is_empty()
+}
+
+unsafe fn text_changed(h: HWND) { text_edited(h, false); }
+
+unsafe fn text_edited(h: HWND, first: bool) {
     st(|s| { s.all = false; s.pending_input = None; });
-    QUERY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // any answer still in flight is for older text
+    let seq = QUERY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1; // any answer still in flight is for older text
     if st(|s| s.rename.is_some()) {
         // editing a file name: the results must stay put
     } else if st(|s| s.run) {
@@ -1095,7 +1118,12 @@ unsafe fn text_changed(h: HWND) {
             s.th = s.th.max(target_height(s));
         });
         start_anim(h);
-        SetTimer(h, T_DEBOUNCE, 70, None); // wait for a pause in typing before asking
+        // Start a fresh search on the next message turn. A burst still launches only its
+        // latest query after a typing pause; a posted wake for superseded text is harmless.
+        if first { KillTimer(h, T_DEBOUNCE); }
+        if !first || PostMessageW(h, WM_FIRST_QUERY, seq as usize, 0) == 0 {
+            SetTimer(h, T_DEBOUNCE, 70, None);
+        }
     }
     ime_follow(h); // the caret moved with the text: keep the candidate list under it
     InvalidateRect(h, null(), 0);
@@ -1182,7 +1210,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
             match wp {
                 T_DEBOUNCE => {
                     KillTimer(h, T_DEBOUNCE);
-                    refresh(h);
+                    if st(query_pending) { refresh(h); }
                 }
                 T_ANIM => step(h),
                 mods_rt::T_MODS => mods_rt::tick(),
@@ -1192,6 +1220,13 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 }
                 T_SHORTCUTS => reload_hotkeys(h),
                 _ => {}
+            }
+            0
+        }
+        WM_FIRST_QUERY => {
+            if wp == QUERY_SEQ.load(std::sync::atomic::Ordering::SeqCst) as usize
+                && st(query_pending) {
+                refresh(h);
             }
             0
         }
@@ -1289,7 +1324,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 }
                 0x56 if ctrl => {
                     st(|s| s.pending_input = None);
-                    get_clip().lines().next().unwrap_or("").encode_utf16().for_each(|c| on_char(h, c));
+                    on_input(h, get_clip().lines().next().unwrap_or("").encode_utf16());
                 }
                 VK_TAB if st(|s| s.run) => {
                     // completes the input with the selected row (a folder row ends in \, so its entries show next)
@@ -2399,6 +2434,9 @@ unsafe fn round_rect(g: *mut GpGraphics, x: f32, y: f32, w: f32, h: f32, r: f32,
 }
 
 unsafe fn text(dc: HDC, font: isize, c: Rgb, mut r: RECT, s: &str, flags: u32) {
+    // A pending query has no count or secondary label. Do not hand USER32 the
+    // dangling pointer of an empty Vec; there is nothing to draw.
+    if s.is_empty() { return; }
     let w: Vec<u16> = s.encode_utf16().collect();
     let old = SelectObject(dc, font as _);
     SetTextColor(dc, rgb(c));
@@ -2809,6 +2847,68 @@ mod tests {
         }
     }
 
+    #[test]
+    fn first_key_posts_query_without_waiting_for_debounce() {
+        unsafe {
+            // A message-only receiver: no real desktop, hotkeys, service, or provider.
+            let hwnd = CreateWindowExW(0, wide("STATIC").as_ptr(), null(), 0, 0, 0, 0, 0,
+                HWND_MESSAGE, null_mut(), null_mut(), null());
+            assert!(!hwnd.is_null());
+            st(|s| *s = St::default());
+            on_char(hwnd, b's' as u16);
+            let mut wake: MSG = zeroed();
+            let first = PeekMessageW(&mut wake, hwnd, WM_FIRST_QUERY, WM_FIRST_QUERY, PM_REMOVE) != 0;
+            let prior = wake.wParam;
+            on_char(hwnd, b'e' as u16);
+            let current = QUERY_SEQ.load(std::sync::atomic::Ordering::SeqCst);
+            let repeated = PeekMessageW(&mut wake, hwnd, WM_FIRST_QUERY, WM_FIRST_QUERY, PM_NOREMOVE) != 0;
+            st(|s| s.all = true);
+            on_input(hwnd, "ab\t\u{44f}\u{1f980}".encode_utf16());
+            assert_eq!(st(|s| String::from_utf16_lossy(&s.text)), "ab\u{44f}\u{1f980}");
+            assert_ne!(PeekMessageW(&mut wake, hwnd, WM_FIRST_QUERY, WM_FIRST_QUERY, PM_REMOVE), 0);
+            assert_eq!(PeekMessageW(&mut wake, hwnd, WM_FIRST_QUERY, WM_FIRST_QUERY, PM_REMOVE), 0,
+                "a multi-character replacement schedules only one query");
+            DestroyWindow(hwnd);
+            assert!(first, "first key must post work rather than wait for the typing timer");
+            assert!(!repeated, "following keys still coalesce");
+            assert_ne!(prior, current as usize, "the next edit invalidates the first wake");
+        }
+    }
+
+    #[test]
+    fn first_typed_frame_paints_before_any_provider_has_answered() {
+        use windows_sys::Win32::Graphics::GdiPlus::GdiplusShutdown;
+        unsafe {
+            let mut token = 0;
+            let mut input: GdiplusStartupInput = zeroed();
+            input.GdiplusVersion = 1;
+            assert_eq!(GdiplusStartup(&mut token, &input, null_mut()), 0);
+            let fonts = search_fonts(1.0);
+            let screen = GetDC(null_mut());
+            let dc = CreateCompatibleDC(screen);
+            let h = search_list_height(1.0, 1);
+            let bmp = CreateCompatibleBitmap(screen, W, h);
+            assert!(!dc.is_null() && !bmp.is_null());
+            let old = SelectObject(dc, bmp);
+            for query in ["a", "\u{44f}", "a\u{44f}"] {
+                let view = View {
+                    scale: 1.0, fonts, text: query.encode_utf16().collect(), rows: vec![],
+                    total: 0, sel_f: 0.0, caret: true, all: false, renaming: false,
+                    menu: None, menu_items: vec![], menu_pinned: false, menu_search_pinned: false,
+                    purge: None, run: false, recent: false, searching: true, index_answered: None,
+                };
+                draw(dc, W, h, &view);
+                assert_eq!(GetPixel(dc, W - 125, 53), rgb(c_accent()));
+            }
+            SelectObject(dc, old);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+            ReleaseDC(null_mut(), screen);
+            for font in fonts { DeleteObject(font as _); }
+            GdiplusShutdown(token);
+        }
+    }
+
     // Exercise the production painter without creating a window, starting a service, or reading actual results.
     #[test]
     fn offscreen_search_chrome_paints_field_selected_result_and_footer() {
@@ -3084,3 +3184,7 @@ mod query_utf16_tests {
         assert_eq!(String::from_utf16(&state.text).unwrap(), "\u{20000}");
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/native/first_key_window.rs"]
+mod first_key_window;
