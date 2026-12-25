@@ -178,7 +178,7 @@ fn apply_inner(dir:&Path, new:Selection, expected:Option<&Path>) -> io::Result<b
     set(&path)?;
     if check_policy().is_err() || !current_is(&path) { return Ok(false) }
     crate::style::write_atomic(dir,STATE_FILE,&new.key())?;
-    trim_cache(dir,&path);
+    if unsafe { GetSystemMetrics(SM_CMONITORS) } == 1 { trim_cache(dir,&path); }
     Ok(true)
 }
 
@@ -282,6 +282,17 @@ mod tests {
         let b=thumbnail(0,rose).unwrap();
         assert_ne!(a,b);
         assert!(a.starts_with(b"\xff\xd8\xff"));
+    }
+
+    #[test]
+    fn all_six_previews_are_valid_and_recolor() {
+        for i in 0..ASSETS.len() {
+            let a=thumbnail(i,Palette::new(0xf08030,0x141414)).unwrap();
+            let b=thumbnail(i,Palette::new(0x205bcc,0xf3f3f3)).unwrap();
+            assert_ne!(a,b);
+            let img=image::load_from_memory_with_format(&b,image::ImageFormat::Jpeg).unwrap();
+            assert_eq!((img.width(),img.height()),(320,180));
+        }
     }
 
     #[test]
