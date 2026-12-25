@@ -59,6 +59,27 @@ fn compact_magnifier_posts_search_hotkey() {
         assert_eq!((msg.wParam, msg.lParam), (1, (MOD_ALT | MOD_NOREPEAT) as isize | ((VK_SPACE as isize) << 16)));
         assert_eq!(PeekMessageW(&mut msg, receiver, WM_HOTKEY, WM_HOTKEY, PM_REMOVE), 0, "one click must not toggle twice");
         DestroyWindow(receiver);
+
+        // Simulate a launcher arriving after three rapid clicks. The installed-path check
+        // below sees a missing executable, so no actual program can start. Registering a
+        // window on the fixture desktop lets the real timer discover it on its next tick.
+        std::fs::remove_file(p.join("programs").join("rs-search").join("rs-launcher.exe")).unwrap();
+        BAR.store(bar as isize, Relaxed);
+        for _ in 0..3 {
+            wndproc(bar, WM_LBUTTONDOWN, 1, (24 << 16) | x as isize);
+            wndproc(bar, WM_LBUTTONUP, 0, (24 << 16) | x as isize);
+            assert!(!fly::is_open(fly::Kind::Start), "cold click showed Start while launcher was starting");
+        }
+        let ready = CreateWindowExW(WS_EX_NOACTIVATE, cls.as_ptr(), null(), WS_POPUP, 0, 0, 8, 8, null_mut(), null_mut(), hi, null());
+        assert!(!ready.is_null());
+        wndproc(bar, WM_TIMER, search_button::READY_TIMER, 0);
+        assert_ne!(PeekMessageW(&mut msg, ready, WM_HOTKEY, WM_HOTKEY, PM_REMOVE), 0, "ready launcher never opened");
+        assert_eq!(msg.wParam, 1);
+        wndproc(bar, WM_TIMER, search_button::READY_TIMER, 0);
+        assert_eq!(PeekMessageW(&mut msg, ready, WM_HOTKEY, WM_HOTKEY, PM_REMOVE), 0, "duplicate requests after readiness");
+        assert!(!fly::is_open(fly::Kind::Start));
+        DestroyWindow(ready);
+        BAR.store(0, Relaxed);
         DestroyWindow(bar);
         UnregisterClassW(cls.as_ptr(), hi);
         SetThreadDesktop(original);
