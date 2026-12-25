@@ -258,7 +258,7 @@ pub(super) unsafe fn activate(hwnd: HWND, target: Target) {
         Target::ApplyTheme => Cmd::ApplyAppearance,
         Target::DiscardTheme => Cmd::DiscardAppearance,
         Target::MatchTheme => {
-            if let Err(e) = toggle_matching() { input::say(tf!("Не удалось изменить привязку обоев: {e}", "Could not change wallpaper matching: {e}")); }
+            if let Err(e) = toggle_matching() { input::note(tf!("Не удалось изменить привязку обоев: {e}", "Could not change wallpaper matching: {e}")); }
             return;
         }
         Target::Browse => Cmd::Wallpaper,

@@ -80,7 +80,7 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
     match op {
         Op::WallpaperColors => {
             if let Err(e) = gallery::toggle_matching() {
-                say(tf!("Не удалось изменить привязку обоев: {e}", "Could not change wallpaper matching: {e}"));
+                note(tf!("Не удалось изменить привязку обоев: {e}", "Could not change wallpaper matching: {e}"));
             }
             unsafe { InvalidateRect(_hwnd, null(), 0) };
         }
