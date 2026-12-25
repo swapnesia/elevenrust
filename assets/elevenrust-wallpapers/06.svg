@@ -1,1 +1,75 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 1600 900"><title>Ice Ridge</title><defs><linearGradient id="base" x1="8%" y1="65%" x2="96%" y2="35%"><stop offset="0%" stop-color="#172f50"/><stop offset="68%" stop-color="#22385d"/><stop offset="100%" stop-color="#3c5782"/></linearGradient><linearGradient id="top" x1="46%" y1="83%" x2="73%" y2="11%"><stop offset="0%" stop-color="#426baa"/><stop offset="48%" stop-color="#709cc9"/><stop offset="100%" stop-color="#b1cfe8"/></linearGradient><linearGradient id="turn" x1="14%" y1="4%" x2="87%" y2="77%"><stop offset="0%" stop-color="#a2c0db"/><stop offset="57%" stop-color="#7595be"/><stop offset="100%" stop-color="#496b9f"/></linearGradient></defs><rect x="0" y="0" width="1600" height="900" fill="url(#base)"/><path fill="url(#top)" d="M625 589C729 501 727 364 846 306 949 255 1098 309 1214 244 1308 191 1348 116 1312-23H1622V302C1556 424 1438 527 1320 562 1177 605 1114 560 1025 571 889 588 796 700 625 589Z"/><path fill="url(#turn)" d="M679 626C776 639 879 560 1017 523 1132 492 1229 559 1331 489 1420 428 1454 305 1622 251V582C1539 646 1428 690 1293 672 1164 655 1086 617 981 656 873 697 755 682 679 626Z"/><path fill="#4a6c9c" d="M932 673C1071 645 1151 690 1293 672 1428 690 1539 646 1622 582V695C1519 748 1443 773 1322 756 1156 732 1084 665 932 673Z"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="3840" height="2160" viewBox="0 0 1600 900">
+  <title>Kingfisher</title>
+  <desc>A teal paper kingfisher in flight, with a long swept wing and a folded, pale breast.</desc>
+  <defs>
+    <radialGradient id="field" gradientUnits="userSpaceOnUse" cx="991" cy="420" r="1118">
+      <stop offset="0" data-tone="deep" stop-color="#17535e"/>
+      <stop offset="0.55" data-tone="shade" stop-color="#123c47"/>
+      <stop offset="1" data-tone="night" stop-color="#0c242d"/>
+    </radialGradient>
+    <linearGradient id="wingFar" gradientUnits="userSpaceOnUse" x1="807" y1="196" x2="916" y2="523">
+      <stop offset="0" data-tone="light" stop-color="#8ed9cd"/>
+      <stop offset="0.52" data-tone="accent" stop-color="#4eb4b4"/>
+      <stop offset="1" data-tone="deep" stop-color="#17535e"/>
+    </linearGradient>
+    <linearGradient id="wingDark" gradientUnits="userSpaceOnUse" x1="794" y1="225" x2="919" y2="509">
+      <stop offset="0" data-tone="body" stop-color="#318591"/>
+      <stop offset="1" data-tone="deep" stop-color="#17535e"/>
+    </linearGradient>
+    <linearGradient id="wing" gradientUnits="userSpaceOnUse" x1="816" y1="127" x2="1028" y2="512">
+      <stop offset="0" data-tone="glint" stop-color="#d1f3df"/>
+      <stop offset="0.49" data-tone="light" stop-color="#8ed9cd"/>
+      <stop offset="1" data-tone="accent" stop-color="#4eb4b4"/>
+    </linearGradient>
+    <linearGradient id="wingRib" gradientUnits="userSpaceOnUse" x1="878" y1="174" x2="986" y2="472">
+      <stop offset="0" data-tone="accent" stop-color="#4eb4b4"/>
+      <stop offset="0.64" data-tone="body" stop-color="#318591"/>
+      <stop offset="1" data-tone="deep" stop-color="#17535e"/>
+    </linearGradient>
+    <linearGradient id="tail" gradientUnits="userSpaceOnUse" x1="525" y1="661" x2="900" y2="527">
+      <stop offset="0" data-tone="light" stop-color="#8ed9cd"/>
+      <stop offset="0.58" data-tone="accent" stop-color="#4eb4b4"/>
+      <stop offset="1" data-tone="body" stop-color="#318591"/>
+    </linearGradient>
+    <linearGradient id="tailEdge" gradientUnits="userSpaceOnUse" x1="592" y1="710" x2="881" y2="554">
+      <stop offset="0" data-tone="body" stop-color="#318591"/>
+      <stop offset="1" data-tone="deep" stop-color="#17535e"/>
+    </linearGradient>
+    <linearGradient id="breast" gradientUnits="userSpaceOnUse" x1="981" y1="632" x2="1084" y2="435">
+      <stop offset="0" data-tone="accent" stop-color="#4eb4b4"/>
+      <stop offset="0.69" data-tone="light" stop-color="#8ed9cd"/>
+      <stop offset="1" data-tone="glint" stop-color="#d1f3df"/>
+    </linearGradient>
+    <linearGradient id="crown" gradientUnits="userSpaceOnUse" x1="1064" y1="380" x2="1249" y2="452">
+      <stop offset="0" data-tone="glint" stop-color="#d1f3df"/>
+      <stop offset="0.48" data-tone="light" stop-color="#8ed9cd"/>
+      <stop offset="1" data-tone="accent" stop-color="#4eb4b4"/>
+    </linearGradient>
+    <linearGradient id="mask" gradientUnits="userSpaceOnUse" x1="1031" y1="452" x2="1240" y2="469">
+      <stop offset="0" data-tone="shade" stop-color="#123c47"/>
+      <stop offset="1" data-tone="body" stop-color="#318591"/>
+    </linearGradient>
+    <linearGradient id="bill" gradientUnits="userSpaceOnUse" x1="1237" y1="409" x2="1383" y2="395">
+      <stop offset="0" data-tone="glint" stop-color="#d1f3df"/>
+      <stop offset="1" data-tone="accent" stop-color="#4eb4b4"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#field)"/>
+  <path fill="url(#wingFar)" d="M661 290Q727 320 801 344L925 401L1028 500L926 544L836 470Q754 392 661 290Z"/>
+  <path fill="url(#wingDark)" d="M661 290L925 401L1028 500Q823 381 661 290Z"/>
+  <path fill="url(#tailEdge)" d="M904 519L870 596L616 721Q594 732 575 732L783 547Z"/>
+  <path fill="url(#tail)" d="M868 499L943 536L823 597L479 660Q561 623 597 600L764 511Z"/>
+  <path fill="url(#wing)" d="M766 119Q836 156 943 195L1003 219Q1025 227 1038 246L1091 325L1112 422L1019 491L940 470L887 339Z"/>
+  <path fill="url(#wingRib)" d="M766 119Q913 246 976 303L1038 246L1091 325L1112 422L1019 491L976 303Z"/>
+  <path data-tone="body" fill="#318591" d="M976 303L1091 325L1112 422L1019 491Z" opacity=".30"/>
+  <path data-tone="accent" fill="#4eb4b4" d="M766 119Q913 246 976 303L940 470L887 339Z" opacity=".38"/>
+  <path fill="url(#breast)" d="M757 511Q811 504 861 486L1009 421L1105 379L1194 383L1241 419L1202 472Q1179 495 1147 506L1074 538L970 632Q951 649 927 653L823 597Z"/>
+  <path data-tone="body" fill="#318591" d="M757 511L960 552L927 653L823 597Z"/>
+  <path data-tone="accent" fill="#4eb4b4" d="M757 511L1009 421L1060 441L960 552Z"/>
+  <path data-tone="deep" fill="#17535e" d="M823 597L960 552L927 653Z" opacity=".63"/>
+  <path fill="url(#crown)" d="M1009 421Q1053 393 1095 366Q1110 357 1129 358L1182 363Q1205 365 1220 382L1251 409L1196 441L1142 431L1079 443Z"/>
+  <path fill="url(#mask)" d="M1065 442L1171 413L1251 409L1202 459L1145 457L1092 478Z"/>
+  <path fill="url(#bill)" d="M1218 403L1393 382L1264 427L1247 431L1203 440Z"/>
+  <path data-tone="body" fill="#318591" d="M1203 440L1393 382L1265 437L1220 453Z"/>
+  <path data-tone="glint" fill="#d1f3df" d="M976 303L1038 246L1036 250L981 305L1019 488Z" opacity=".53"/>
+</svg>
