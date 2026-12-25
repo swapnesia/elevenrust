@@ -4,7 +4,7 @@
 
 **A native Windows desktop shell in Rust and Win32.** The taskbar, Start menu, file search and File Explorer use one visual language, while the Windows accent stays the default. Shell replacement is optional.
 
-[Latest update](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.16) · [Interface](#interface) · [Preview and recovery](#preview-and-recovery) · [Source and license](#source-and-license)
+[Latest update](https://github.com/swapnesia/elevenrust/releases/latest) · [Interface](#interface) · [Preview and recovery](#preview-and-recovery) · [Source and license](#source-and-license)
 
 ## What's inside
 
@@ -40,7 +40,7 @@ Rendered off-screen with test data. This shows the native card, not its placemen
 
 ## Preview and recovery
 
-**[ElevenRust 0.8.16 for Windows x64](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.16)** is offered to existing installations: open your installed launcher or press **F5** to update, then sign out and back in. The package manifest is signed, but the executable is not Authenticode-signed. A fresh replacement of the Windows shell and its recovery remain experimental; use a disposable VM with a snapshot to test that option.
+**[Latest ElevenRust release for Windows x64](https://github.com/swapnesia/elevenrust/releases/latest)** is offered to existing installations: open your installed launcher or press **F5** to update, then sign out and back in. The package manifest is signed, but the executable is not Authenticode-signed. A fresh replacement of the Windows shell and its recovery remain experimental; use a disposable VM with a snapshot to test that option.
 
 - The standalone-apps option does not replace your current shell. The full desktop is a separate choice. Read the exact component plan before confirming.
 - Keep the VM snapshot and your recovery files. **Restore Windows Desktop** is separate from uninstalling all ElevenRust components. After restoration, sign in again and check Start, the taskbar and Explorer; if the result is uncertain, use the snapshot.
