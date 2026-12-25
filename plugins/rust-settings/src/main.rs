@@ -155,6 +155,7 @@ enum Op {
     Look(u8), // a setting of the WinRust bar, see look.rs
     AppearanceMode,
     AppearanceAccent,
+    WallpaperColors,
     WinRustAutoUpdate, // turns WinRust's scheduled auto-update on/off
     LiveScreen, // which display the video rows below act on
     LiveVolume,
@@ -406,6 +407,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         if winrust_common::style::is_saved_change(msg, wp, lp) {
             winrust_common::style::reload(); // the style or UI font changed: repaint in it
+            winrust_common::theme_wallpaper::schedule_refresh();
             draw::invalidate_appearance();
             frame(hwnd);
             winrust_common::icons::apply(hwnd, 1);
@@ -423,6 +425,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         if winrust_common::style::is_windows_appearance_change(msg, wp) {
             if winrust_common::style::refresh_windows_look() {
+                winrust_common::theme_wallpaper::schedule_refresh();
                 draw::invalidate_appearance();
                 frame(hwnd);
                 sync_ui_font_row(hwnd);
@@ -708,6 +711,7 @@ fn main() {
         let p = winrust_common::place::centered(940 * dpi / 96, 620 * dpi / 96);
         let hwnd = CreateWindowExW(0, class.as_ptr(), wide(t!("Параметры ElevenRust", "ElevenRust Settings", ja: "ElevenRust の設定", pt: "Configurações do ElevenRust", zh: "ElevenRust 设置", es: "Configuración de ElevenRust", de: "ElevenRust-Einstellungen", fr: "Paramètres ElevenRust", tr: "ElevenRust Ayarları", tw: "ElevenRust 設定", ko: "ElevenRust 설정")).as_ptr(), WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_CLIPCHILDREN, p.x, p.y, p.w, p.h, null_mut(), null_mut(), inst, null());
         winrust_common::style::allow_broadcast(hwnd);
+        winrust_common::theme_wallpaper::schedule_refresh();
         if hwnd.is_null() { return; }
         frame(hwnd);
         winrust_common::icons::apply(hwnd, 1);

@@ -12,7 +12,7 @@
 | --- | --- |
 | Desktop | Taskbar with a background transparency slider, Start menu, application and file search, and a tabbed File Explorer. |
 | Quick controls | Network and sound controls, plus a separate notification center. ElevenRust does not move or suppress banners rendered by Windows. |
-| Personalization | Follow Windows for light/dark mode and accent, choose a custom accent for ElevenRust, and browse six bundled wallpapers before applying one. |
+| Personalization | Follow Windows for light/dark mode and accent, choose a custom accent for ElevenRust, and browse six hand-drawn 4K vector-based wallpapers and preview them in their original colors or the active theme. |
 | Tools and setup | Task Manager, read-only storage analysis, photo viewer and shortcut editor. Setup shows the component plan before it runs. |
 
 ## Interface
@@ -51,6 +51,10 @@ Rendered off-screen with test data. This shows the native card, not its placemen
 ### Updating ElevenRust
 
 The 0.8.15 launcher checks ElevenRust Releases when opened. On an existing managed installation it can apply a newer, signed and indexed package to the components already installed, without opening a second installer. It keeps preferences and does not add components or run a background installation task. Restart any open programs that still use the previous binaries. For a first installation or an incompatible package, use the usual setup confirmation. Older launchers may need a one-time manual update. The release signature verifies the package but does not replace Authenticode.
+
+### Theme-linked wallpapers
+
+In Personalization, choose a built-in wallpaper and apply it. **Theme colors for built-in wallpapers** can preview and use the current accent and light/dark palette, or be switched off for the original artwork. On a single display, a confirmed built-in wallpaper then follows changes to the theme. Personal pictures, video wallpapers, and Windows-managed backgrounds are left alone. Automatic refresh does not change independent wallpapers on multiple monitors.
 
 ## Feedback
 

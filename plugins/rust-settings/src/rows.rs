@@ -443,6 +443,7 @@ pub(super) fn pages() -> Vec<Page> {
             rows: {
                 let mut rows = appearance_editor::rows();
                 rows.push(head(t!("Фон рабочего стола", "Desktop background", ja: "デスクトップの背景", pt: "Plano de fundo", zh: "桌面背景", es: "Fondo de escritorio", de: "Desktophintergrund", fr: "Arrière-plan du bureau", tr: "Masaüstü arka planı", tw: "桌面背景", ko: "바탕 화면 배경")));
+                rows.push(Row::Switch(t!("Цвет встроенных обоев по теме", "Theme colors for built-in wallpapers", ja: "内蔵壁紙をテーマの色に合わせる", pt: "Cores do tema nos papéis de parede incluídos", zh: "内置壁纸使用主题颜色", es: "Colores del tema en los fondos incluidos", de: "Designfarben für integrierte Hintergründe", fr: "Couleurs du thème pour les fonds intégrés", tr: "Yerleşik duvar kâğıdında tema renkleri", tw: "內建桌布使用主題色彩", ko: "기본 배경 화면에 테마 색상 사용", cs: "Barvy motivu pro vestavěné tapety").into(), gallery::matches_theme, Op::WallpaperColors));
                 rows.extend(gallery::rows());
                 rows.push(head(t!("Стиль ElevenRust", "ElevenRust style", ja: "ElevenRust のスタイル", pt: "Estilo ElevenRust", zh: "ElevenRust 风格", es: "Estilo ElevenRust", de: "ElevenRust-Stil", fr: "Style ElevenRust", tr: "ElevenRust stili", tw: "ElevenRust 風格", ko: "ElevenRust 스타일")));
                 rows.extend((0..look::GALLERY_SLOTS).map(Row::Styles));

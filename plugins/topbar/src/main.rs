@@ -950,6 +950,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     if i18n::style::is_saved_change(msg, wp, lp) && BAR.load(Relaxed) == hwnd as isize {
         // Saved looks can change the bar's geometry and opacity as well as the palette.
         i18n::style::reload();
+        i18n::theme_wallpaper::schedule_refresh();
         reload_icons();
         relook(true);
         second::invalidate();
@@ -1627,6 +1628,7 @@ fn main() {
         touchpad::listen(hwnd); // three-finger swipe down: Explorer's own does nothing while its taskbar is hidden
         i18n::shortcuts::allow_broadcast(hwnd as _); // the bar may run elevated, rust-shortcuts does not
         i18n::style::allow_broadcast(hwnd); // parameterless palette refresh from unelevated Settings
+        i18n::theme_wallpaper::schedule_refresh();
         shared::let_users_write();
         hist::init(hwnd);
         island::update(); // the Dynamic Island, when it is switched on

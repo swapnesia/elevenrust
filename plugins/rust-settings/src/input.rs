@@ -78,6 +78,12 @@ pub(super) unsafe fn finish_confirm(hwnd: HWND, keep: bool) {
 /// The rows that act on a click (the others open a list, see `choose`).
 pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
     match op {
+        Op::WallpaperColors => {
+            if let Err(e) = gallery::toggle_matching() {
+                say(tf!("Не удалось изменить привязку обоев: {e}", "Could not change wallpaper matching: {e}"));
+            }
+            unsafe { InvalidateRect(_hwnd, null(), 0) };
+        }
         Op::Mute => audio::set_mute(false, !audio::muted(false).unwrap_or(false)),
         Op::MicMute => audio::set_mute(true, !audio::muted(true).unwrap_or(false)),
         Op::Primary => drop(display::make_primary()),

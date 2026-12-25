@@ -1,5 +1,6 @@
-//! Static, offline ElevenRust wallpaper gallery. Only a deliberate Apply writes a full image.
+//! Offline ElevenRust wallpaper gallery. Applying a built-in image can opt into theme following.
 use super::*;
+use winrust_common::theme_wallpaper::{self, Palette};
 #[path = "gallery_layout.rs"]
 mod layout;
 pub(super) use layout::Target;
@@ -75,7 +76,17 @@ thread_local! {
     static HOVER: Cell<Option<Target>> = const { Cell::new(None) };
     static FRAME: Cell<Option<Frame>> = const { Cell::new(None) };
     // The paint pass only reaches visible rows. Cache one native bitmap per preview, not per DPI/paint.
-    static PREVIEWS: RefCell<[Option<Thumbnail>; ASSETS.len()]> = const { RefCell::new([const { None }; ASSETS.len()]) };
+    static PREVIEWS: RefCell<[Option<(Option<Palette>, Thumbnail)>; ASSETS.len()]> = const { RefCell::new([const { None }; ASSETS.len()]) };
+    static MATCHING: Cell<bool> = Cell::new(theme_wallpaper::preference());
+}
+
+pub(super) fn matches_theme() -> Option<bool> { Some(MATCHING.get()) }
+
+pub(super) fn toggle_matching() -> io::Result<()> {
+    let enable = !MATCHING.get();
+    theme_wallpaper::set_preference(enable)?;
+    MATCHING.set(enable);
+    Ok(())
 }
 
 pub(super) fn toggle() {
@@ -191,6 +202,7 @@ fn outside_target(row: &Row) -> Option<Target> {
         Row::Item(_, _, Cmd::ApplyAppearance) => Some(Target::ApplyTheme),
         Row::Item(_, _, Cmd::DiscardAppearance) => Some(Target::DiscardTheme),
         Row::Item(_, _, Cmd::Wallpaper) => Some(Target::Browse),
+        Row::Switch(_, _, Op::WallpaperColors) => Some(Target::MatchTheme),
         _ => None,
     }
 }
@@ -245,6 +257,10 @@ pub(super) unsafe fn activate(hwnd: HWND, target: Target) {
         }
         Target::ApplyTheme => Cmd::ApplyAppearance,
         Target::DiscardTheme => Cmd::DiscardAppearance,
+        Target::MatchTheme => {
+            if let Err(e) = toggle_matching() { input::say(tf!("Не удалось изменить привязку обоев: {e}", "Could not change wallpaper matching: {e}")); }
+            return;
+        }
         Target::Browse => Cmd::Wallpaper,
         Target::Toggle => Cmd::ToggleBuiltinWallpapers,
         Target::Tile(i) => Cmd::PreviewBuiltinWallpaper(i),
@@ -313,6 +329,13 @@ pub(super) unsafe fn key(hwnd: HWND, key: u16) -> bool {
 
 fn rect(r: BoxPx) -> RECT { RECT { left: r.l, top: r.t, right: r.r, bottom: r.b } }
 
+fn localized_title(i:usize, fallback:&str) -> &str {
+    if winrust_common::lang() == winrust_common::Lang::Ru {
+        ["Шёлковая складка","Бумажная магнолия","Перламутровая камера","Портик","Тихая вода","Зимородок"]
+            .get(i).copied().unwrap_or(fallback)
+    } else { fallback }
+}
+
 pub(super) unsafe fn paint_row(dc: HDC, r: RECT, row: &Row, fonts: [isize; 3], t: &Theme) {
     let Some(f) = FRAME.get() else { return };
     let [body, caption, icon] = fonts;
@@ -343,8 +366,8 @@ pub(super) unsafe fn paint_row(dc: HDC, r: RECT, row: &Row, fonts: [isize; 3], t
                 unsafe {
                     shape(dc, rect(bx), line, rad(12));
                     shape(dc, inner, fill, rad(10));
-                    draw_thumbnail(dc, preview, rad(6), i);
-                    if label.right > label.left { text(dc, caption, entry.title, label, t.fg, DT_LEFT); }
+                    draw_thumbnail(dc, preview, rad(6), i, MATCHING.get().then(|| Palette::new(t.accent, t.bg)));
+                    if label.right > label.left { text(dc, caption, localized_title(i,entry.title), label, t.fg, DT_LEFT); }
                     if chosen { text(dc, icon, "\u{E73E}", RECT { left: bx.r - p(20), right: bx.r - p(7), ..label }, t.accent, DT_RIGHT); }
                 }
             }
@@ -367,9 +390,9 @@ pub(super) unsafe fn paint_row(dc: HDC, r: RECT, row: &Row, fonts: [isize; 3], t
         }
         Row::Item(label, _, Cmd::ApplyBuiltinWallpaper) => {
             let b = f.apply();
-            let current = STATE.get().selection().and_then(|i| catalog()?.get(i));
+            let current = STATE.get().selection().and_then(|i| catalog()?.get(i).map(|e|(i,e)));
             let enabled = current.is_some();
-            let status = current.map_or_else(|| t!("Выберите обои", "Choose a wallpaper").into(), |e| format!("{} · {}", e.title, e.group));
+            let status = current.map_or_else(|| t!("Выберите обои", "Choose a wallpaper").into(), |(i,e)| format!("{} · {}", localized_title(i,e.title), if winrust_common::lang()==winrust_common::Lang::Ru { "Складки и формы" } else { e.group }));
             let active = focus == Some(Target::Apply) && enabled;
             let hot = hover == Some(Target::Apply) && enabled;
             unsafe {
@@ -441,6 +464,12 @@ fn confirmed_apply(
 }
 
 pub(super) fn apply_selected() -> io::Result<ApplyOutcome> {
+    if MATCHING.get() {
+        let i=STATE.get().selection().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput,"select a wallpaper first"))?;
+        let confirmed=theme_wallpaper::apply(i)?;
+        if confirmed { STATE.update(|mut state| { state.pending=None; state }); }
+        return Ok(if confirmed { ApplyOutcome::Confirmed } else { ApplyOutcome::Unverified });
+    }
     let dir = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute())
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "local Windows profile unavailable"))?;
     let outcome = confirmed_apply(STATE.get(), ASSETS, &dir.join("ElevenRust").join("Wallpapers"),
@@ -479,10 +508,15 @@ impl Drop for Thumbnail {
     }
 }
 
-pub(super) unsafe fn draw_thumbnail(dc: HDC, area: RECT, corners: i32, index: usize) {
+pub(super) unsafe fn draw_thumbnail(dc: HDC, area: RECT, corners: i32, index: usize, palette: Option<Palette>) {
     let Some(asset) = ASSETS.get(index) else { return };
     PREVIEWS.with_borrow_mut(|cache| {
-        let thumb = cache[index].get_or_insert_with(|| Thumbnail::decode(asset.thumbnail));
+        let entry=&mut cache[index];
+        if entry.as_ref().is_none_or(|(cached,_)| *cached!=palette) {
+            let tinted=palette.and_then(|p| theme_wallpaper::thumbnail(index,p));
+            *entry=Some((palette,Thumbnail::decode(tinted.as_deref().unwrap_or(asset.thumbnail))));
+        }
+        let Some((_,thumb))=entry.as_ref() else { return; };
         if thumb.bitmap.is_null() { return; }
         unsafe {
             let mem = CreateCompatibleDC(dc);
