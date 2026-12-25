@@ -12,7 +12,7 @@
 | --- | --- |
 | Desktop | Taskbar with a background transparency slider, Start menu, application and file search, and a tabbed File Explorer. |
 | Quick controls | Network and sound controls, plus a separate notification center. ElevenRust does not move or suppress banners rendered by Windows. |
-| Personalization | Follow Windows for light/dark mode and accent, choose a custom accent for ElevenRust, and browse six hand-drawn 4K vector-based wallpapers and preview them in their original colors or the active theme. |
+| Personalization | Light and Dark modes, eight color swatches, a Windows accent option and a custom picker. Click a choice to tint the shell immediately. Six original 4K vector-based wallpapers can keep their original colors or follow the accent. |
 | Tools and setup | Task Manager, read-only storage analysis, photo viewer and shortcut editor. Setup shows the component plan before it runs. |
 
 ## Interface
@@ -51,6 +51,10 @@ Rendered off-screen with test data. This shows the native card, not its placemen
 ### Updating ElevenRust
 
 The launcher checks ElevenRust Releases when opened. On an existing managed installation it applies a newer, signed and indexed package only to components already installed. Preferences and open programs stay untouched; running components use the new files next time they open. No new component or background installation task is added. Starting with 0.8.17, setup can hand its window over to the verified installed launcher after updating. When updating from 0.8.15 or 0.8.16 with that old launcher still open, close it once and reopen ElevenRust from Start. For a first installation or an incompatible package, use the usual setup confirmation. The release signature verifies the package but is not Windows Authenticode signing.
+
+### Appearance
+
+Open **Settings → Personalization** and select **Light** or **Dark**, then choose an accent. The canvas, cards, search fields, selection and menus change in the open ElevenRust windows without an Apply step. Text, focus and check marks keep contrast even with black, white or yellow accents. Existing preset files remain intact; the new interface uses their light/dark mode and accent, not the old skins. Personal media, app icons, chart series and Windows-owned dialogs keep their own colors.
 
 ### Theme-linked wallpapers
 
