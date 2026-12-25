@@ -1,56 +1,53 @@
 # ElevenRust Desktop
 
-![ElevenRust's four-pane mark over a dark blue fold](docs/showcase/masthead.svg)
+![ElevenRust four-pane mark on a blue fold](docs/showcase/masthead.svg)
 
-A native Windows 11 shell and desktop toolkit built in Rust and Win32. Use the standalone apps, or try the optional desktop shell with its own taskbar, Start menu and file search.
+ElevenRust is a set of native Rust apps for Windows 11. Use the tools you want alongside the regular Windows desktop, or try the optional shell for an ElevenRust taskbar, Start menu and Search.
 
-[Latest Windows x64 release](https://github.com/swapnesia/elevenrust/releases/latest) | [Get started](#get-started) | [Appearance](#appearance) | [Build and verify](docs/showcase/validation.md)
+**[Download ElevenRust.exe for Windows x64](https://github.com/swapnesia/elevenrust/releases/latest/download/ElevenRust.exe)** · [Latest release notes and checksums](https://github.com/swapnesia/elevenrust/releases/latest) · [Build from source](docs/agents/build-and-test.md)
 
-## See it in use
+## Install or update
 
-[![Light and dark ElevenRust Personalization with teal and purple accents](docs/showcase/appearance-native.png)](docs/showcase/appearance-native.png)
+- **First install:** Download the launcher above and compare its SHA-256 with the release notes. Open it, choose **Standalone apps**, then review the selected components. You do not need to replace the Windows shell to use the apps.
+- **Already installed:** Open **ElevenRust** from Start, not an old installer in Downloads. The installed launcher checks for a signed stable update each time it opens; **F5** checks again. Updates replace the managed components you already have and preserve your settings. Reopen an app that was running to load its new version. If upgrading from 0.8.15 or 0.8.16, reopen the installed launcher once after the first update.
+- **Trying the shell:** Full shell replacement and recovery are experimental. Keep a recoverable snapshot before testing. **Restore Windows Desktop** and uninstalling the apps are separate actions. [Native desktop compatibility](docs/native-desktop.md) explains how to keep Explorer in charge of desktop icons and menus.
 
-Native Windows rendering of ElevenRust 0.8.18 with sample data, not a design mockup or a capture of a live shell installation.
+The updater verifies a project-signed package manifest. That is **not** a Windows Authenticode signature: the executable is not Authenticode-signed. Do not disable SmartScreen or Defender. [Package verification](docs/showcase/validation.md) · [Release process](docs/release-process.md)
+
+## Inside the desktop
+
+| Component | What you can do |
+| --- | --- |
+| Start, taskbar and Search | Press **Ctrl+Esc** to open ElevenRust Start when its taskbar is running. Find apps, files or commands from Search. **Ctrl+Shift+Esc** stays separate. |
+| File Explorer | Browse folders in tabs, open the Recycle Bin or start a command prompt in the current folder. |
+| Command Prompt | With Accessories installed, enter `cmd` in ElevenRust Search or Run. The ElevenRust entry opens the genuine Windows command interpreter in your configured console host; scripts and explicit `cmd.exe` still work normally. |
+| Calculator | Start with the standard keypad, or switch to scientific, programmer or unit conversion mode. Recall a previous result from history; it sits below the keypad in a narrow window and beside it in a wide one. |
+| Event Viewer | Filter Windows events, find a source or event ID, then select a row to read its message or inspect its XML. In narrow windows the details move below the event list. |
+| Other tools | Inspect processes in Task Manager, see which folders use the most space with Disk Analysis, or open pictures in Photo Viewer. |
+
+## Make it yours
+
+In **Settings > Personalization**, pick Light or Dark and an accent. ElevenRust updates its surfaces and controls as you choose; Windows-owned dialogs and notifications keep their own appearance.
+
+[![Light and dark Personalization windows showing two accents](docs/showcase/appearance-native.png)](docs/showcase/appearance-native.png)
+
+**Match built-in wallpaper to theme** is on by default. Apply a [gallery wallpaper](docs/showcase/wallpapers-4k.jpg) once, then change the mode or accent: the same artwork is recolored without another Apply click. Turn the switch off to keep its colors. Personal photos, video backgrounds and multi-monitor arrangements are left alone.
 
 <details>
-<summary>More native screenshots: Start, Search, and Settings</summary>
+<summary>See Start, Search and Settings in light and dark modes</summary>
 
-![Start menu in light and dark mode](docs/showcase/start-native.png)
+![Start menu in light and dark modes](docs/showcase/start-native.png)
 
-![Standalone Search in light and dark mode](docs/showcase/search-native.png)
+![Search in light and dark modes](docs/showcase/search-native.png)
 
-![Settings in light and dark mode](docs/showcase/settings-native.png)
+![Settings in light and dark modes](docs/showcase/settings-native.png)
 
 </details>
 
-| Component | What it does |
-| --- | --- |
-| Desktop | Start menu, taskbar, tray and quick controls for sound and network. |
-| Search and files | Find apps, files and commands from the taskbar. Tabbed File Explorer and a separate Recycle Bin. |
-| System tools | Task Manager, read-only storage analysis, photo viewer and a shortcut editor. |
-| Appearance | Light and Dark modes, instant accent switching and six original 4K wallpapers. |
+The interface screenshots are English native renders from 0.8.18 with sample data, not a capture of a live shell installation. See [what was verified](docs/showcase/validation.md).
 
-## Get started
+## Development and support
 
-**Already installed?** Open ElevenRust from Start. The launcher checks for the newest stable signed update on every launch, or when you press **F5**. It updates only managed components already installed. The new launcher takes over the window after a successful update. If you are coming from 0.8.15 or 0.8.16, reopen it once after the first update. Open apps keep running and load new files on their next launch.
+[Build and test](docs/agents/build-and-test.md) · [Report an issue](https://github.com/swapnesia/elevenrust/issues/new/choose). When reporting a slowdown, include the component, your Windows build and whether it happens on first launch or every time. Native implementation alone is not a benchmark.
 
-**New installation?** Download `ElevenRust.exe` from the [official release](https://github.com/swapnesia/elevenrust/releases/latest), verify the published SHA-256, and review the component plan. Select **Standalone apps** to keep your current Windows shell. Full shell replacement and recovery are experimental; use a saved snapshot when testing them. **Restore Windows Desktop** is separate from uninstalling the apps.
-
-The updater verifies a signed package manifest. The executable is not Authenticode-signed; do not disable Windows protection to run it. See [release verification and recovery](docs/showcase/validation.md).
-
-**Command Prompt.** With Accessories installed, type `cmd` in ElevenRust Search or Run, use the taskbar Terminal action, or open a command prompt in an Explorer folder. The accent-colored header belongs to ElevenRust; the session runs the genuine Windows command interpreter in your configured console host. Pins keep their priority in Search. Explicit `cmd.exe`, scripts, administrator actions and Windows Terminal remain available as before.
-
-## Appearance
-
-Open **Settings > Personalization**. Choose **Light** or **Dark**, then select an accent swatch, follow the system accent, or pick a custom color. ElevenRust updates the window backgrounds, cards, search fields and menus without a separate Apply button. Taskbar layout is a separate setting.
-
-[![Six original wallpaper designs in their original colors](docs/showcase/wallpapers-4k.jpg)](docs/showcase/wallpapers-4k.jpg)
-
-**Match built-in wallpaper to theme** is on by default. Choose a built-in wallpaper and apply it once. After that, changing the mode or accent updates that same image automatically. Turn the switch off to keep the current colors. A personal picture, a video background or a multi-monitor arrangement is left alone. Windows-owned dialogs and notifications keep their own appearance.
-
-## Help and source
-
-- [Report a problem or suggest a change](https://github.com/swapnesia/elevenrust/issues/new/choose). Include your Windows build, display scaling and steps to reproduce.
-- [Build and test](docs/agents/build-and-test.md) | [Release process](docs/release-process.md) | [Windows desktop compatibility](docs/native-desktop.md)
-
-ElevenRust is independent software based on [HuhDept/WinRust](https://github.com/HuhDept/WinRust), not an official WinRust or Microsoft release. See [upstream credits](CONTRIBUTORS.md) and the [MIT](LICENSE-MIT) / [Apache-2.0](LICENSE-APACHE) licenses.
+ElevenRust is an independent project based on [HuhDept/WinRust](https://github.com/HuhDept/WinRust). It is not an official WinRust or Microsoft release. [Contributors](CONTRIBUTORS.md) · [MIT](LICENSE-MIT) / [Apache-2.0](LICENSE-APACHE)
