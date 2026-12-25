@@ -867,3 +867,7 @@ mod home_render_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "theme_matrix.rs"]
+mod theme_matrix;

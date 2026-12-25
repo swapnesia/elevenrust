@@ -983,7 +983,7 @@ mod start_chrome_tests {
                 let canvas = RECT { left: 0, top: 0, right: sc(w), bottom: h };
                 fill(dc, canvas, mix(pal().bg, pal().text, 0.12), sc(16));
                 fill(dc, inset(canvas, 1), pal().bg, sc(16));
-                paint_start_heading(dc, w, "", card(), None, [body, title, glyph]);
+                paint_start_heading(dc, w, "", winrust_common::style::input(), None, [body, title, glyph]);
                 GdiFlush();
                 let k = start_header();
                 let at = (sc(k.search_bottom - 1) * sc(w) + sc(w / 2)) as usize;
@@ -1033,7 +1033,7 @@ fn start_title_rect(w: i32) -> RECT {
     r(20, h.title_top, w - 20, h.title_bottom)
 }
 
-unsafe fn paint_start_heading(dc: HDC, w: i32, q: &str, card: u32, over: Option<Act>, [f_txt, f_title, f_glyph]: [HFONT; 3]) {
+unsafe fn paint_start_heading(dc: HDC, w: i32, q: &str, field_bg: u32, over: Option<Act>, [f_txt, f_title, f_glyph]: [HFONT; 3]) {
     let hot = |a| over == Some(a);
     let g = |a, rc: RECT, from, to, rad| glow(dc, rc.top * 4096 + rc.left + 1_000_000, hot(a), rc, from, to, rad);
     let header = start_header();
@@ -1041,7 +1041,7 @@ unsafe fn paint_start_heading(dc: HDC, w: i32, q: &str, card: u32, over: Option<
     text(dc, t!("Пуск и поиск", "Start and search", ja: "スタートと検索", zh: "开始和搜索", tw: "開始和搜尋"),
         start_title_rect(w), pal().text, DT_LEFT | DT_END_ELLIPSIS);
     let c = start_chrome(w);
-    panel(dc, r(c[0], header.search_top, c[5], header.search_bottom), card, edge(card), sc(7));
+    panel(dc, r(c[0], header.search_top, c[5], header.search_bottom), field_bg, edge(field_bg), sc(7));
     fill(dc, r(c[0] + 8, header.search_bottom - 2, c[5] - 8, header.search_bottom), pal().accent, sc(2));
     SelectObject(dc, f_glyph);
     text(dc, "\u{E721}", r(28, header.search_top, 56, header.search_bottom - 2), pal().accent, DT_CENTER);
@@ -1051,7 +1051,7 @@ unsafe fn paint_start_heading(dc: HDC, w: i32, q: &str, card: u32, over: Option<
         text(dc, t!("Введите для поиска", "Type to search apps", ja: "アプリを検索", pt: "Digite para pesquisar apps", zh: "输入以搜索应用", es: "Escribe para buscar aplicaciones", de: "Zum Suchen nach Apps tippen", fr: "Saisissez du texte pour rechercher des applications", tr: "Uygulama aramak için yaz", tw: "輸入以搜尋應用程式"), field, pal().dim, DT_LEFT);
     }
     let (kr, ka) = (start_keyboard_rect(w), Act::Keyboard);
-    g(ka, kr, card, mix(card, pal().text, 0.1), sc(14));
+    g(ka, kr, field_bg, mix(field_bg, pal().text, 0.1), sc(14));
     SelectObject(dc, f_glyph);
     text(dc, "\u{E765}", kr, if hot(ka) { pal().text } else { pal().dim }, DT_CENTER);
     SelectObject(dc, f_txt);
@@ -1067,7 +1067,7 @@ pub(super) unsafe fn paint_start(dc: HDC, _k: Kind, w: i32, h: i32, f_txt: HFONT
     let g = |a: Act, rc: RECT, from: u32, to: u32, rad: i32| glow(dc, rc.top * 4096 + rc.left + 1_000_000, hot(a), rc, from, to, rad);
     let q = QUERY.with_borrow(|q| q.clone());
 
-    paint_start_heading(dc, w, &q, card, over, [f_txt, f_title, f_glyph]);
+    paint_start_heading(dc, w, &q, winrust_common::style::input(), over, [f_txt, f_title, f_glyph]);
 
     // Optional mod store banner
     if store_on() {
@@ -1344,3 +1344,7 @@ unsafe fn paint_open_group(dc: HDC, w: i32, h: i32, apps: &[AppEntry], card: u32
 
     RestoreDC(dc, saved);
 }
+
+#[cfg(test)]
+#[path = "theme_matrix.rs"]
+mod theme_matrix;
