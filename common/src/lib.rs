@@ -14,6 +14,7 @@ use std::{
 pub mod audio;
 pub mod apps;
 pub mod assoc;
+pub mod command_prompt;
 pub mod bar_displays;
 pub mod desktop;
 #[cfg(feature = "dwrite")]

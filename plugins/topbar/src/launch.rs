@@ -45,8 +45,9 @@ pub(super) unsafe fn open_launcher() -> bool {
     PostMessageW(h, WM_HOTKEY, 1, (MOD_ALT | MOD_NOREPEAT) as isize | ((VK_SPACE as isize) << 16)) != 0
 }
 
-/// Opens Windows Terminal when its app execution alias exists, falling back to PowerShell.
+/// Prefer the desktop's Command Prompt; preserve Windows Terminal for installs without Accessories.
 pub(crate) unsafe fn open_terminal() {
+    if winrust_common::command_prompt::open_installed(None) { return; }
     let wt = std::env::var_os("LOCALAPPDATA")
         .map(|b| PathBuf::from(b).join(r"Microsoft\WindowsApps\wt.exe"))
         .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir())); // an app alias: is_file() cannot follow it

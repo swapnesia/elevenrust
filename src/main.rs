@@ -285,6 +285,7 @@ pub(crate) unsafe fn finish_wizard_resume(hwnd: HWND) {
         KillTimer(hwnd, WIZARD_RESUME_TIMER);
         WIZARD_RESUME_BY.set(None);
         WIZARD_LEASE.replace(Some(lease));
+        update::refresh_managed_shortcuts(true);
         ShowWindow(hwnd, SW_SHOWNORMAL);
         SetForegroundWindow(hwnd);
     } else if std::time::Instant::now() >= deadline {

@@ -63,7 +63,7 @@ impl AppEntry {
         Self::from_catalog(name, path, loose, false)
     }
     fn from_catalog(name: String, path: Vec<u16>, loose: bool, branded_settings: bool) -> Self {
-        let name = if branded_settings { winrust_common::apps::SETTINGS_NAME.into() } else { name };
+        let name = if branded_settings { winrust_common::apps::settings_display_name().into() } else { name };
         let lower = name.to_lowercase();
         let initials: String = lower.split(|c: char| !c.is_alphanumeric()).filter_map(|w| w.chars().next()).collect();
         let pinyin = pinyin_keys(&name);
@@ -301,7 +301,7 @@ fn pin_name(p: &str) -> String {
     if !p.to_lowercase().ends_with(".exe") {
         if winrust_common::apps::settings_label(&plain) && LNK_SEEN.lock().unwrap().as_ref().and_then(|cache| cache.get(&wide(p)))
             .is_some_and(|(target, args)| winrust_common::apps::settings_identity(&plain, target, *args)) {
-            return winrust_common::apps::SETTINGS_NAME.to_owned();
+            return winrust_common::apps::settings_display_name().to_owned();
         }
         return winrust_common::tables::start_name(&plain).to_owned();
     }
@@ -516,7 +516,7 @@ pub fn load_apps() {
         for job in jobs { links.extend(job.join().unwrap()); }
         folder
     });
-    use winrust_common::apps::{settings_identity, settings_path_priority, SETTINGS_NAME};
+    use winrust_common::apps::{settings_identity, settings_path_priority, settings_display_name};
     for entry in &mut v {
         let (target, args) = &links[&entry.path];
         if settings_identity(&entry.name, target, *args) {
@@ -539,7 +539,7 @@ pub fn load_apps() {
             }
         }
         let ids = folder.iter().map(|(name, id, target, _)| {
-            let display = if target.as_deref().is_some_and(|t| settings_identity(name, t, false)) { SETTINGS_NAME } else { name };
+            let display = if target.as_deref().is_some_and(|t| settings_identity(name, t, false)) { settings_display_name() } else { name };
             (id.to_lowercase(), display.to_owned())
         }).collect();
         *APP_NAMES.lock().unwrap() = Some((exes.into_iter().map(|(k, v)| (k, v.1)).collect(), ids));
@@ -1113,7 +1113,7 @@ fn filtered_all() -> (Vec<usize>, Seg) {
             .filter_map(|(i, a)| {
                 // a Chinese name's pinyin (full and initials) matches after its own letters
                 let s = score_pre(&a.lower, &a.initials, &q, q_chars)
-                    .or_else(|| if a.branded_settings { score_pre(winrust_common::apps::SETTINGS_LEGACY_LOWER, "ws", &q, q_chars) } else { None })
+                    .or_else(|| if a.branded_settings { score_pre("elevenrust settings", "es", &q, q_chars).or_else(|| score_pre(winrust_common::apps::SETTINGS_LEGACY_LOWER, "ws", &q, q_chars)) } else { None })
                     .or_else(|| a.pinyin.iter().filter_map(|(full, ini)| score_pre(full, ini, &q, q_chars)).min().map(|s| s + 4))
                     .or_else(|| if same_layout { None } else { score_pre(&a.lower, &a.initials, &fq, fq_chars).map(|s| s + 4) })?;
                 let u = usage_map.get(&a.lower).copied().unwrap_or(0);
@@ -1245,7 +1245,7 @@ mod pinyin_tests {
     fn shell_stale_settings_name_cannot_overwrite_owned_start_link() {
         let shortcut = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\ElevenRust Settings.lnk";
         let entry = AppEntry::from_catalog("WinRust Settings".into(), wide(shortcut), false, true);
-        assert_eq!(entry.name, winrust_common::apps::SETTINGS_NAME);
+        assert_eq!(entry.name, winrust_common::apps::settings_display_name());
         assert_eq!(entry.path_str, shortcut);
         assert!(entry.branded_settings);
         let unrelated = AppEntry::from_catalog("WinRust Settings".into(), wide(shortcut), false, false);

@@ -200,7 +200,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     match msg {
         WM_CREATE => {
             let tree = tree(h, 1);
-            let info = ctl(h, "EDIT", "", (ES_MULTILINE | ES_READONLY) as u32, WS_EX_CLIENTEDGE, 2);
+            let info = ctl(h, "EDIT", "", WS_TABSTOP | WS_VSCROLL | (ES_MULTILINE | ES_READONLY) as u32, WS_EX_CLIENTEDGE, 2);
             CTL.set([tree as isize, info as isize]);
             menu(h, &[(t!("Действие", "Action", tw: "動作"), &[
                 (1, t!("Включить", "Enable", tw: "啟用")),
@@ -217,10 +217,15 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             ])]);
             load();
         }
+        WM_PAINT => crate::theme::workspace_heading(h, "\u{E772}"),
+        WM_PRINTCLIENT => crate::theme::print_heading(h, wp as _, "\u{E772}"),
         WM_SIZE => {
             let (cx, cy) = client(h);
-            place(ctl_h(0), 0, 0, cx * 3 / 5, cy);
-            place(ctl_h(1), cx * 3 / 5, 0, cx - cx * 3 / 5, cy);
+            let area = crate::theme::layout::canvas(cx, cy, px);
+            let (tree, info) = if area.w >= px(530) { area.left(area.w * 3 / 5, px(8)) }
+                               else { area.top(area.h * 3 / 5, px(8)) };
+            crate::theme::place_rect(ctl_h(0), tree);
+            crate::theme::place_rect(ctl_h(1), info);
         }
         WM_NOTIFY => {
             if notification(lp) == (1, TVN_SELCHANGEDW) {

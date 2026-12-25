@@ -38,6 +38,8 @@ Native Windows rendering of ElevenRust 0.8.18 with sample data, not a design moc
 
 The updater verifies a signed package manifest. The executable is not Authenticode-signed; do not disable Windows protection to run it. See [release verification and recovery](docs/showcase/validation.md).
 
+**Command Prompt.** With Accessories installed, type `cmd` in ElevenRust Search or Run, use the taskbar Terminal action, or open a command prompt in an Explorer folder. The accent-colored header belongs to ElevenRust; the session runs the genuine Windows command interpreter in your configured console host. Pins keep their priority in Search. Explicit `cmd.exe`, scripts, administrator actions and Windows Terminal remain available as before.
+
 ## Appearance
 
 Open **Settings > Personalization**. Choose **Light** or **Dark**, then select an accent swatch, follow the system accent, or pick a custom color. ElevenRust updates the window backgrounds, cards, search fields and menus without a separate Apply button. Taskbar layout is a separate setting.

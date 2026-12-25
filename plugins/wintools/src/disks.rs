@@ -359,9 +359,11 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             ])]);
             load();
         }
+        WM_PAINT => crate::theme::workspace_heading(h, "\u{EDA2}"),
+        WM_PRINTCLIENT => crate::theme::print_heading(h, wp as _, "\u{EDA2}"),
         WM_SIZE => {
             let (cx, cy) = client(h);
-            place(list_h(), 0, 0, cx, cy);
+            crate::theme::place_rect(list_h(), crate::theme::layout::canvas(cx, cy, px));
         }
         WM_NOTIFY => {
             if notification(lp) == (1, NM_DBLCLK) {

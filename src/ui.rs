@@ -1717,6 +1717,7 @@ fn received_installed_release(saved: &update::SavedRelease, changed: bool) -> (S
         || SETTINGS.get().is_some() || LANG_OPEN.get().is_some() || DIALOG.with_borrow(Option::is_some);
     match setup_flow::handoff(version != update::current(), work_open, AUTO_HANDOFF_TRIED.get()) {
         Handoff::None => {
+            update::refresh_managed_shortcuts(changed);
             SETUP_STALE.set(false);
             RELEASE_READY.replace(None);
             (if changed {

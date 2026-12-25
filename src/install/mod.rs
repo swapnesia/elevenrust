@@ -11,6 +11,7 @@ mod tools;
 mod topbar;
 mod trial;
 mod wintools_links;
+pub(crate) mod brand_shortcuts;
 pub(crate) use {explorer::*, journal::*, put::*, search::*, session::*, taskmgr::*, tools::*, topbar::*, trial::*};
 
 pub(crate) fn out(prog: &str, args: &[&str]) -> Result<String, String> {

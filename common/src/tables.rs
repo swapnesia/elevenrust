@@ -119,6 +119,7 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "ElevenRust Disk Management" => "ElevenRust Administración de discos",
             "ElevenRust Player" => "ElevenRust Reproductor multimedia",
             "ElevenRust Notifications" => "ElevenRust Notificaciones",
+            "ElevenRust Command Prompt" => "Símbolo del sistema de ElevenRust",
             _ => return None,
         },
         Lang::De => match en {
@@ -218,6 +219,7 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "ElevenRust Disk Management" => "ElevenRust Datenträgerverwaltung",
             "ElevenRust Player" => "ElevenRust Medienwiedergabe",
             "ElevenRust Notifications" => "ElevenRust Benachrichtigungen",
+            "ElevenRust Command Prompt" => "ElevenRust Eingabeaufforderung",
             _ => return None,
         },
         Lang::Fr => match en {
@@ -272,6 +274,7 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "ElevenRust Disk Management" => "ElevenRust Gestion des disques",
             "ElevenRust Player" => "ElevenRust Lecteur multimédia",
             "ElevenRust Notifications" => "ElevenRust Notifications",
+            "ElevenRust Command Prompt" => "Invite de commandes ElevenRust",
             _ => return None,
         },
         Lang::Tr => match en {
@@ -389,6 +392,7 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "ElevenRust Disk Management" => "ElevenRust Disk Yönetimi",
             "ElevenRust Player" => "ElevenRust Medya Oynatıcı",
             "ElevenRust Notifications" => "ElevenRust Bildirimler",
+            "ElevenRust Command Prompt" => "ElevenRust Komut İstemi",
             _ => return None,
         },
         Lang::ZhTw => match en {
@@ -545,6 +549,7 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "ElevenRust Disk Management" => "ElevenRust 磁碟管理",
             "ElevenRust Player" => "ElevenRust 媒體播放器",
             "ElevenRust Notifications" => "ElevenRust 通知",
+            "ElevenRust Command Prompt" => "ElevenRust 命令提示字元",
             _ => return None,
         },
         Lang::Ja => match en {
@@ -556,6 +561,7 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "ElevenRust Disk Management" => "ElevenRust ディスクの管理",
             "ElevenRust Player" => "ElevenRust プレーヤー",
             "ElevenRust Notifications" => "ElevenRust 通知",
+            "ElevenRust Command Prompt" => "ElevenRust コマンド プロンプト",
             _ => return None,
         },
         Lang::Pt => match en {
@@ -567,6 +573,7 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "ElevenRust Disk Management" => "ElevenRust Gerenciamento de Disco",
             "ElevenRust Player" => "ElevenRust Reprodutor de Mídia",
             "ElevenRust Notifications" => "ElevenRust Notificações",
+            "ElevenRust Command Prompt" => "Prompt de Comando ElevenRust",
             _ => return None,
         },
         Lang::Zh => match en {
@@ -578,6 +585,7 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "ElevenRust Disk Management" => "ElevenRust 磁盘管理",
             "ElevenRust Player" => "ElevenRust 媒体播放器",
             "ElevenRust Notifications" => "ElevenRust 通知",
+            "ElevenRust Command Prompt" => "ElevenRust 命令提示符",
             _ => return None,
         },
         Lang::Cs => match en {
@@ -589,6 +597,7 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "ElevenRust Disk Management" => "ElevenRust Správa disků",
             "ElevenRust Player" => "ElevenRust Přehrávač médií",
             "ElevenRust Notifications" => "ElevenRust Oznámení",
+            "ElevenRust Command Prompt" => "Příkazový řádek ElevenRust",
             _ => return None,
         },
         Lang::Ko => match en {
@@ -600,6 +609,7 @@ pub fn text(l: Lang, en: &str) -> Option<&'static str> {
             "ElevenRust Disk Management" => "ElevenRust 디스크 관리",
             "ElevenRust Player" => "ElevenRust 미디어 플레이어",
             "ElevenRust Notifications" => "ElevenRust 알림",
+            "ElevenRust Command Prompt" => "ElevenRust 명령 프롬프트",
             _ => return None,
         },
         // languages

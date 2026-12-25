@@ -7,6 +7,7 @@
 6 ICON "icons/disks.ico"
 7 ICON "icons/player.ico"
 8 ICON "icons/notify.ico"
+9 ICON "icons/terminal.ico"
 
 // window icons by style and variant (scripts/make-icons.mjs): id * 100 + variant * 10 + look
 100 ICON "../../assets/icons/notepad/a0.ico"
@@ -201,3 +202,6 @@
 825 ICON "../../assets/icons/notify/c5.ico"
 826 ICON "../../assets/icons/notify/c6.ico"
 827 ICON "../../assets/icons/notify/c7.ico"
+
+// Capability marker for interactive desktop Command Prompt clients.
+4401 RCDATA BEGIN 1 END

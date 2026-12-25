@@ -128,7 +128,7 @@ struct Doc {
     path: Option<PathBuf>,
     enc: Enc,
     lf: bool, // the file used bare \n
-    disk: Option<Vec<u8>>, // the file's bytes when it was last opened or saved here
+    disk: Option<std::rc::Rc<Vec<u8>>>, // immutable save baseline, shared by short-lived UI snapshots
 }
 
 thread_local! {
@@ -150,7 +150,7 @@ fn doc() -> Doc {
 }
 
 fn edit() -> HWND {
-    doc().edit as HWND
+    DOCS.with_borrow(|docs| docs[CUR.get()].edit as HWND)
 }
 
 fn modified(e: HWND) -> bool {
@@ -262,24 +262,17 @@ fn paint(h: HWND) {
         let y = px(STRIP) + px(ROW);
         draw::fill(dc, &RECT { top: y, bottom: y + 1, ..r }, p.line);
         let s = RECT { top: r.bottom - px(STATUS), ..r };
+        draw::fill(dc, &s, crate::anim::mix(p.bg, p.accent, 0.035));
         draw::fill(dc, &RECT { bottom: s.top + 1, ..s }, p.line);
         let Some([pos, count, zoom, eol, enc]) = parts else { return };
         let f = Font::new("Segoe UI", 9, 400);
         let one = DT_SINGLELINE | DT_VCENTER;
-        let mut x = px(16);
-        for part in [pos, count] {
-            let w = draw::width(dc, &part, &f);
-            draw::text(dc, &part, RECT { left: x, right: x + w + px(2), ..s }, p.dim, &f, DT_LEFT | one);
-            x += w + px(32);
-        }
-        let mut x = s.right - px(16);
-        for (i, part) in [enc, eol, zoom].iter().enumerate() {
-            let w = draw::width(dc, part, &f);
-            draw::text(dc, part, RECT { left: x - w - px(2), right: x, ..s }, p.dim, &f, DT_RIGHT | one);
-            x -= w + px(16);
-            if i < 2 {
-                draw::fill(dc, &RECT { left: x, right: x + 1, top: s.top + px(8), bottom: s.bottom - px(7) }, p.line);
-                x -= px(16);
+        let fields = [&pos, &count, &zoom, &eol, &enc];
+        let widths = fields.map(|part| draw::width(dc, part, &f) + px(2));
+        let slots = crate::accessory_metrics::status_slots(s.right - s.left, px(14), widths);
+        for (part, slot) in fields.into_iter().zip(slots) {
+            if let Some((left, right)) = slot {
+                draw::text(dc, part, RECT { left: s.left + left, right: s.left + right, ..s }, p.dim, &f, DT_LEFT | one);
             }
         }
     });
@@ -470,7 +463,7 @@ fn reload(d: &mut Doc, bytes: Vec<u8>) -> bool {
     set_text(e, &s);
     send(e, EM_EMPTYUNDOBUFFER, 0, 0);
     send(e, EM_SETMODIFY, 0, 0);
-    (d.enc, d.lf, d.disk) = (enc, lf, Some(bytes));
+    (d.enc, d.lf, d.disk) = (enc, lf, Some(bytes.into()));
     let updated = d.clone();
     DOCS.with_borrow_mut(|all| all[CUR.get()] = updated);
     titles();
@@ -610,7 +603,7 @@ fn save(ask: bool) -> bool {
     } else if let Some(p) = d.path.clone() {
         // the file may have changed on disk since it was opened or saved here
         if let Ok(on_disk) = std::fs::read(&p) {
-            if d.disk.as_deref() != Some(on_disk.as_slice()) {
+            if d.disk.as_deref() != Some(&on_disk) {
                 match external_choice(main, &name(&d)) {
                     Choice::Cancel => return false,
                     Choice::Reload => return reload(&mut d, on_disk),
@@ -652,7 +645,7 @@ fn save(ask: bool) -> bool {
         info(main, &format!("{}: {e}", p.display()));
         return false;
     }
-    d.disk = Some(bytes);
+    d.disk = Some(bytes.into());
     let e = d.edit as HWND;
     DOCS.with_borrow_mut(|all| all[CUR.get()] = d);
     send(e, EM_SETMODIFY, 0, 0);
@@ -748,7 +741,7 @@ fn open(p: PathBuf) {
     send(e, EM_SETMODIFY, 0, 0);
     DOCS.with_borrow_mut(|all| {
         let d = &mut all[CUR.get()];
-        (d.path, d.enc, d.lf, d.disk) = (Some(p), enc, lf, Some(bytes));
+        (d.path, d.enc, d.lf, d.disk) = (Some(p), enc, lf, Some(bytes.into()));
     });
     titles();
 }
@@ -1022,6 +1015,13 @@ pub fn run(path: Option<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn painting_a_tab_does_not_copy_its_file_snapshot() {
+        let d = Doc { edit: 0, tab: 0, path: None, enc: Enc::Utf8, lf: false, disk: Some(vec![42; 1 << 20].into()) };
+        let snapshot = d.clone();
+        assert_eq!(d.disk.as_ref().unwrap().as_ptr(), snapshot.disk.as_ref().unwrap().as_ptr());
+    }
 
     #[test]
     fn every_encoding_survives_a_round_trip() {

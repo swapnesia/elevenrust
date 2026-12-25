@@ -225,34 +225,40 @@ fn load(h: HWND) {
     show();
 }
 
+fn create_controls(h: HWND, names: Vec<String>) {
+    let combo = ctl(h, "COMBOBOX", "", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32, 0, 1);
+    for l in names {
+        send(combo, CB_ADDSTRING, 0, w(&l).as_ptr() as isize);
+    }
+    let level = ctl(h, "COMBOBOX", "", WS_TABSTOP | CBS_DROPDOWNLIST as u32, 0, 4);
+    for (l, _) in levels() {
+        send(level, CB_ADDSTRING, 0, w(l).as_ptr() as isize);
+    }
+    send(level, CB_SETCURSEL, 0, 0);
+    let search = ctl(h, "EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE, 5);
+    send(search, EM_SETCUEBANNER, 1, w(t!("Поиск: источник, код, текст", "Search: source, id, text", tw: "搜尋：來源、識別碼、文字")).as_ptr() as isize);
+    send(combo, CB_SETCURSEL, 0, 0);
+    let list = list(h, 2, &[(t!("Уровень", "Level", tw: "層級"), 130), (t!("Время", "Time", tw: "時間"), 150), (t!("Источник", "Source", tw: "來源"), 340), (t!("Код", "ID", tw: "識別碼"), 70)]);
+    let text = ctl(h, "EDIT", "", WS_VSCROLL | (ES_MULTILINE | ES_READONLY) as u32, WS_EX_CLIENTEDGE, 3);
+    CTL.set([combo as isize, list as isize, text as isize, level as isize, search as isize]);
+    menu(h, &[(t!("Действие", "Action", tw: "動作"), &[(2, t!("Обновить\tF5", "Refresh\tF5", tw: "重新整理\tF5")), (6, t!("Экспорт в .evtx…", "Export as .evtx…", tw: "匯出為 .evtx…")), (7, t!("Очистить журнал…", "Clear log…", tw: "清除記錄…")), (3, t!("Перезапустить от администратора", "Restart as administrator", tw: "以系統管理員身分重新啟動"))])]);
+}
+
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_CREATE => {
-            let combo = ctl(h, "COMBOBOX", "", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32, 0, 1);
-            for l in channels() {
-                send(combo, CB_ADDSTRING, 0, w(&l).as_ptr() as isize);
-            }
-            let level = ctl(h, "COMBOBOX", "", WS_TABSTOP | CBS_DROPDOWNLIST as u32, 0, 4);
-            for (l, _) in levels() {
-                send(level, CB_ADDSTRING, 0, w(l).as_ptr() as isize);
-            }
-            send(level, CB_SETCURSEL, 0, 0);
-            let search = ctl(h, "EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE, 5);
-            send(search, EM_SETCUEBANNER, 1, w(t!("Поиск: источник, код, текст", "Search: source, id, text", tw: "搜尋：來源、識別碼、文字")).as_ptr() as isize);
-            send(combo, CB_SETCURSEL, 0, 0);
-            let list = list(h, 2, &[(t!("Уровень", "Level", tw: "層級"), 130), (t!("Время", "Time", tw: "時間"), 150), (t!("Источник", "Source", tw: "來源"), 340), (t!("Код", "ID", tw: "識別碼"), 70)]);
-            let text = ctl(h, "EDIT", "", WS_VSCROLL | (ES_MULTILINE | ES_READONLY) as u32, WS_EX_CLIENTEDGE, 3);
-            CTL.set([combo as isize, list as isize, text as isize, level as isize, search as isize]);
-            menu(h, &[(t!("Действие", "Action", tw: "動作"), &[(2, t!("Обновить\tF5", "Refresh\tF5", tw: "重新整理\tF5")), (6, t!("Экспорт в .evtx…", "Export as .evtx…", tw: "匯出為 .evtx…")), (7, t!("Очистить журнал…", "Clear log…", tw: "清除記錄…")), (3, t!("Перезапустить от администратора", "Restart as administrator", tw: "以系統管理員身分重新啟動"))])]);
-        }
+        WM_CREATE => create_controls(h, channels()),
+        WM_PAINT => crate::theme::workspace_heading(h, "\u{E9D9}"),
+        WM_PRINTCLIENT => crate::theme::print_heading(h, wp as _, "\u{E9D9}"),
         WM_SIZE => {
             let (cx, cy) = client(h);
-            let (top, low) = (px(32), cy / 3);
-            place(ctl_h(0), px(4), px(4), px(380), px(400));
-            place(ctl_h(3), px(390), px(4), px(190), px(200));
-            place(ctl_h(4), px(586), px(4), cx - px(590), px(24));
-            place(ctl_h(1), 0, top, cx, cy - top - low);
-            place(ctl_h(2), 0, cy - low, cx, low);
+            let l = crate::theme::layout::EventLayout::new(cx, cy, px);
+            // A Win32 dropdown's window height includes the opened list.
+            for (id, r, drop) in [(0,l.channel,400), (3,l.level,200)] {
+                place(ctl_h(id), r.x, r.y, r.w, px(drop));
+            }
+            crate::theme::place_rect(ctl_h(4), l.search);
+            crate::theme::place_rect(ctl_h(1), l.list);
+            crate::theme::place_rect(ctl_h(2), l.detail);
         }
         WM_NOTIFY => {
             let (id, code) = notification(lp);
@@ -294,6 +300,48 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    // This procedure cannot enumerate or modify an event log. Only the production
+    // controls, layout and drawing code are reused.
+    unsafe extern "system" fn sample(h: HWND, msg:u32, wp:WPARAM, lp:LPARAM)->LRESULT {
+        match msg {
+            WM_CREATE => { create_controls(h, vec!["Application".into(),"System".into()]); 0 }
+            WM_SIZE | WM_PAINT | WM_PRINTCLIENT => unsafe { proc(h,msg,wp,lp) },
+            _ => unsafe { DefWindowProcW(h,msg,wp,lp) },
+        }
+    }
+    #[test]
+    #[ignore = "requires a Windows GUI session"]
+    fn native_compact_event_workspace_with_synthetic_rows() {
+        let h=window("elevenrust-sample-events",t!("Просмотр событий", "Event Viewer"),544,400,sample,MAIN,0);
+        crate::theme::attach(h);
+        send(h, WM_SIZE, 0, 0);
+        for cells in [
+            [level("4"),"09:42",t!("Служба рабочего стола", "Desktop service"),"102"],
+            [level("3"),"09:41",t!("Драйвер дисплея", "Display adapter"),"87"],
+            [level("4"),"09:39",t!("Диспетчер окон", "Window manager"),"34"],
+        ] { row(ctl_h(1), &cells); }
+        set_text(ctl_h(2),t!("Служба рабочего стола: операция завершена.", "Desktop service: the operation completed."));
+        assert_eq!(send(ctl_h(0), CB_GETCURSEL, 0, 0), 0);
+        assert_eq!(send(ctl_h(3), CB_GETCURSEL, 0, 0), 0);
+        assert_eq!(send(ctl_h(1),LVM_GETITEMCOUNT,0,0),3);
+        let (cx,cy)=client(h);
+        let layout=crate::theme::layout::EventLayout::new(cx,cy,px);
+        assert!(layout.search.y>=layout.channel.y+layout.channel.h);
+        let mut edit: RECT=unsafe{std::mem::zeroed()};
+        assert_ne!(unsafe{GetClientRect(ctl_h(4),&mut edit)},0);
+        assert!(edit.right>=px(240));
+        crate::theme::fixture::capture(h, |cx,cy,pixels| {
+            let at=|x:i32,y:i32|{let off=((y*cx+x)*4) as usize; &pixels[off..off+3]};
+            let bg=at(px(1),px(1)).to_vec();
+            let detail=(px(60)..px(148)).flat_map(|x|(px(8)..px(42)).map(move |y|(x,y)))
+                .filter(|&(x,y)|at(x,y)!=bg).count();
+            assert!(detail>20, "workspace title must be drawn");
+            println!("rendered {cx}x{cy}; heading ink: {detail}px; canvas BGR {bg:?}");
+        });
+        unsafe { DestroyWindow(h); }
+    }
 
     #[test]
     fn reads_fields_from_event_xml() {

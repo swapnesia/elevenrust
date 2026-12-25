@@ -9,6 +9,44 @@ use windows_sys::Win32::{
 };
 use winrust_common::style::{self, Style, pal};
 
+#[path = "utility_layout.rs"]
+pub mod layout;
+#[cfg(test)]
+#[path = "utility_fixture.rs"]
+pub(crate) mod fixture;
+
+pub fn place_rect(h: HWND, r: layout::Rect) {
+    place(h, r.x, r.y, r.w, r.h);
+}
+
+/// Paint only the workspace heading. Native child windows remain responsible for controls,
+/// keyboard navigation, screen-reader names, and the contents of their panes.
+pub fn workspace_heading(h: HWND, glyph: &str) {
+    unsafe {
+        let mut ps: PAINTSTRUCT = std::mem::zeroed();
+        let dc = BeginPaint(h, &mut ps);
+        if !dc.is_null() && ps.rcPaint.top < px(50) {
+            print_heading(h, dc, glyph);
+        }
+        EndPaint(h, &ps);
+    }
+}
+
+/// Windows calls WM_PRINTCLIENT for a live thumbnail or a print-to-bitmap.
+pub fn print_heading(h: HWND, dc: HDC, glyph: &str) {
+    let p = pal();
+    let (width, _) = client(h);
+    let badge = RECT { left: px(14), top: px(10), right: px(46), bottom: px(42) };
+    let tint = crate::anim::mix(p.bg,p.accent,0.18);
+    draw::round(dc, &badge, px(12), tint, None);
+    draw::glyph(dc, glyph, badge, crate::anim::mix(p.text,p.accent,0.25), 12);
+    let r = RECT { left: px(56), top: px(6), right: width - px(14), bottom: px(46) };
+    if r.right > r.left {
+        draw::text(dc, &text(h), r, p.text, &draw::Font::new(ui_face(), 15, 600),
+            DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    }
+}
+
 thread_local! {
     static BG: Cell<(u32, isize)> = const { Cell::new((0, 0)) };
     static FONT: Cell<isize> = const { Cell::new(0) };
@@ -67,11 +105,7 @@ pub fn menu_bg(m: HMENU) {
 }
 
 fn fill(dc: HDC, r: &RECT, colour: u32) {
-    unsafe {
-        let b = CreateSolidBrush(colour);
-        FillRect(dc, r, b);
-        DeleteObject(b);
-    }
+    draw::fill(dc, r, colour);
 }
 
 fn label(dc: HDC, s: &str, r: RECT, colour: u32, format: u32) {
@@ -228,17 +262,30 @@ fn measure_menu(h: HWND, m: &mut MEASUREITEMSTRUCT) {
 
 /// Push buttons are drawn whole; other custom-draw notifications are left to the control.
 fn draw_button(c: &NMCUSTOMDRAW) -> Option<LRESULT> {
+    if c.dwDrawStage != CDDS_PREPAINT { return None; }
     let mut name = [0u16; 16];
-    unsafe { GetClassNameW(c.hdr.hwndFrom, name.as_mut_ptr(), 16) };
-    if !from_w(&name).eq_ignore_ascii_case("button") || c.dwDrawStage != CDDS_PREPAINT {
+    let h = c.hdr.hwndFrom;
+    let len = unsafe { GetClassNameW(h, name.as_mut_ptr(), name.len() as i32) };
+    if len != 6 || !name.iter().zip(b"button").all(|(&u, &b)| u | 32 == u16::from(b)) {
         return None;
     }
     let p = pal();
-    let h = c.hdr.hwndFrom;
-    let kind = unsafe { GetPropW(h, w("wr-kind").as_ptr()) } as usize;
+    let kind = unsafe { GetPropW(h, windows_sys::core::w!("wr-kind")) } as usize;
+    // Let Windows draw non-push controls with their native check/radio states.
+    let button_type = unsafe { GetWindowLongW(h,GWL_STYLE) } as u32 & BS_TYPEMASK as u32;
+    if button_type != BS_PUSHBUTTON as u32 && button_type != BS_DEFPUSHBUTTON as u32 {
+        return None;
+    }
+    if c.uItemState & CDIS_DISABLED != 0 {
+        fill(c.hdc, &c.rc, p.bg);
+        draw::round(c.hdc, &c.rc, px(10), crate::anim::mix(p.bg,p.text,0.035), Some(p.line));
+        unsafe { SelectObject(c.hdc, send(h, WM_GETFONT, 0, 0) as HFONT) };
+        label(c.hdc, &text(h), c.rc, crate::anim::mix(p.dim,p.bg,0.25), DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        return Some(CDRF_SKIPDEFAULT as LRESULT);
+    }
     let pressed = c.uItemState & CDIS_SELECTED != 0;
     let level = crate::anim::hover(h, c.uItemState & CDIS_HOT != 0);
-    let active = !unsafe { GetPropW(h, w("wr-active").as_ptr()) }.is_null();
+    let active = !unsafe { GetPropW(h, windows_sys::core::w!("wr-active")) }.is_null();
     let radius = if style::style().square() { 0 } else { px(12) };
     let mix = crate::anim::mix;
     let caption = text(h);
@@ -276,7 +323,8 @@ fn draw_button(c: &NMCUSTOMDRAW) -> Option<LRESULT> {
         }
         _ => {
             let border = if c.uItemState & CDIS_FOCUS != 0 { p.accent } else { p.line };
-            let back = if pressed { p.active } else { mix(p.bg, p.active, level) };
+            let surface = p.card();
+            let back = if pressed { p.active } else { mix(surface, p.active, level) };
             let border = if level > 0.0 { mix(border, p.accent, level * 0.6) } else { border };
             fill(c.hdc, &c.rc, p.bg);
             draw::round(c.hdc, &c.rc, radius, back, Some(border));
@@ -285,6 +333,11 @@ fn draw_button(c: &NMCUSTOMDRAW) -> Option<LRESULT> {
                 fill(c.hdc, &RECT { left: c.rc.left + px(8), right: c.rc.right - px(8), top: c.rc.bottom - px(3), bottom: c.rc.bottom - px(1) }, p.accent);
             }
         }
+    }
+    if c.uItemState & CDIS_FOCUS != 0 && send(h, WM_QUERYUISTATE, 0, 0) as u32 & UISF_HIDEFOCUS == 0 {
+        let inset = px(3);
+        let focus = RECT { left:c.rc.left+inset,top:c.rc.top+inset,right:c.rc.right-inset,bottom:c.rc.bottom-inset };
+        if focus.right > focus.left && focus.bottom > focus.top { unsafe { DrawFocusRect(c.hdc, &focus) }; }
     }
     Some(CDRF_SKIPDEFAULT as LRESULT)
 }
@@ -307,7 +360,7 @@ unsafe extern "system" fn header_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM,
                     r.left = r.left.max(item.right);
                 }
                 if r.left < r.right {
-                    fill(c.hdc, &r, pal().bg);
+                    fill(c.hdc, &r, pal().card());
                 }
             }
             CDDS_ITEMPREPAINT => {
@@ -318,10 +371,12 @@ unsafe extern "system" fn header_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM,
                 it.pszText = b.as_mut_ptr();
                 it.cchTextMax = 128;
                 send(c.hdr.hwndFrom, HDM_GETITEMW, c.dwItemSpec, &mut it as *mut _ as isize);
-                fill(c.hdc, &c.rc, p.bg);
-                fill(c.hdc, &RECT { left: c.rc.right - 1, ..c.rc }, p.line);
+                let hot = c.uItemState & CDIS_HOT != 0;
+                fill(c.hdc, &c.rc, if hot { p.hover } else { p.card() });
                 fill(c.hdc, &RECT { top: c.rc.bottom - 1, ..c.rc }, p.line);
-                label(c.hdc, &from_w(&b), RECT { left: c.rc.left + px(6), ..c.rc }, p.dim, DT_LEFT | DT_END_ELLIPSIS);
+                let split = RECT { left: c.rc.right - 1, top: c.rc.top + px(5), right: c.rc.right, bottom: c.rc.bottom - px(5) };
+                fill(c.hdc, &split, p.line);
+                label(c.hdc, &from_w(&b), RECT { left: c.rc.left + px(8), ..c.rc }, p.text, DT_LEFT | DT_END_ELLIPSIS);
                 return CDRF_SKIPDEFAULT as LRESULT;
             }
             _ => {}

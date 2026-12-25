@@ -16,6 +16,17 @@ pub const SETTINGS_NAME: &str = "ElevenRust Settings";
 pub const SETTINGS_LEGACY: &str = "WinRust Settings";
 pub const SETTINGS_LEGACY_LOWER: &str = "winrust settings";
 
+/// Keep the installed shortcut's stable identity, but present it in the user's interface language.
+pub fn settings_display_name() -> &'static str {
+    use crate::Lang::*;
+    match crate::lang!() {
+        En => SETTINGS_NAME, Ru => "Параметры ElevenRust", Ja => "ElevenRust 設定",
+        Pt => "Configurações do ElevenRust", Zh => "ElevenRust 设置", Cs => "Nastavení ElevenRust",
+        Es => "Configuración de ElevenRust", De => "ElevenRust-Einstellungen", Fr => "Paramètres ElevenRust",
+        Tr => "ElevenRust Ayarları", ZhTw => "ElevenRust 設定", Ko => "ElevenRust 설정",
+    }
+}
+
 pub fn settings_label(name: &str) -> bool {
     name.eq_ignore_ascii_case(SETTINGS_LEGACY) || name.eq_ignore_ascii_case(SETTINGS_NAME)
 }
@@ -61,8 +72,9 @@ impl App {
         Self { name, row, lower, initials, branded_settings: false }
     }
 
+    #[cfg(any(feature = "apps", test))]
     fn brand_settings(self) -> Self {
-        Self { branded_settings: true, ..Self::with_row(SETTINGS_NAME.into(), self.row) }
+        Self { branded_settings: true, ..Self::with_row(settings_display_name().into(), self.row) }
     }
 
     /// An Apps folder entry, by its display name and app id.
@@ -120,24 +132,9 @@ fn is_own_start_menu_app(path: &str, menus: &[String]) -> bool {
         && (menus.is_empty() || menus.iter().any(|m| lower.starts_with(m.as_str())))
 }
 
-/// How well a name matches the query, both lower-case: 0 the name starts with it, 1 a word does, 2 the word initials do
-/// ("vsc" = Visual Studio Code), 3 it is somewhere inside; None = no match. `q_chars` is `q.chars().count()`.
-pub fn score_pre(lower: &str, initials: &str, q: &str, q_chars: usize) -> Option<u8> {
-    if q.is_empty() {
-        return None;
-    }
-    if lower.starts_with(q) {
-        Some(0)
-    } else if lower.split(|c: char| !c.is_alphanumeric()).any(|w| !w.is_empty() && w.starts_with(q)) {
-        Some(1)
-    } else if q_chars >= 2 && initials.starts_with(q) {
-        Some(2)
-    } else if lower.contains(q) {
-        Some(3)
-    } else {
-        None
-    }
-}
+#[path = "app_score.rs"]
+mod scoring;
+pub use scoring::score_pre;
 
 /// The level a [`score_pre`] score ranks at once launches count: the name starting with the query (0) and a later word
 /// doing so (1) are one level, so "ch" puts Google Chrome, started every day, above Character Map, never started; the
@@ -224,21 +221,26 @@ fn app_rows_checked(found: &mut Vec<String>, apps: &[App], q: &str, menus: &[Str
         .filter(|a| !a.branded_settings && !rows.iter().any(|r| r.4 == a.lower || r.5.eq_ignore_ascii_case(&a.row)))
         .filter_map(|a| {
             let s = score(&a.lower, &a.initials)?;
-            if !keep(&a.row) { return None }
             Some((rank_level(s), Reverse(uses(&a.lower)), s, a.lower.chars().count(), a.lower.clone(), a.row.clone()))
         })
         .collect();
     if let Some(app) = own_preferred {
-        let score = score(&app.lower, &app.initials)
+        let score = score(&app.lower, &app.initials).or_else(|| score("elevenrust settings", "es"))
             .or_else(|| score(SETTINGS_LEGACY_LOWER, "ws"));
         if let Some(score) = score {
             extra.push((rank_level(score), Reverse(uses(&app.lower)), score, app.lower.chars().count(), app.lower.clone(), app.row.clone()));
         }
     }
     extra.sort();
-    extra.dedup_by(|a, b| a.4 == b.4); // one row per name: the Apps folder can list a name twice
-    extra.truncate(MAX_APP_ROWS);
-    rows.extend(extra);
+    // Probing a .lnk may open the shortcut and its target. Walk the ranking until the
+    // eight visible catalog rows are live; let a duplicate take the place of a stale row.
+    let first_extra = rows.len();
+    for candidate in extra {
+        if rows.len() > first_extra && rows.last().is_some_and(|last| last.4 == candidate.4) { continue; }
+        if !own_preferred.is_some_and(|app| app.row == candidate.5) && !keep(&candidate.5) { continue; }
+        rows.push(candidate);
+        if rows.len() - first_extra == MAX_APP_ROWS { break; }
+    }
     rows.sort();
     rows.dedup_by(|a, b| a.4 == b.4); // same name: same score and launches, so next to each other after the sort
     rows.into_iter().map(|r| r.5).collect()
@@ -470,9 +472,9 @@ mod shell {
 
     /// The display name of the app search row `row`, from the apps read last.
     /// Avoid file I/O or COM on the renderer thread; the search worker has the freshly built catalog.
-    pub fn cached_settings_name(row: &str) -> Option<&'static str> {
+    pub fn cached_settings_name(row: &str) -> Option<String> {
         CACHE.lock().unwrap().as_ref().and_then(|(_, apps)| {
-            apps.iter().any(|a| a.branded_settings && a.row.eq_ignore_ascii_case(row)).then_some(super::SETTINGS_NAME)
+            apps.iter().find(|a| a.branded_settings && a.row.eq_ignore_ascii_case(row)).map(|a| a.name.clone())
         })
     }
 
@@ -513,7 +515,7 @@ mod tests {
         let legacy = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\WinRust Settings.lnk";
         let native = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\ElevenRust Settings.lnk";
         let a = App::shortcut(legacy).brand_settings();
-        assert_eq!(a.name, "ElevenRust Settings");
+        assert_eq!(a.name, settings_display_name());
         assert_eq!(a.row, legacy);
         for query in ["winrust settings", "elevenrust settings", "ws", "settings"] {
             assert_eq!(app_rows_in(&mut vec![legacy.to_string()], std::slice::from_ref(&a), query, &alice(), |_| 0), [legacy]);
@@ -530,6 +532,22 @@ mod tests {
             App::new("Visual Studio Code", r"{6D809377-6AF0-444B-8957-A3773F02200E}\Microsoft VS Code\Code.exe"),
             App::new("Terminal", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"),
         ]
+    }
+
+    #[test]
+    fn catalog_probes_only_enough_ranked_rows_to_fill_the_card() {
+        use std::cell::Cell;
+        let mut catalog: Vec<_> = (0..100).rev().map(|i| App::new(format!("Desk {i:02}"), format!("Package!App{i:02}"))).collect();
+        // First name has a dead better-ranked alias, second is entirely stale.
+        catalog.push(App::new("Desk 00", "AAA!Dead"));
+        let calls = Cell::new(0);
+        let rows = app_rows_checked(&mut vec![], &catalog, "desk", &[], |_| 0, |p| {
+            calls.set(calls.get() + 1);
+            !p.ends_with("!Dead") && !p.ends_with("!App01")
+        });
+        let expected: Vec<_> = [0, 2, 3, 4, 5, 6, 7, 8].map(|i| format!("{ROW_PREFIX}Package!App{i:02}")).into();
+        assert_eq!(rows, expected);
+        assert_eq!(calls.get(), MAX_APP_ROWS + 2, "probe the two dead rows, not the whole catalog");
     }
 
     #[test]

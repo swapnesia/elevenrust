@@ -171,7 +171,7 @@ fn wt_links(remove: bool) {
     for (i, (ru, en, tool)) in WT_LINKS.into_iter().enumerate() {
         let preferred = i18n::tables::extra(en, t!(ru, en));
         let names: Vec<String> = wintools_links::names(ru, en).into_iter().map(str::to_owned).collect();
-        let old: Vec<String> = names.iter().map(|s| s.replace("ElevenRust", "WinRust")).collect();
+        let old: Vec<String> = if tool == "terminal" { vec![] } else { names.iter().map(|s| s.replace("ElevenRust", "WinRust")).collect() };
         soft(en, sync_link(&exe, tool, i, preferred, &names, &old, remove));
     }
 }

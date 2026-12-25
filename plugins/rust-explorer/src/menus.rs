@@ -51,6 +51,7 @@ pub(super) fn zip_menu(h: HWND, paths: &[PathBuf]) {
 
 /// Opens a command prompt in `dir`.
 pub(super) fn open_cmd(dir: &Path) {
+    if winrust_common::command_prompt::open_installed(Some(dir)) { return; }
     let comspec = env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into());
     let _ = std::process::Command::new(comspec).current_dir(dir).spawn();
 }

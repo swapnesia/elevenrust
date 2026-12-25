@@ -1,6 +1,8 @@
 //! topbar: run (split out of main.rs; shares its items through `super::*`).
 use super::*;
 
+#[path = "ctrl_escape.rs"]
+mod ctrl_escape;
 use i18n::shortcuts::{self as sc, Action};
 pub(super) static WIN_ALONE: AtomicBool = AtomicBool::new(false);
 pub(super) static REMOTE_FG: AtomicBool = AtomicBool::new(false);
@@ -19,6 +21,7 @@ static WIN_HELD: AtomicU32 = AtomicU32::new(0); // Win+key still down: auto-repe
 static PREV_DESKTOP: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 thread_local! {
+    static CTRL_ESCAPE: ctrl_escape::EscapePress = ctrl_escape::EscapePress::default();
     static SWALLOWED_KEYS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -304,6 +307,16 @@ pub(crate) unsafe fn run_box() {
     PostMessageW(h, WM_HOTKEY, 2, 0); // id 2: Run mode (1 is its Alt+Space)
 }
 
+/// Use the same UI-thread action as the Windows key, never a stale, disabled or foreign window.
+unsafe fn post_ctrl_escape_start(bar: HWND) -> bool {
+    if bar.is_null() || IsWindowEnabled(bar) == 0 {
+        return false;
+    }
+    let mut pid = 0;
+    GetWindowThreadProcessId(bar, &mut pid);
+    pid == std::process::id() && PostMessageW(bar, WIN_START, 0, 0) != 0
+}
+
 /// Win key on its own opens our Start. Runs on its own thread so a busy bar can never stall the system keyboard.
 pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if n >= 0 {
@@ -403,6 +416,19 @@ pub(crate) unsafe extern "system" fn kb_hook(n: i32, w: WPARAM, l: LPARAM) -> LR
                 if swallowed_key {
                     return 1;
                 }
+            }
+            // Ctrl+Esc is the other Start gesture. Only owned Escape presses and their
+            // releases are consumed. Do not register another hook or synthesize input.
+            if k.vkCode == VK_ESCAPE as u32 && CTRL_ESCAPE.with(|press| press.route(down0, || {
+                let held = |vk: u16| GetAsyncKeyState(vk as i32) < 0;
+                let local = !REMOTE_FG.load(Relaxed) && !SWITCHING.load(Relaxed);
+                ctrl_escape::eligible(held(VK_CONTROL), held(VK_SHIFT),
+                    held(VK_MENU) || k.flags & LLKHF_ALTDOWN != 0,
+                    WIN_DOWN.load(Relaxed) != 0 || held(VK_LWIN) || held(VK_RWIN), local)
+                    && !sc::ALL.iter().any(|&a| a.global() && sc::cached(a).matches(sc::MOD_CONTROL, k.vkCode))
+                    && post_ctrl_escape_start(BAR.load(Relaxed) as HWND)
+            })) {
+                return 1;
             }
             // Let remote desktop / VM clients handle Win, Win+<key>, and Alt+Tab themselves (#771).
             if REMOTE_FG.load(Relaxed) && !SWITCHING.load(Relaxed) {
@@ -787,6 +813,32 @@ fn matches_emoji_hook(table: &i18n::shortcuts::Table, cur: u32, vk: u32, explore
 mod tests {
     use super::{arm_suppress, index_in, is_remote_desktop_window, should_probe_win, stuck_win, touchpad_search_tap, win_down_after};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_RWIN};
+
+    #[test]
+    fn ctrl_escape_queues_one_start_to_a_ready_local_window() {
+        use super::{ctrl_escape::EscapePress, post_ctrl_escape_start};
+        use crate::*;
+        unsafe {
+            // A message-only STATIC receives the real menu command, never touching the visible desktop.
+            let bar = CreateWindowExW(0, wide("STATIC").as_ptr(), null(), 0, 0, 0, 0, 0,
+                HWND_MESSAGE, null_mut(), GetModuleHandleW(null()), null());
+            assert!(!bar.is_null());
+            let press = EscapePress::default();
+            assert!(!post_ctrl_escape_start(null_mut()));
+            EnableWindow(bar, 0);
+            assert!(!post_ctrl_escape_start(bar));
+            EnableWindow(bar, 1);
+            assert!(press.route(true, || post_ctrl_escape_start(bar)));
+            assert!(press.route(true, || panic!("duplicate menu request")));
+            assert!(press.route(false, || panic!("release dispatched a menu request")));
+            let mut msg: MSG = zeroed();
+            assert_ne!(PeekMessageW(&mut msg, bar, WIN_START, WIN_START, PM_REMOVE), 0);
+            assert_eq!((msg.hwnd, msg.message, msg.wParam, msg.lParam), (bar, WIN_START, 0, 0));
+            assert_eq!(PeekMessageW(&mut msg, bar, WIN_START, WIN_START, PM_REMOVE), 0);
+            DestroyWindow(bar);
+            assert!(!post_ctrl_escape_start(bar));
+        }
+    }
 
     #[test]
     fn touchpad_search_tap_is_win_ctrl_shift_only() {

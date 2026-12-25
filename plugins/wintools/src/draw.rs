@@ -24,9 +24,9 @@ impl Drop for Font {
 
 pub fn fill(dc: HDC, r: &RECT, colour: u32) {
     unsafe {
-        let b = CreateSolidBrush(colour);
-        FillRect(dc, r, b);
-        DeleteObject(b);
+        let old = SetDCBrushColor(dc, colour);
+        FillRect(dc, r, GetStockObject(DC_BRUSH) as HBRUSH);
+        SetDCBrushColor(dc, old);
     }
 }
 

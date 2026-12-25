@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
-// wintools <notepad|calc|regedit|events|devices|disks|player|notify> [args]
+// wintools <notepad|calc|regedit|events|devices|disks|player|notify|terminal> [args]
 // Small replacements of the Windows accessories, one exe. Nothing of Windows is replaced or hooked.
+mod accessory_metrics;
 mod anim;
 mod calc;
 mod devices;
@@ -20,7 +21,7 @@ mod richedit;
 mod theme;
 
 /// Order = icon resource ids 1.. in app.rc.
-const TOOLS: [&str; 8] = ["notepad", "calc", "regedit", "events", "devices", "disks", "player", "notify"];
+const TOOLS: [&str; 9] = ["notepad", "calc", "regedit", "events", "devices", "disks", "player", "notify", "terminal"];
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
@@ -44,9 +45,15 @@ fn main() {
     if let Some(i) = TOOLS.iter().position(|&t| t == tool) {
         gui::ICON.store(i + 1, std::sync::atomic::Ordering::Relaxed);
         // separate taskbar buttons, each with its own icon
-        unsafe { windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(gui::w(&format!("WinRust.{tool}")).as_ptr()) };
+        let id = if tool == "terminal" { "ElevenRust.Terminal".to_owned() } else { format!("WinRust.{tool}") };
+        unsafe { windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(gui::w(&id).as_ptr()) };
     }
     match tool.as_str() {
+        "terminal" if rest.len() <= 1 => {
+            if let Err(e) = winrust_common::command_prompt::run(file.as_deref()) {
+                gui::info(std::ptr::null_mut(), &format!("ElevenRust Terminal\n{e}"));
+            }
+        }
         "notepad" => notepad::run(file),
         "calc" => calc::run(),
         "regedit" => regedit::run(),
@@ -55,6 +62,6 @@ fn main() {
         "disks" => disks::run(),
         "player" => player::run(file),
         "notify" => notify::run(&rest.iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()),
-        _ => gui::info(std::ptr::null_mut(), winrust_common::t!("wintools notepad | calc | regedit | events | devices | disks | player | notify <title> <text>", "wintools notepad | calc | regedit | events | devices | disks | player | notify <title> <text>", tw: "用法：wintools notepad | calc | regedit | events | devices | disks | player | notify <標題> <內容>")),
+        _ => gui::info(std::ptr::null_mut(), winrust_common::t!("wintools notepad | calc | regedit | events | devices | disks | player | terminal [folder] | notify <title> <text>", "wintools notepad | calc | regedit | events | devices | disks | player | terminal [folder] | notify <title> <text>", tw: "用法：wintools notepad | calc | regedit | events | devices | disks | player | terminal [folder] | notify <標題> <內容>")),
     }
 }

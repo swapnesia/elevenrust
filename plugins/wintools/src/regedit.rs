@@ -452,12 +452,17 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 (t!("Правка", "Edit", tw: "編輯"), &[(10, t!("Изменить…\tEnter", "Modify…\tEnter", tw: "修改…\tEnter")), (11, t!("Удалить\tDel", "Delete\tDel", tw: "刪除\tDel")), (19, t!("Переименовать…\tF2", "Rename…\tF2", tw: "重新命名…\tF2")), (20, t!("Разрешения…", "Permissions…", tw: "權限…")), (0, ""), (21, t!("Найти…\tCtrl+F", "Find…\tCtrl+F", tw: "尋找…\tCtrl+F")), (22, t!("Найти далее\tF3", "Find next\tF3", tw: "找下一個\tF3")), (0, ""), (12, t!("Новый раздел…", "New key…", tw: "新增機碼…")), (13, t!("Новая строка…", "New string…", tw: "新增字串值…")), (14, "DWORD…"), (15, "QWORD…"), (16, t!("Новая многострочная…", "New multi-string…", tw: "新增多字串值…")), (17, t!("Новая раскрываемая…", "New expandable string…", tw: "新增可擴充字串值…")), (18, t!("Новое двоичное…", "New binary…", tw: "新增二進位值…"))]),
             ]);
         }
+        WM_PAINT => crate::theme::workspace_heading(h, "\u{E8FD}"),
+        WM_PRINTCLIENT => crate::theme::print_heading(h, wp as _, "\u{E8FD}"),
         WM_SIZE => {
             let (cx, cy) = client(h);
-            let (top, left) = (px(26), cx / 3);
-            place(PATH.get() as HWND, 0, 0, cx, top);
-            place(tree_h(), 0, top, left, cy - top);
-            place(list_h(), left, top, cx - left, cy - top);
+            let area = crate::theme::layout::canvas(cx, cy, px);
+            let (path, content) = area.top(px(26), px(8));
+            let (tree, list) = if content.w >= px(530) { content.left(content.w / 3, px(8)) }
+                               else { content.top(content.h / 3, px(8)) };
+            crate::theme::place_rect(PATH.get() as HWND, path);
+            crate::theme::place_rect(tree_h(), tree);
+            crate::theme::place_rect(list_h(), list);
         }
         WM_NOTIFY => {
             let (id, code) = notification(lp);

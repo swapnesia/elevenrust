@@ -219,7 +219,7 @@ fn labels(path: &str) -> (String, String) {
     let application = || t!("Приложение", "Application", ja: "アプリケーション", pt: "Aplicativo", zh: "应用", es: "Aplicación", de: "Anwendung", tr: "Uygulama", tw: "應用程式", ko: "앱").to_string();
     // an app found by its name in the Apps folder (a Store app has no file to show)
     if let Some(name) = apps::cached_settings_name(path) {
-        return (name.into(), application());
+        return (name, application());
     }
     if let Some(id) = apps::id_of(path) {
         return (apps::name_of(path).unwrap_or_else(|| id.to_string()), application());
@@ -471,9 +471,16 @@ unsafe fn refresh(h: HWND) {
             |p| QUERY_SEQ.load(SeqCst) == seq && winrust_common::apps::app_row_not_known_stale(p));
         let (pinned_apps, apps): (Vec<String>, Vec<String>) = apps.into_iter().partition(|p| winrust_common::search::is_pinned(&pins, p));
         res.extend(pinned_apps);
-        res.extend(apps);
         if QUERY_SEQ.load(SeqCst) != seq { return; }
-        res.extend(quick::answers(&q, &mods, winrust_common::proc::list));
+        let mut instant = quick::answers(&q, &mods, winrust_common::proc::list);
+        // An explicit command should beat a coincidental filename (manual pins still win).
+        if winrust_common::command_prompt::interactive_alias(q.trim(), "", false) {
+            if let Some(i) = instant.iter().position(|r| quick::split(r).is_some_and(|(_, _, _, a)| a == "run:cmd")) {
+                res.push(instant.remove(i));
+            }
+        }
+        res.extend(apps);
+        res.extend(instant);
         res.extend(mods_rt::search_rows(&q, &scripts));
         res.extend(found);
         deliver_answer(hw, QueryAnswer { seq, rows: res, index_answered: Some(answered) });
@@ -603,6 +610,9 @@ fn command_parts(line: &str) -> (String, String) {
 /// Only interactive Run supplies a line to try as an app name if the shell cannot find the command.
 unsafe fn start_cmd(file: String, args: String, admin: bool, line: Option<&str>) -> bool {
     use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW};
+    if winrust_common::command_prompt::interactive_alias(&file, &args, admin)
+        && winrust_common::command_prompt::open_installed(None)
+    { return true; }
     if !admin && args.is_empty() && winrust_common::open_this_pc(&file) {
         return true;
     }

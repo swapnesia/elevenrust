@@ -331,11 +331,15 @@ fn equals(h: HWND) {
 }
 
 fn update() {
+    // In the keypad modes there is no live result view. Evaluating the entire
+    // expression on each edit (and again on Enter) just stalls the input thread.
+    let mode = MODE.get();
+    if matches!(mode, Mode::Standard | Mode::Scientific) { return; }
     let v = eval(&text(item(FIELD)));
-    if MODE.get() == Mode::Programmer {
+    if mode == Mode::Programmer {
         set_text(item(BASES), &v.map_or(String::new(), bases));
     }
-    if MODE.get() == Mode::Converter {
+    if mode == Mode::Converter {
         let sel = |id| send(item(id), CB_GETCURSEL, 0, 0).max(0) as usize;
         let out = v.map_or(String::new(), |v| show(convert(sel(CAT), v, sel(FROM), sel(TO))));
         set_text(item(RESULT), &out);
@@ -386,7 +390,7 @@ fn set_mode(h: HWND, mode: Mode) {
 
 fn layout(h: HWND) {
     let (cx, cy) = client(h);
-    let gap = px(4);
+    let gap = px(6);
     let mode = MODE.get();
     place(item(FIELD), gap, gap, cx - 2 * gap, px(52));
     let mut top = px(60);
@@ -401,10 +405,11 @@ fn layout(h: HWND) {
         place(item(BASES), gap, top, cx - 2 * gap, px(76));
         top += px(80);
     }
-    let history = px(170);
     let columns = if mode == Mode::Standard { 4 } else { 7 };
-    let area = cx - history - 2 * gap;
-    let (kw, kh) = (area / columns, (cy - top - gap) / 7);
+    let bounds = crate::theme::layout::Rect { x:gap,y:top,w:(cx-2*gap).max(0),h:(cy-top-gap).max(0) };
+    let (keypad,history) = crate::theme::layout::keys_and_history(bounds,columns,px);
+    let area = keypad.w;
+    let (kw, kh) = (area / columns, keypad.h / 7);
     for i in 0..4 {
         place(item(KEY0 + BASE.len() + i as usize), gap + i * (area / 4), top, area / 4 - gap, kh - gap);
     }
@@ -415,7 +420,7 @@ fn layout(h: HWND) {
     for i in 0..12 {
         place(item(EXTRA0 + i as usize), gap + (i % 3) * kw, top + (i / 3 + 1) * kh, kw - gap, kh - gap);
     }
-    place(item(HISTORY), cx - history, top, history - gap, cy - top - gap);
+    crate::theme::place_rect(item(HISTORY), history);
 }
 
 fn press(h: HWND, key: &str) {
@@ -539,6 +544,34 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Uses only an invisible calculator window, its own edit, buttons and history.
+    #[test]
+    #[ignore = "requires a Windows GUI session"]
+    fn compact_window_keeps_keypad_and_history_functional() {
+        let h = window("elevenrust-calc-layout-test", "Calculator", 600, 500, proc, MAIN, 0);
+        set_mode(h, Mode::Scientific);
+        crate::theme::attach(h);
+        unsafe {
+            SetWindowPos(h,std::ptr::null_mut(),0,0,px(400),px(500),SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
+        }
+        let bounds = |hwnd| unsafe { let mut r:RECT = std::mem::zeroed(); assert_ne!(GetWindowRect(hwnd,&mut r),0);r };
+        let grid = bounds(item(KEY0+23));
+        let history = bounds(item(HISTORY));
+        assert!(history.top >= grid.bottom && history.bottom > history.top);
+        assert!(grid.right-grid.left >= px(36));
+        put("2+3*4");
+        send(item(KEY0+23), BM_CLICK, 0, 0);
+        assert_eq!(text(item(FIELD)), "14");
+        assert_eq!(send(item(HISTORY),LB_GETCOUNT,0,0),1);
+        crate::theme::fixture::capture(h, |cx,cy,pixels| {
+            let bg=&pixels[0..3];
+            let ink=pixels.chunks_exact(4).filter(|p| p[..3]!=*bg).count();
+            assert!(ink>(cx*cy/20) as usize, "calculator controls must paint");
+            println!("rendered {cx}x{cy}; non-canvas pixels: {ink}");
+        });
+        unsafe { DestroyWindow(h); }
+    }
 
     #[test]
     fn letters_are_dropped() {

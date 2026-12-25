@@ -236,6 +236,22 @@ fn from_self(work: &Path) -> Result<String, String> {
     } else { Err(format!("{msg}; {}", errs.join("; "))) }
 }
 
+/// Finish owned Start-menu branding after the verified GUI launcher took over, not in the
+/// payload transaction. Never block the initial frame or spawn a helper/elevate to do it.
+pub(crate) fn refresh_managed_shortcuts(handoff: bool) {
+    let _ = std::thread::Builder::new().name("shortcut-branding".into()).spawn(move || {
+        let Some(_guard) = UpdateLock::acquire() else { return };
+        if !auto_apply::is_resumed_installed_launcher() { return; }
+        if let Ok(root) = download_win::protected_root() {
+            match crate::install::brand_shortcuts::programs().and_then(|programs|
+                crate::install::brand_shortcuts::repair(&root, &programs, i18n::lang!(), &PAYLOAD, handoff)) {
+                Ok(_) => {}
+                Err(e) => soft("ElevenRust Start shortcuts", Err(e.to_string())),
+            }
+        }
+    });
+}
+
 /// This build's version. Not the installed one: an old WinRust.exe then called itself new and hid the update (#311).
 pub(crate) fn current() -> &'static str {
     concat!("v", env!("CARGO_PKG_VERSION"))

@@ -428,7 +428,7 @@ pub fn entries(all: &str, today: &str, yesterday: &str) -> Vec<Entry> {
     out
 }
 
-const HEAD: i32 = 116;
+fn rows(width: i32) -> (i32,i32,i32) { crate::accessory_metrics::notification_rows(width, px(352)) }
 const LIST_ID: usize = 1;
 
 thread_local! {
@@ -442,9 +442,12 @@ thread_local! {
 fn controls(h: HWND) -> (RECT, RECT, RECT) {
     let (cx, _) = client(h);
     // a row under the title: the switch on the left, clearing on the right
-    let (top, bottom) = (px(68), px(100));
-    let clear = RECT { left: cx - px(20) - px(118), top, right: cx - px(20), bottom };
-    let pill = RECT { left: px(24) + px(122), top: top + px(6), right: px(24) + px(162), bottom: bottom - px(6) };
+    let (toggle, clear_top, _) = rows(cx);
+    let (top, bottom) = (px(toggle), px(toggle + 32));
+    let clear_right = (cx - px(20)).max(px(16));
+    let clear = RECT { left: (clear_right - px(118)).max(px(16)), top: px(clear_top), right: clear_right, bottom: px(clear_top + 32) };
+    let pill_right = px(186).min(clear_right);
+    let pill = RECT { left: (pill_right - px(40)).max(0), top: top + px(6), right: pill_right, bottom: bottom - px(6) };
     let area = RECT { left: px(16), top, right: pill.right + px(4), bottom };
     (area, pill, clear)
 }
@@ -455,8 +458,11 @@ fn paint_centre(h: HWND, dc: HDC, r: RECT) {
     draw::fill(dc, &r, p.bg);
     let title = Font::new("Segoe UI", 18, 600);
     let ui = Font::new("Segoe UI", 10, 400);
-    draw::text(dc, t!("Уведомления", "Notifications", tw: "通知"), RECT { left: px(24), top: px(14), right: r.right - px(24), bottom: px(62) }, p.text, &title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-    draw::text(dc, t!("Не беспокоить", "Do not disturb", tw: "勿擾模式"), RECT { left: px(24), right: pill.left - px(10), ..area }, p.text, &ui, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    let icon = RECT { left: px(20), top: px(20), right: px(54), bottom: px(54) };
+    draw::round(dc, &icon, px(12), anim::mix(p.bg, p.accent, 0.15), None);
+    draw::glyph(dc, "\u{EA8F}", icon, p.accent, 14);
+    draw::text(dc, t!("Уведомления", "Notifications", tw: "通知"), RECT { left: px(66), top: px(14), right: r.right - px(20), bottom: px(62) }, p.text, &title, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    draw::text(dc, t!("Не беспокоить", "Do not disturb", tw: "勿擾模式"), RECT { left: px(24), right: pill.left - px(10), ..area }, p.text, &ui, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     let k = KNOB.get();
     let mix = anim::mix;
     let tall = pill.bottom - pill.top;
@@ -465,12 +471,11 @@ fn paint_centre(h: HWND, dc: HDC, r: RECT) {
     let kx = pill.left + px(4) + (((pill.right - pill.left) - px(8) - d) as f32 * k) as i32;
     let ky = (pill.top + pill.bottom - d) / 2;
     draw::round(dc, &RECT { left: kx, top: ky, right: kx + d, bottom: ky + d }, d, mix(p.dim, draw::on(p.accent), k), None);
-    if HOT.get() == 2 {
-        draw::round(dc, &clear, px(12), p.hover, None);
-    }
-    draw::text(dc, t!("Очистить всё", "Clear all", tw: "全部清除"), clear, p.text, &ui, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    let has_notes = !ENTRIES.with_borrow(Vec::is_empty);
+    draw::round(dc, &clear, px(10), if has_notes && HOT.get() == 2 { p.hover } else { draw::card() }, Some(p.line));
+    draw::text(dc, t!("Очистить всё", "Clear all", tw: "全部清除"), clear, if has_notes { p.text } else { p.dim }, &ui, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
     if ENTRIES.with_borrow(Vec::is_empty) {
-        let mid = (px(HEAD) + r.bottom) / 2;
+        let mid = (px(rows(r.right).2) + r.bottom) / 2;
         draw::glyph(dc, "\u{EA8F}", RECT { top: mid - px(90), bottom: mid - px(20), ..r }, mix(p.dim, p.bg, 0.3), 32);
         draw::text(dc, t!("Уведомлений нет", "No notifications", tw: "沒有通知"), RECT { top: mid - px(10), bottom: mid + px(18), ..r }, p.text, &Font::new("Segoe UI", 13, 600), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         let sub = t!("Здесь появятся уведомления ElevenRust", "ElevenRust notifications will appear here", tw: "ElevenRust 通知將會顯示在這裡");
@@ -564,7 +569,8 @@ unsafe extern "system" fn centre_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         }
         WM_SIZE => {
             let (cx, cy) = client(h);
-            place(LIST.get() as HWND, px(16), px(HEAD), cx - px(24), cy - px(HEAD) - px(12));
+            let content_top = px(rows(cx).2);
+            place(LIST.get() as HWND, px(16), content_top, (cx - px(32)).max(0), (cy - content_top - px(12)).max(0));
             unsafe { InvalidateRect(h, null(), 0) };
         }
         WM_PAINT => draw::paint(h, |dc, r| paint_centre(h, dc, r)),
@@ -583,7 +589,7 @@ unsafe extern "system" fn centre_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         WM_MOUSEMOVE => {
             let at = draw::point(lp);
             let (area, _, clear) = controls(h);
-            let hot = if draw::inside(&area, at) { 1 } else if draw::inside(&clear, at) { 2 } else { 0 };
+            let hot = if draw::inside(&area, at) { 1 } else if draw::inside(&clear, at) && !ENTRIES.with_borrow(Vec::is_empty) { 2 } else { 0 };
             if hot != 0 {
                 draw::hand();
             }

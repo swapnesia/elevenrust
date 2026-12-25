@@ -666,8 +666,7 @@ fn tick(h: HWND) {
             false
         }
     });
-    POS.set(pos);
-    DUR.set(len);
+    let before = (POS.replace(pos), DUR.replace(len), PLAYING.get());
     if len > 0 && !seek_drag {
         PROG.set((pos as f64 / len as f64).clamp(0.0, 1.0) as f32);
     }
@@ -679,7 +678,7 @@ fn tick(h: HWND) {
     }
     // MFPlay reports a bad file only through a callback; nothing loaded after 5 s means the same
     if WAIT.get() > 0 {
-        if state(&p) != MFP_MEDIAPLAYER_STATE_EMPTY || len > 0 {
+        if st != MFP_MEDIAPLAYER_STATE_EMPTY || len > 0 {
             WAIT.set(0);
         } else {
             WAIT.set(WAIT.get() + 1);
@@ -688,10 +687,10 @@ fn tick(h: HWND) {
                 info(h, &tf!("Не получается воспроизвести этот файл (нет кодека?)", "This file cannot be played (missing codec?)", tw: "無法播放此檔案 (是否缺少轉碼器？)"));
             }
         }
-    } else if len > 0 && pos >= len - TICKS / 4 && state(&p) == MFP_MEDIAPLAYER_STATE_STOPPED {
+    } else if len > 0 && pos >= len - TICKS / 4 && st == MFP_MEDIAPLAYER_STATE_STOPPED {
         step(h, 1);
     }
-    if sub_changed || len > 0 || WAIT.get() > 0 {
+    if crate::accessory_metrics::playback_changed(before, (pos, len, PLAYING.get()), sub_changed) {
         redraw(h);
     }
 }
@@ -855,10 +854,9 @@ fn paint_screen(dc: HDC, rc: RECT) {
     g::panel(dc, tr, mix(c.bg, c.accent, 0.16), Some(mix(c.bg, c.accent, 0.42)), rad);
     let (title, sub) = match &kind {
         ScreenKind::Empty => {
-            let s = px(30) as f32;
-            let tx = (tr.left + tr.right) as f32 / 2.0 + s * 0.05;
-            let ty = (tr.top + tr.bottom) as f32 / 2.0;
-            g::poly(dc, &[(tx - s * 0.32, ty - s * 0.46), (tx - s * 0.32, ty + s * 0.46), (tx + s * 0.50, ty)], c.accent, px(2) as f32);
+            // The empty stage is a file-open surface; the video canvas keeps its usual controls.
+            let size = ((tile as f32) * 0.40).round() as i32;
+            folder_mark(dc, tr, c.accent, size);
             (
                 t!("Откройте медиафайл", "Open a media file", ja: "メディアファイルを開く", pt: "Abra um arquivo de mídia", zh: "打开媒体文件", es: "Abre un archivo multimedia", de: "Mediendatei öffnen", fr: "Ouvrir un fichier multimédia", tr: "Bir medya dosyası aç", tw: "開啟媒體檔案").to_string(),
                 t!("…или перетащите его сюда", "or drop it here", ja: "またはここへドロップ", pt: "ou solte-o aqui", zh: "或将其拖放到这里", es: "o suéltalo aquí", de: "oder hierher ziehen", fr: "ou déposez-le ici", tr: "veya buraya bırakın", tw: "或將它拖放到這裡").to_string(),
@@ -974,8 +972,12 @@ fn play_pause_icon(dc: HDC, cx: f32, cy: f32, playing: bool, colour: u32) {
 
 /// A small folder silhouette for the Open button.
 fn folder_icon(dc: HDC, rect: RECT, colour: u32) {
-    let w = px(15) as f32;
-    let h = px(12) as f32;
+    folder_mark(dc, rect, colour, px(15));
+}
+
+fn folder_mark(dc: HDC, rect: RECT, colour: u32, size: i32) {
+    let w = size as f32;
+    let h = w * 0.8;
     let x = (rect.left + rect.right) as f32 / 2.0 - w / 2.0;
     let y = (rect.top + rect.bottom) as f32 / 2.0 - h / 2.0;
     g::round_fill(dc, r(x.round() as i32, y.round() as i32, (x + w * 0.48).round() as i32, (y + h * 0.36).round() as i32), colour, px(2));
@@ -1150,9 +1152,19 @@ unsafe extern "system" fn screen_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             unsafe { SetFocus(GetParent(h)) };
             0
         }
+        WM_LBUTTONUP if SCREEN.with_borrow(|kind| matches!(kind, ScreenKind::Empty)) => {
+            unsafe { PostMessageW(GetParent(h), WM_COMMAND, 3, 0) };
+            0
+        }
+        WM_SETCURSOR if SCREEN.with_borrow(|kind| matches!(kind, ScreenKind::Empty)) => {
+            draw::hand();
+            1
+        }
         WM_LBUTTONDBLCLK => {
             let parent = unsafe { GetParent(h) };
-            unsafe { PostMessageW(parent, WM_COMMAND, 21, 0) };
+            if !SCREEN.with_borrow(|kind| matches!(kind, ScreenKind::Empty)) {
+                unsafe { PostMessageW(parent, WM_COMMAND, 21, 0) };
+            }
             0
         }
         _ => unsafe { DefWindowProcW(h, msg, wp, lp) },
