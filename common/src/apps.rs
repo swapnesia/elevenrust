@@ -98,8 +98,7 @@ pub fn is_app_id(id: &str) -> bool {
 
 /// A shortcut in a Start Menu programs folder (not one in its Startup folder): how desktop apps are found by file name.
 pub fn is_start_menu_app(path: &str) -> bool {
-    let l = path.to_lowercase();
-    l.ends_with(".lnk") && l.contains(START_MENU) && !l.contains(START_MENU_STARTUP)
+    is_own_start_menu_app(path, &[])
 }
 
 /// This account's Start Menu programs folders, lower case and ending in `\`: the all-users one (ProgramData) and the
@@ -116,7 +115,9 @@ pub fn own_start_menus() -> Vec<String> {
 /// other account on the PC (other people, service accounts), which are not this user's apps. Any Start Menu counts when
 /// `menus` is empty.
 fn is_own_start_menu_app(path: &str, menus: &[String]) -> bool {
-    is_start_menu_app(path) && (menus.is_empty() || menus.iter().any(|m| path.to_lowercase().starts_with(m.as_str())))
+    let lower = path.to_lowercase();
+    lower.ends_with(".lnk") && lower.contains(START_MENU) && !lower.contains(START_MENU_STARTUP)
+        && (menus.is_empty() || menus.iter().any(|m| lower.starts_with(m.as_str())))
 }
 
 /// How well a name matches the query, both lower-case: 0 the name starts with it, 1 a word does, 2 the word initials do
@@ -148,14 +149,6 @@ pub fn rank_level(score: u8) -> u8 {
         4 | 5 => 4,
         s => s,
     }
-}
-
-/// [`score_pre`] for the whole query; a query of several words that does not match as a whole still matches (as 3) when
-/// every word does on its own ("code visual").
-fn score_query(lower: &str, initials: &str, terms: &[&str]) -> Option<u8> {
-    let q = terms.join(" ");
-    score_pre(lower, initials, &q, q.chars().count())
-        .or_else(|| (terms.len() > 1 && terms.iter().all(|t| score_pre(lower, initials, t, t.chars().count()).is_some())).then_some(3))
 }
 
 /// The most Apps folder rows one query adds: one typed letter must not push every file off the card.
@@ -208,35 +201,36 @@ fn app_rows_checked(found: &mut Vec<String>, apps: &[App], q: &str, menus: &[Str
     if terms.is_empty() {
         return vec![];
     }
+    // Normalize once per keystroke, not once per installed application or shortcut.
+    let phrase = terms.join(" ");
+    let phrase_len = phrase.chars().count();
+    let term_lens: Vec<_> = terms.iter().map(|term| term.chars().count()).collect();
+    let score = |name: &str, initials: &str| score_pre(name, initials, &phrase, phrase_len).or_else(|| {
+        (terms.len() > 1 && terms.iter().zip(&term_lens).all(|(term, &len)| score_pre(name, initials, term, len).is_some())).then_some(3)
+    });
     let own = apps.iter().filter(|a| a.branded_settings).collect::<Vec<_>>();
     let own_row = |p: &str| own.iter().any(|a| a.row.eq_ignore_ascii_case(p));
     let own_preferred = own.iter().copied().filter(|a| keep(&a.row)).min_by_key(|a| settings_path_priority(&a.row));
     let mut rows: Vec<(u8, Reverse<u32>, u8, usize, String, String)> = vec![]; // (level, launches, score, name length, lower name, row)
-    let mut i = 0;
-    while i < found.len() {
-        if !is_own_start_menu_app(&found[i], menus) {
-            i += 1;
-            continue;
-        }
-        let p = found.remove(i);
+    for p in found.extract_if(.., |p| is_own_start_menu_app(p, menus)) {
         if own_row(&p) || !keep(&p) { continue }
         let file = p.rsplit('\\').next().unwrap_or(&p);
         let stem = file.get(..file.len().saturating_sub(4)).unwrap_or(file).to_lowercase();
-        let s = score_query(&stem, &initials(&stem), &terms).unwrap_or(3); // the service matched it: at least "inside"
+        let s = score(&stem, &initials(&stem)).unwrap_or(3); // the service matched it: at least "inside"
         rows.push((rank_level(s), Reverse(uses(&stem)), s, stem.chars().count(), stem, p));
     }
     let mut extra: Vec<(u8, Reverse<u32>, u8, usize, String, String)> = apps
         .iter()
         .filter(|a| !a.branded_settings && !rows.iter().any(|r| r.4 == a.lower || r.5.eq_ignore_ascii_case(&a.row)))
         .filter_map(|a| {
-            let s = score_query(&a.lower, &a.initials, &terms)?;
+            let s = score(&a.lower, &a.initials)?;
             if !keep(&a.row) { return None }
             Some((rank_level(s), Reverse(uses(&a.lower)), s, a.lower.chars().count(), a.lower.clone(), a.row.clone()))
         })
         .collect();
     if let Some(app) = own_preferred {
-        let score = score_query(&app.lower, &app.initials, &terms)
-            .or_else(|| score_query(SETTINGS_LEGACY_LOWER, "ws", &terms));
+        let score = score(&app.lower, &app.initials)
+            .or_else(|| score(SETTINGS_LEGACY_LOWER, "ws"));
         if let Some(score) = score {
             extra.push((rank_level(score), Reverse(uses(&app.lower)), score, app.lower.chars().count(), app.lower.clone(), app.row.clone()));
         }
