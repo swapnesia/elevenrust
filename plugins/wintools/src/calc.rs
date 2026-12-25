@@ -3,6 +3,9 @@ use crate::gui::*;
 use std::cell::{Cell, RefCell};
 use winrust_common::t;
 
+#[path = "calc_view.rs"]
+mod view;
+
 const FUNCS: [&str; 10] = ["sqrt", "asin", "acos", "atan", "sin", "cos", "tan", "abs", "log", "ln"];
 const WORDS: [&str; 6] = ["exp", "pi", "xor", "and", "or", "e"];
 
@@ -297,7 +300,8 @@ thread_local! {
     static MODE: Cell<Mode> = const { Cell::new(Mode::Standard) };
     static STORED: Cell<f64> = const { Cell::new(0.0) };
     static MAIN_H: Cell<isize> = const { Cell::new(0) };
-    static LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) }; // results, as the history list shows them
+    static LINES: RefCell<Vec<(String,String)>> = const { RefCell::new(Vec::new()) }; // oldest first
+    static LAST: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 fn item(id: usize) -> HWND {
@@ -321,10 +325,18 @@ fn equals(h: HWND) {
             let r = show(v);
             if r != s {
                 let line = format!("{s} = {r}");
-                send(item(HISTORY), LB_INSERTSTRING, 0, w(&line).as_ptr() as isize);
-                LINES.with_borrow_mut(|l| l.insert(0, r.clone()));
+                LINES.with_borrow_mut(|l| l.push((s.clone(), r.clone())));
+                // LBS_HASSTRINGS exposes the unabridged expression and result to assistive technology.
+                if send(item(HISTORY), LB_INSERTSTRING, 0, w(&line).as_ptr() as isize) < 0 {
+                    LINES.with_borrow_mut(|l| { l.pop(); });
+                } else {
+                    send(item(HISTORY), LB_SETTOPINDEX, 0, 0);
+                    if MODE.get() != Mode::Converter { unsafe { ShowWindow(item(HISTORY), SW_SHOW); } }
+                }
             }
             put(&r);
+            LAST.with_borrow_mut(|v| *v = format!("{s} ="));
+            unsafe { windows_sys::Win32::Graphics::Gdi::InvalidateRect(h, std::ptr::null(), 0); }
         }
         None => info(h, t!("Не получается посчитать", "Cannot calculate that", tw: "無法計算此算式")),
     }
@@ -366,19 +378,20 @@ fn set_mode(h: HWND, mode: Mode) {
     }
     let labels: &[&str] = if mode == Mode::Programmer { &PROG } else { &SCI };
     for (i, label) in labels.iter().enumerate() {
-        set_text(item(EXTRA0 + i), label.trim());
+        set_text(item(EXTRA0 + i), view::key_label(label));
         visible(EXTRA0 + i, mode == Mode::Scientific || mode == Mode::Programmer);
     }
-    visible(HISTORY, keys);
+    visible(HISTORY, keys && LINES.with_borrow(|l| !l.is_empty()));
+    set_text(item(view::MODE_PICKER), view::mode_name(mode));
     visible(BASES, mode == Mode::Programmer);
     for id in [CAT, FROM, TO, RESULT] {
         visible(id, !keys);
     }
     let (width, height) = match mode {
-        Mode::Standard => (560, 500),
-        Mode::Scientific => (760, 500),
-        Mode::Programmer => (760, 580),
-        Mode::Converter => (440, 260),
+        Mode::Standard => (688, 568),
+        Mode::Scientific => (790, 610),
+        Mode::Programmer => (810, 674),
+        Mode::Converter => (470, 327),
     };
     unsafe {
         SetWindowPos(h, std::ptr::null_mut(), 0, 0, px(width), px(height), SWP_NOMOVE | SWP_NOZORDER);
@@ -388,39 +401,15 @@ fn set_mode(h: HWND, mode: Mode) {
     update();
 }
 
-fn layout(h: HWND) {
-    let (cx, cy) = client(h);
-    let gap = px(6);
-    let mode = MODE.get();
-    place(item(FIELD), gap, gap, cx - 2 * gap, px(52));
-    let mut top = px(60);
-    if mode == Mode::Converter {
-        place(item(CAT), gap, top, cx - 2 * gap, px(200));
-        place(item(FROM), gap, top + px(34), cx / 2 - 2 * gap, px(240));
-        place(item(TO), cx / 2 + gap, top + px(34), cx / 2 - 2 * gap, px(240));
-        place(item(RESULT), gap, top + px(72), cx - 2 * gap, px(52));
-        return;
+fn recall() {
+    let sel = send(item(HISTORY), LB_GETCURSEL, 0, 0);
+    if sel < 0 { return; }
+    let result = LINES.with_borrow(|l| l.len().checked_sub(sel as usize+1).and_then(|i| l.get(i)).cloned());
+    if let Some((expression,result))=result {
+        put(&result);
+        LAST.with_borrow_mut(|v| *v=format!("{expression} ="));
+        unsafe { SetFocus(item(FIELD)); windows_sys::Win32::Graphics::Gdi::InvalidateRect(MAIN_H.get() as HWND,std::ptr::null(),0); }
     }
-    if mode == Mode::Programmer {
-        place(item(BASES), gap, top, cx - 2 * gap, px(76));
-        top += px(80);
-    }
-    let columns = if mode == Mode::Standard { 4 } else { 7 };
-    let bounds = crate::theme::layout::Rect { x:gap,y:top,w:(cx-2*gap).max(0),h:(cy-top-gap).max(0) };
-    let (keypad,history) = crate::theme::layout::keys_and_history(bounds,columns,px);
-    let area = keypad.w;
-    let (kw, kh) = (area / columns, keypad.h / 7);
-    for i in 0..4 {
-        place(item(KEY0 + BASE.len() + i as usize), gap + i * (area / 4), top, area / 4 - gap, kh - gap);
-    }
-    let left = if columns == 4 { 0 } else { 3 };
-    for i in 0..24 {
-        place(item(KEY0 + i as usize), gap + (left + i % 4) * kw, top + (i / 4 + 1) * kh, kw - gap, kh - gap);
-    }
-    for i in 0..12 {
-        place(item(EXTRA0 + i as usize), gap + (i % 3) * kw, top + (i / 3 + 1) * kh, kw - gap, kh - gap);
-    }
-    crate::theme::place_rect(item(HISTORY), history);
 }
 
 fn press(h: HWND, key: &str) {
@@ -451,18 +440,18 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     match msg {
         WM_CREATE => {
             MAIN_H.set(h as isize);
-            let e = ctl(h, "EDIT", "", WS_TABSTOP | (ES_RIGHT | ES_AUTOHSCROLL) as u32, WS_EX_CLIENTEDGE, FIELD);
-            send(e, WM_SETFONT, font("Segoe UI", 20) as usize, 1);
-            ctl(h, "LISTBOX", "", WS_VSCROLL | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32 | WS_HSCROLL, WS_EX_CLIENTEDGE, HISTORY);
-            send(item(HISTORY), LB_SETHORIZONTALEXTENT, px(600) as usize, 0);
+            LAST.with_borrow_mut(String::clear);
+            LINES.with_borrow_mut(Vec::clear);
+            let e = ctl(h, "EDIT", "", WS_TABSTOP | (ES_RIGHT | ES_AUTOHSCROLL) as u32, 0, FIELD);
+            ctl(h, "LISTBOX", crate::utility_labels::history(), WS_TABSTOP |
+                (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS) as u32, 0, HISTORY);
             let b = ctl(h, "EDIT", "", (ES_MULTILINE | ES_READONLY) as u32, 0, BASES);
             send(b, WM_SETFONT, font("Consolas", 11) as usize, 1);
             for (i, k) in BASE.iter().chain(&MEMORY).enumerate() {
-                let b = ctl(h, "BUTTON", k, WS_TABSTOP, 0, KEY0 + i);
-                set_kind(b, if *k == "=" { KIND_ACCENT } else if i >= BASE.len() { KIND_FLAT } else { 0 });
+                ctl(h, "BUTTON", view::key_label(k), WS_TABSTOP | BS_OWNERDRAW as u32, 0, KEY0 + i);
             }
             for i in 0..12 {
-                ctl(h, "BUTTON", "", WS_TABSTOP, 0, EXTRA0 + i);
+                ctl(h, "BUTTON", "", WS_TABSTOP | BS_OWNERDRAW as u32, 0, EXTRA0 + i);
             }
             let cat = ctl(h, "COMBOBOX", "", WS_TABSTOP | CBS_DROPDOWNLIST as u32, 0, CAT);
             for (name, _) in categories() {
@@ -472,12 +461,20 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             for id in [FROM, TO] {
                 ctl(h, "COMBOBOX", "", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32, 0, id);
             }
-            let r = ctl(h, "EDIT", "", (ES_RIGHT | ES_READONLY) as u32, WS_EX_CLIENTEDGE, RESULT);
-            send(r, WM_SETFONT, font("Segoe UI", 20) as usize, 1);
+            let r = ctl(h, "EDIT", "", (ES_RIGHT | ES_READONLY) as u32, 0, RESULT);
+            view::init_controls(h,e,r);
+            crate::list_rail::install(item(HISTORY));
             fill_units();
-            menu(h, &[(t!("Режим", "Mode", tw: "模式"), &[(10, t!("Обычный\tCtrl+1", "Standard\tCtrl+1", tw: "標準\tCtrl+1")), (11, t!("Инженерный\tCtrl+2", "Scientific\tCtrl+2", tw: "工程\tCtrl+2")), (12, t!("Программист\tCtrl+3", "Programmer\tCtrl+3", tw: "程式設計師\tCtrl+3")), (13, t!("Конвертер\tCtrl+4", "Converter\tCtrl+4", tw: "單位轉換器\tCtrl+4"))])]);
         }
-        WM_SIZE => layout(h),
+        WM_SIZE => view::layout(h),
+        WM_PAINT => view::paint(h),
+        WM_PRINTCLIENT => view::panel(h,wp as windows_sys::Win32::Graphics::Gdi::HDC),
+        WM_DRAWITEM if lp != 0 && view::draw_item(unsafe{&*(lp as *const DRAWITEMSTRUCT)}) => return 1,
+        WM_MEASUREITEM if lp != 0 && view::measure(unsafe{&mut *(lp as *mut MEASUREITEMSTRUCT)}) => return 1,
+        WM_GETMINMAXINFO if lp!=0 => {
+            let limits=unsafe{&mut*(lp as *mut MINMAXINFO)};
+            limits.ptMinTrackSize=POINT{x:px(350),y:px(match MODE.get(){Mode::Converter=>315,Mode::Programmer=>523,_=>456})};
+        }
         WM_SETFOCUS => {
             unsafe { SetFocus(item(FIELD)) };
         }
@@ -485,6 +482,8 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             let (id, code) = (wp & 0xffff, (wp >> 16) as u32);
             match id {
                 FIELD if code == EN_CHANGE => {
+                    let changed=LAST.with_borrow_mut(|v| {let had=!v.is_empty();v.clear();had});
+                    if changed {unsafe{windows_sys::Win32::Graphics::Gdi::InvalidateRect(h,std::ptr::null(),0);}}
                     // typed or pasted letters vanish, the caret stays where it was
                     let s = text(item(FIELD));
                     let good = clean(&s, MODE.get() == Mode::Programmer);
@@ -502,19 +501,33 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                     update();
                 }
                 FROM | TO if code == CBN_SELCHANGE => update(),
-                HISTORY if code == LBN_DBLCLK => {
-                    let i = send(item(HISTORY), LB_GETCURSEL, 0, 0);
-                    if let Some(r) = LINES.with_borrow(|l| l.get(i.max(0) as usize).cloned()) {
-                        put(&r);
-                    }
+                HISTORY if code == LBN_DBLCLK => recall(),
+                8 => {
+                    let focus=unsafe{GetFocus()};
+                    let id=unsafe{GetDlgCtrlID(focus)};
+                    if MODE.get()==Mode::Converter && [CAT,FROM,TO].contains(&(id as usize)) && send(focus,CB_GETDROPPEDSTATE,0,0)!=0 {
+                        send(focus,WM_KEYDOWN,VK_RETURN as usize,0);
+                    } else if focus==item(HISTORY){recall()}
+                    else if id==view::MODE_PICKER as i32 || (KEY0 as i32..(KEY0+BASE.len()+MEMORY.len())as i32).contains(&id) ||
+                        (EXTRA0 as i32..(EXTRA0+12)as i32).contains(&id) {send(focus,BM_CLICK,0,0);}
+                    else {equals(h)}
                 }
-                8 => equals(h),
-                9 => put(""),
+                15 => unsafe{
+                    let next=GetNextDlgTabItem(h,GetFocus(),i32::from(GetKeyState(VK_SHIFT as i32)<0));
+                    if !next.is_null(){SetFocus(next);}
+                },
+                view::MODE_PICKER if code==BN_CLICKED => view::show_mode_menu(h),
+                9 => {
+                    let focus=unsafe{GetFocus()};
+                    if MODE.get()==Mode::Converter && [CAT,FROM,TO].contains(&(unsafe{GetDlgCtrlID(focus)} as usize)) && send(focus,CB_GETDROPPEDSTATE,0,0)!=0 {
+                        send(focus,WM_KEYDOWN,VK_ESCAPE as usize,0);
+                    }else{put("")}
+                }
                 10 => set_mode(h, Mode::Standard),
                 11 => set_mode(h, Mode::Scientific),
                 12 => set_mode(h, Mode::Programmer),
                 13 => set_mode(h, Mode::Converter),
-                i if i >= KEY0 && code == BN_CLICKED => {
+                i if ((KEY0..KEY0+BASE.len()+MEMORY.len()).contains(&i) || (EXTRA0..EXTRA0+12).contains(&i)) && code == BN_CLICKED => {
                     let key = if i >= EXTRA0 {
                         if MODE.get() == Mode::Programmer { PROG[i - EXTRA0] } else { SCI[i - EXTRA0] }
                     } else {
@@ -535,10 +548,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 }
 
 pub fn run() {
-    let h = window("wintools-calc", t!("Калькулятор", "Calculator", tw: "小算盤"), 560, 500, proc, MAIN, 0);
+    let h = window("wintools-calc", crate::utility_labels::calculator(), 688, 568, proc, MAIN, 0);
     set_mode(h, Mode::Standard);
     let ctrl = |k: u8, id| (true, k as u16, id);
-    crate::gui::run(h, &[(false, VK_RETURN, 8), (false, VK_ESCAPE, 9), ctrl(b'1', 10), ctrl(b'2', 11), ctrl(b'3', 12), ctrl(b'4', 13)]);
+    crate::gui::run(h, &[(false, VK_RETURN, 8), (false, VK_ESCAPE, 9), (false, VK_TAB, 15), ctrl(b'1', 10), ctrl(b'2', 11), ctrl(b'3', 12), ctrl(b'4', 13)]);
 }
 
 #[cfg(test)]
@@ -552,18 +565,69 @@ mod tests {
         let h = window("elevenrust-calc-layout-test", "Calculator", 600, 500, proc, MAIN, 0);
         set_mode(h, Mode::Scientific);
         crate::theme::attach(h);
-        unsafe {
-            SetWindowPos(h,std::ptr::null_mut(),0,0,px(400),px(500),SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);
-        }
+        let (width,height)=crate::theme::fixture::dimensions(400,500);
+        unsafe {SetWindowPos(h,std::ptr::null_mut(),0,0,px(width),px(height), SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);}
         let bounds = |hwnd| unsafe { let mut r:RECT = std::mem::zeroed(); assert_ne!(GetWindowRect(hwnd,&mut r),0);r };
         let grid = bounds(item(KEY0+23));
-        let history = bounds(item(HISTORY));
-        assert!(history.top >= grid.bottom && history.bottom > history.top);
         assert!(grid.right-grid.left >= px(36));
-        put("2+3*4");
-        send(item(KEY0+23), BM_CLICK, 0, 0);
-        assert_eq!(text(item(FIELD)), "14");
-        assert_eq!(send(item(HISTORY),LB_GETCOUNT,0,0),1);
+        assert!(grid.bottom-grid.top >= px(18), "digits should remain usable");
+        let style=|| unsafe {GetWindowLongW(item(HISTORY),GWL_STYLE) as u32};
+        assert_eq!(style()&WS_VISIBLE,0,"empty ledger uses its text placeholder");
+        for (s,val) in [("125*8","1000"),("144/12","12"),("2+3*4","14")] {
+            put(s);
+            send(item(KEY0+23),BM_CLICK,0,0);
+            assert_eq!(text(item(FIELD)),val);
+        }
+        let history=bounds(item(HISTORY));
+        assert!(history.top>=grid.bottom || history.left>=grid.right);
+        assert_ne!(style()&WS_VISIBLE,0);
+        assert_ne!(style() & LBS_HASSTRINGS as u32,0);
+        assert_eq!(style() & (WS_VSCROLL | WS_HSCROLL),0);
+        if width<=500 {
+            let (w,hist_h)=client(item(HISTORY));
+            let list=item(HISTORY);
+            let at=|y:i32| ((y as isize)<<16)|(w-2)as isize;
+            send(list,WM_LBUTTONDOWN,1,at(hist_h-1));
+            send(list,WM_LBUTTONUP,0,at(hist_h-1));
+            assert!(send(list,LB_GETTOPINDEX,0,0)>0,"rail page click scrolls");
+            send(list,WM_VSCROLL,SB_TOP as usize,0);
+            send(list,WM_LBUTTONDOWN,1,at(px(6)));
+            assert_eq!(unsafe{GetCapture()},list);
+            send(list,WM_MOUSEMOVE,1,at(hist_h+px(20)));
+            send(list,WM_LBUTTONUP,0,at(hist_h+px(20)));
+            assert!(send(list,LB_GETTOPINDEX,0,0)>0,"thumb drag beyond client reaches end");
+            assert_ne!(unsafe{GetCapture()},list);
+            send(list,WM_VSCROLL,SB_TOP as usize,0);
+            send(list,WM_KEYDOWN,VK_END as usize,0);
+            assert_eq!(send(list,LB_GETCURSEL,0,0),2);
+            send(list,WM_KEYDOWN,VK_HOME as usize,0);
+            assert_eq!(send(list,LB_GETCURSEL,0,0),0);
+            let mut lines=3u32;
+            unsafe{SystemParametersInfoW(SPI_GETWHEELSCROLLLINES,0,(&mut lines as *mut u32).cast(),0);}
+            send(list,WM_MOUSEWHEEL,(-120i16 as u16 as usize)<<16,0);
+            if lines>0 {assert!(send(list,LB_GETTOPINDEX,0,0)>0,"mouse wheel scrolls");}
+            send(list,WM_VSCROLL,SB_TOP as usize,0);
+        }
+        assert_eq!(send(item(HISTORY),LB_GETCOUNT,0,0),3);
+        crate::theme::fixture::assert_modern_surface(h,&[item(HISTORY),item(FIELD)]);
+        // Recall must distinguish the second row from the first, and an absent selection is a no-op.
+        send(item(HISTORY),LB_SETCURSEL,1,0);
+        send(h,WM_COMMAND,HISTORY|((LBN_DBLCLK as usize)<<16),item(HISTORY) as isize);
+        assert_eq!(text(item(FIELD)),"12");
+        send(item(HISTORY),LB_SETCURSEL,usize::MAX,0);
+        recall();
+        assert_eq!(text(item(FIELD)),"12");
+        send(item(HISTORY),LB_SETCURSEL,0,0);
+        unsafe{SetFocus(item(HISTORY));}
+        assert_eq!(unsafe{GetFocus()},item(HISTORY));
+        send(h,WM_COMMAND,8,0); // Same dispatch as the native Enter accelerator.
+        assert_eq!(text(item(FIELD)),"14");
+        if width <= 500 {
+            set_mode(h,Mode::Standard);
+            unsafe {SetWindowPos(h,std::ptr::null_mut(),0,0,px(width),px(height),SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE);}
+            assert_eq!(send(item(HISTORY),LB_GETCOUNT,0,0),3);
+            assert_eq!(text(item(FIELD)),"14");
+        }
         crate::theme::fixture::capture(h, |cx,cy,pixels| {
             let bg=&pixels[0..3];
             let ink=pixels.chunks_exact(4).filter(|p| p[..3]!=*bg).count();

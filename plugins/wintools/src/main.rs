@@ -9,6 +9,7 @@ mod draw;
 mod disks;
 mod events;
 mod gui;
+mod list_rail;
 mod look_order;
 mod notepad;
 mod notify;
@@ -19,6 +20,7 @@ mod regperm;
 mod regsearch;
 mod richedit;
 mod theme;
+mod utility_labels;
 
 /// Order = icon resource ids 1.. in app.rc.
 const TOOLS: [&str; 9] = ["notepad", "calc", "regedit", "events", "devices", "disks", "player", "notify", "terminal"];

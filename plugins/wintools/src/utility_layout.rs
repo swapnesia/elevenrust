@@ -55,16 +55,6 @@ impl EventLayout {
     }
 }
 
-/// Keep the full keypad even with seven columns; retain access to history beneath it.
-pub fn keys_and_history(r: Rect, columns: i32, scale: impl Fn(i32) -> i32) -> (Rect, Rect) {
-    let gap = scale(8);
-    if r.w >= scale(46) * columns + scale(150) + gap {
-        r.left(r.w - (r.w / 3).clamp(scale(150), scale(210)) - gap, gap)
-    } else {
-        r.top((r.h - (r.h / 5).min(scale(88)) - gap).max(0), gap)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,13 +80,5 @@ mod tests {
             let l=EventLayout::new(w,h,sx(96));
             for r in [l.channel,l.level,l.search,l.list,l.detail] { assert!(r.w>=0 && r.h>=0 && r.x+r.w<=w && r.y+r.h<=h); }
         }
-    }
-    #[test]
-    fn calculator_reflows_history_without_hiding_it() {
-        for dpi in [96,144,192] { let s=sx(dpi); for cols in [4,7] { for width in [320,500,720,1024] {
-            let (a,b)=keys_and_history(Rect{ x:0,y:s(60),w:s(width),h:s(430)},cols,&s);
-            assert!(a.w>=s(30)*cols && a.h>=s(180) && b.w>=s(96) && b.h>=s(32));
-            assert!(a.x+a.w<=b.x || a.y+a.h<=b.y);
-        }}}
     }
 }

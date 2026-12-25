@@ -1,6 +1,9 @@
 //! The newest events of any channel, filtered by level and text; the message of the selected one below.
 //! A channel can be exported to .evtx, and cleared once its copy is saved.
-use crate::gui::*;
+use crate::{gui::*, utility_labels as labels};
+#[path = "events_surface.rs"]
+mod surface;
+use std::cell::OnceCell;
 use std::cell::{Cell, RefCell};
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
@@ -14,11 +17,11 @@ const LOGS: [&str; 4] = ["System", "Application", "Security", "Setup"]; // first
 /// (label, the query) of the level box.
 fn levels() -> [(&'static str, &'static str); 5] {
     [
-        (t!("Все уровни", "All levels", tw: "所有層級"), "*"),
-        (t!("Критические и ошибки", "Critical and errors", tw: "重大與錯誤"), "*[System[(Level=1 or Level=2)]]"),
-        (t!("Предупреждения", "Warnings", tw: "警告"), "*[System[(Level=3)]]"),
-        (t!("Сведения", "Information", tw: "資訊"), "*[System[(Level=4 or Level=0)]]"),
-        (t!("Подробно", "Verbose", tw: "詳細"), "*[System[(Level=5)]]"),
+        (labels::all_levels(), "*"),
+        (labels::critical_errors(), "*[System[(Level=1 or Level=2)]]"),
+        (labels::warnings(), "*[System[(Level=3)]]"),
+        (labels::information(), "*[System[(Level=4 or Level=0)]]"),
+        (labels::verbose(), "*[System[(Level=5)]]"),
     ]
 }
 
@@ -26,17 +29,37 @@ struct Evt {
     h: EVT_HANDLE,
     provider: String,
     xml: String,
+    severity: String,
+    when: String,
+    id: String,
+    searchable: OnceCell<String>,
+    readable: OnceCell<String>,
+}
+
+impl Evt {
+    fn from_xml(h: EVT_HANDLE, xml: String) -> Self {
+        let provider = field(&xml, "Provider", Some("Name")).unwrap_or("").to_owned();
+        let severity = field(&xml, "Level", None).unwrap_or("0").to_owned();
+        let when = local_time(field(&xml, "TimeCreated", Some("SystemTime")).unwrap_or(""));
+        let id = field(&xml, "EventID", None).unwrap_or("").to_owned();
+        Self { h, xml, provider, severity, when, id, searchable: OnceCell::new(), readable: OnceCell::new() }
+    }
+
+    fn name(&self) -> String {
+        format!("{} · {} · {} · #{}", self.provider, level(&self.severity), self.when, self.id)
+    }
 }
 
 impl Drop for Evt {
     fn drop(&mut self) {
-        unsafe { EvtClose(self.h) };
+        if self.h != 0 { unsafe { EvtClose(self.h) }; }
     }
 }
 
 thread_local! {
     static EVENTS: RefCell<Vec<Evt>> = const { RefCell::new(Vec::new()) };
-    static CTL: Cell<[isize; 5]> = const { Cell::new([0; 5]) }; // log combo, list, message, level combo, search
+    static CTL: Cell<[isize; 7]> = const { Cell::new([0; 7]) }; // channel, feed, detail, level, search, copy, XML
+    static RAW: Cell<bool> = const { Cell::new(false) };
     static ROWS: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) }; // list row -> event
 }
 
@@ -71,24 +94,58 @@ fn query() -> &'static str {
 
 /// Fills the list with the loaded events that contain the search text in their source, id or data.
 fn show() {
+    let list = ctl_h(1);
     let needle = text(ctl_h(4)).to_lowercase();
-    clear(ctl_h(1));
-    set_text(ctl_h(2), "");
-    send(ctl_h(1), WM_SETREDRAW, 0, 0);
-    let rows: Vec<usize> = EVENTS.with_borrow(|v| {
-        v.iter().enumerate().filter(|(_, e)| needle.is_empty() || e.xml.to_lowercase().contains(&needle)).map(|(i, _)| i).collect()
-    });
-    for &i in &rows {
-        let Some(cells) = EVENTS.with_borrow(|v| {
-            v.get(i).map(|e| {
-                let field = |tag, attr| field(&e.xml, tag, attr).unwrap_or("").to_string();
-                [level(&field("Level", None)).to_string(), local_time(&field("TimeCreated", Some("SystemTime"))), e.provider.clone(), field("EventID", None)]
-            })
-        }) else { continue };
-        row(ctl_h(1), &cells.each_ref().map(String::as_str));
+    let previous = selection();
+    let keys: Vec<(usize, String)> = EVENTS.with_borrow(|v| v.iter().enumerate()
+        .filter(|(_, e)| needle.is_empty() || e.searchable.get_or_init(|| e.xml.to_lowercase()).contains(&needle))
+        .map(|(i,e)| (i, e.name())).collect());
+    send(list, WM_SETREDRAW, 0, 0);
+    ROWS.set(Vec::new());
+    send(list, LB_RESETCONTENT, 0, 0);
+    let mut indices = Vec::with_capacity(keys.len());
+    for (index, name) in keys {
+        // Native strings are retained for UI Automation and type-to-select.
+        if send(list, LB_ADDSTRING, 0, w(&name).as_ptr() as isize) >= 0 {
+            indices.push(index);
+        }
     }
-    send(ctl_h(1), WM_SETREDRAW, 1, 0);
-    ROWS.set(rows);
+    let sel = previous.and_then(|i| indices.iter().position(|&p| p == i)).unwrap_or(0);
+    let empty = indices.is_empty();
+    ROWS.set(indices);
+    if !empty { send(list, LB_SETCURSEL, sel, 0); }
+    send(list, WM_SETREDRAW, 1, 0);
+    show_detail();
+    surface::refresh_panels(unsafe { GetParent(list) });
+}
+
+fn selection() -> Option<usize> {
+    let row = usize::try_from(send(ctl_h(1), LB_GETCURSEL, 0, 0)).ok()?;
+    ROWS.with_borrow(|r| r.get(row).copied())
+}
+
+fn show_detail() {
+    let item = selection().and_then(|i| EVENTS.with_borrow(|v| v.get(i).map(|e| {
+        if RAW.get() { e.xml.clone() } else { e.readable.get_or_init(|| message(e)).clone() }
+    })));
+    let has = item.is_some();
+    let txt = item.unwrap_or_else(|| labels::select_event_hint().to_owned());
+    set_text(ctl_h(2), &txt.replace("\r\n", "\n").replace('\n', "\r\n"));
+    send(ctl_h(2), EM_SETSEL, 0, 0);
+    send(ctl_h(2), EM_LINESCROLL, 0, -send(ctl_h(2), EM_GETFIRSTVISIBLELINE, 0, 0));
+    unsafe { EnableWindow(ctl_h(5), has as i32); EnableWindow(ctl_h(6), has as i32); }
+    set_text(ctl_h(6), if RAW.get() { labels::text_label() } else { "XML" });
+    surface::detail_scroll();
+    unsafe { windows_sys::Win32::Graphics::Gdi::InvalidateRect(GetParent(ctl_h(2)),null(),0); }
+}
+
+fn copy_detail() {
+    let h = ctl_h(2);
+    let (mut start, mut end) = (0u32, 0u32);
+    send(h, EM_GETSEL, &mut start as *mut _ as usize, &mut end as *mut _ as isize);
+    send(h, EM_SETSEL, 0, -1);
+    send(h, WM_COPY, 0, 0);
+    send(h, EM_SETSEL, start as usize, end as isize);
 }
 
 /// Asks where to, then writes the channel (with the level filter) as .evtx. true = the file is written.
@@ -132,14 +189,24 @@ fn ctl_h(i: usize) -> HWND {
 /// The first `<tag ...>` element: its attribute `attr`, or its text when `attr` is None.
 pub fn field<'a>(xml: &'a str, tag: &str, attr: Option<&str>) -> Option<&'a str> {
     let open = format!("<{tag}");
-    let at = xml.match_indices(&open).map(|m| m.0 + open.len()).find(|&i| matches!(xml.as_bytes().get(i), Some(b' ' | b'>' | b'/')))?;
+    let at = xml.match_indices(&open).map(|m| m.0 + open.len()).find(|&i| matches!(xml.as_bytes().get(i), Some(b' ' | b'\t' | b'\n' | b'\r' | b'>' | b'/')))?;
     let rest = &xml[at..];
     let end = rest.find('>')?;
     match attr {
         Some(a) => {
-            let key = format!(" {a}='");
-            let v = &rest[..end][rest[..end].find(&key)? + key.len()..];
-            v.split('\'').next()
+            let mut attrs=&rest[..end];
+            while !attrs.trim_start().is_empty() {
+                attrs=attrs.trim_start();
+                let boundary=attrs.find(|c:char|c=='=' || c.is_ascii_whitespace())?;
+                let name=&attrs[..boundary];
+                attrs=attrs[boundary..].trim_start().strip_prefix('=')?.trim_start();
+                let quote=attrs.chars().next()?;
+                if quote!='\'' && quote!='"' {return None;}
+                let (value,tail)=attrs[1..].split_once(quote)?;
+                if name==a {return Some(value);}
+                attrs=tail;
+            }
+            None
         }
         None => rest[end + 1..].split('<').next(),
     }
@@ -161,11 +228,11 @@ fn local_time(s: &str) -> String {
 
 fn level(n: &str) -> &'static str {
     match n {
-        "1" => t!("Критический", "Critical", tw: "重大"),
-        "2" => t!("Ошибка", "Error", tw: "錯誤"),
-        "3" => t!("Предупреждение", "Warning", tw: "警告"),
-        "5" => t!("Подробно", "Verbose", tw: "詳細"),
-        _ => t!("Сведения", "Information", tw: "資訊"),
+        "1" => labels::critical(),
+        "2" => labels::error(),
+        "3" => labels::warning(),
+        "5" => labels::verbose(),
+        _ => labels::information(),
     }
 }
 
@@ -183,6 +250,7 @@ fn render_xml(h: EVT_HANDLE) -> String {
 
 /// The publisher's text for the event; the raw XML when the publisher has none.
 fn message(e: &Evt) -> String {
+    if e.h == 0 { return e.xml.clone(); }
     unsafe {
         let meta = EvtOpenPublisherMetadata(0, w(&e.provider).as_ptr(), null(), 0, 0);
         if meta != 0 {
@@ -192,7 +260,7 @@ fn message(e: &Evt) -> String {
             let ok = used > 0 && EvtFormatMessage(meta, e.h, 0, 0, null(), EvtFormatMessageEvent, b.len() as u32, b.as_mut_ptr(), &mut used) != 0;
             EvtClose(meta);
             if ok {
-                return format!("{}\n\n{}", from_w(&b), e.xml);
+                return from_w(&b);
             }
         }
     }
@@ -202,9 +270,9 @@ fn message(e: &Evt) -> String {
 fn load(h: HWND) {
     let log = channel();
     let log = log.as_str();
-    clear(ctl_h(1));
-    set_text(ctl_h(2), "");
+    ROWS.set(Vec::new());
     EVENTS.set(Vec::new());
+    show();
     let q = unsafe { EvtQuery(0, w(log).as_ptr(), w(query()).as_ptr(), EvtQueryChannelPath | EvtQueryReverseDirection) };
     if q == 0 {
         let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
@@ -213,11 +281,10 @@ fn load(h: HWND) {
     let mut events = Vec::new();
     let mut batch = [0isize; 64];
     let mut n = 0;
-    while events.len() < COUNT && unsafe { EvtNext(q, batch.len() as u32, batch.as_mut_ptr(), 2000, 0, &mut n) } != 0 {
+    while events.len() < COUNT && unsafe { EvtNext(q, (COUNT - events.len()).min(batch.len()) as u32, batch.as_mut_ptr(), 2000, 0, &mut n) } != 0 {
         for &eh in &batch[..n as usize] {
             let xml = render_xml(eh);
-            let provider = field(&xml, "Provider", Some("Name")).unwrap_or("").to_string();
-            events.push(Evt { h: eh, provider, xml });
+            events.push(Evt::from_xml(eh, xml));
         }
     }
     unsafe { EvtClose(q) };
@@ -235,46 +302,52 @@ fn create_controls(h: HWND, names: Vec<String>) {
         send(level, CB_ADDSTRING, 0, w(l).as_ptr() as isize);
     }
     send(level, CB_SETCURSEL, 0, 0);
-    let search = ctl(h, "EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE, 5);
-    send(search, EM_SETCUEBANNER, 1, w(t!("Поиск: источник, код, текст", "Search: source, id, text", tw: "搜尋：來源、識別碼、文字")).as_ptr() as isize);
+    let search = ctl(h, "EDIT", "", WS_TABSTOP | ES_AUTOHSCROLL as u32, 0, 5);
+    send(search, EM_SETCUEBANNER, 0, w(labels::search_events_hint()).as_ptr() as isize);
     send(combo, CB_SETCURSEL, 0, 0);
-    let list = list(h, 2, &[(t!("Уровень", "Level", tw: "層級"), 130), (t!("Время", "Time", tw: "時間"), 150), (t!("Источник", "Source", tw: "來源"), 340), (t!("Код", "ID", tw: "識別碼"), 70)]);
-    let text = ctl(h, "EDIT", "", WS_VSCROLL | (ES_MULTILINE | ES_READONLY) as u32, WS_EX_CLIENTEDGE, 3);
-    CTL.set([combo as isize, list as isize, text as isize, level as isize, search as isize]);
+    let list = ctl(h, "LISTBOX", labels::events(), WS_TABSTOP
+        | (LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32, 0, 2);
+    crate::list_rail::install(list);
+    send(list, LB_SETITEMHEIGHT, 0, px(surface::ROW_H) as isize);
+    let detail = ctl(h, "EDIT", "", WS_TABSTOP | (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL) as u32, 0, 3);
+    let copy = ctl(h, "BUTTON", labels::copy(), WS_TABSTOP, 0, 8);
+    let xml = ctl(h, "BUTTON", "XML", WS_TABSTOP, 0, 9);
+    CTL.set([combo as isize, list as isize, detail as isize, level as isize, search as isize, copy as isize, xml as isize]);
+    RAW.set(false);
     menu(h, &[(t!("Действие", "Action", tw: "動作"), &[(2, t!("Обновить\tF5", "Refresh\tF5", tw: "重新整理\tF5")), (6, t!("Экспорт в .evtx…", "Export as .evtx…", tw: "匯出為 .evtx…")), (7, t!("Очистить журнал…", "Clear log…", tw: "清除記錄…")), (3, t!("Перезапустить от администратора", "Restart as administrator", tw: "以系統管理員身分重新啟動"))])]);
+    surface::attach(h);
 }
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_CREATE => create_controls(h, channels()),
-        WM_PAINT => crate::theme::workspace_heading(h, "\u{E9D9}"),
-        WM_PRINTCLIENT => crate::theme::print_heading(h, wp as _, "\u{E9D9}"),
-        WM_SIZE => {
-            let (cx, cy) = client(h);
-            let l = crate::theme::layout::EventLayout::new(cx, cy, px);
-            // A Win32 dropdown's window height includes the opened list.
-            for (id, r, drop) in [(0,l.channel,400), (3,l.level,200)] {
-                place(ctl_h(id), r.x, r.y, r.w, px(drop));
-            }
-            crate::theme::place_rect(ctl_h(4), l.search);
-            crate::theme::place_rect(ctl_h(1), l.list);
-            crate::theme::place_rect(ctl_h(2), l.detail);
+        WM_PAINT => surface::paint(h),
+        WM_PRINTCLIENT => surface::render(h, wp as _),
+        WM_SIZE => surface::layout(h),
+        WM_GETMINMAXINFO if lp != 0 => {
+            unsafe { (*(lp as *mut MINMAXINFO)).ptMinTrackSize=POINT {x:px(350),y:px(365)}; }
         }
-        WM_NOTIFY => {
-            let (id, code) = notification(lp);
-            if id == 2 && code == LVN_ITEMCHANGED {
-                let at = selected(ctl_h(1)).and_then(|i| ROWS.with_borrow(|r| r.get(i).copied()));
-                let text = at.and_then(|i| EVENTS.with_borrow(|v| v.get(i).map(message)));
-                if let Some(s) = text {
-                    set_text(ctl_h(2), &s.replace("\r\n", "\n").replace('\n', "\r\n"));
-                }
-            }
+        WM_KEYDOWN if wp == VK_TAB as usize => { unsafe { SetFocus(ctl_h(0)) }; }
+        WM_CHAR if wp == VK_TAB as usize => {}
+
+        WM_MEASUREITEM if lp != 0 && unsafe { (*(lp as *const MEASUREITEMSTRUCT)).CtlType } == ODT_LISTBOX => {
+            unsafe { (*(lp as *mut MEASUREITEMSTRUCT)).itemHeight = px(surface::ROW_H) as u32 };
+            return 1;
+        }
+        WM_DRAWITEM if lp != 0 && unsafe { (*(lp as *const DRAWITEMSTRUCT)).CtlType } == ODT_LISTBOX => {
+            surface::row(unsafe { &*(lp as *const DRAWITEMSTRUCT) });
+            return 1;
         }
         WM_COMMAND => {
             let (id, code) = (wp & 0xffff, (wp >> 16) as u32);
             match id {
                 1 | 4 if lp != 0 && code == CBN_SELCHANGE => load(h),
                 5 if lp != 0 && code == EN_CHANGE => show(),
+                2 if lp != 0 && code == LBN_SELCHANGE => show_detail(),
+                8 if lp != 0 && code == BN_CLICKED && selection().is_some() => copy_detail(),
+                9 if lp != 0 && code == BN_CLICKED && selection().is_some() => { RAW.set(!RAW.get()); show_detail(); }
+                10 if lp == 0 => { unsafe { SetFocus(ctl_h(4)) }; send(ctl_h(4), EM_SETSEL, 0, -1); }
+
                 2 if lp == 0 => load(h),
                 3 if lp == 0 => elevate(h, "events"),
                 6 if lp == 0 => {
@@ -291,10 +364,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 }
 
 pub fn run() {
-    let h = window("wintools-events", t!("Просмотр событий", "Event Viewer", tw: "事件檢視器"), 900, 620, proc, MAIN, 0);
+    let h = window("wintools-events", labels::event_viewer(), 900, 620, proc, MAIN, 0);
     send(ctl_h(0), CB_SETCURSEL, 0, 0);
     load(h);
-    crate::gui::run(h, &[(false, VK_F5, 2)]);
+    crate::gui::run(h, &[(false, VK_F5, 2), (true, 0x46, 10)]);
 }
 
 #[cfg(test)]
@@ -302,45 +375,80 @@ mod tests {
     use super::*;
 
 
-    // This procedure cannot enumerate or modify an event log. Only the production
-    // controls, layout and drawing code are reused.
+    // No path from this window to EvtQuery, export, clearing, elevation or native log enumeration.
     unsafe extern "system" fn sample(h: HWND, msg:u32, wp:WPARAM, lp:LPARAM)->LRESULT {
         match msg {
             WM_CREATE => { create_controls(h, vec!["Application".into(),"System".into()]); 0 }
-            WM_SIZE | WM_PAINT | WM_PRINTCLIENT => unsafe { proc(h,msg,wp,lp) },
+            WM_SIZE | WM_PAINT | WM_PRINTCLIENT | WM_MEASUREITEM | WM_DRAWITEM | WM_GETMINMAXINFO | WM_KEYDOWN => unsafe { proc(h,msg,wp,lp) },
+            WM_COMMAND if lp!=0 && matches!(wp & 0xffff,2|5|9) => unsafe { proc(h,msg,wp,lp) },
             _ => unsafe { DefWindowProcW(h,msg,wp,lp) },
         }
     }
+
     #[test]
     #[ignore = "requires a Windows GUI session"]
     fn native_compact_event_workspace_with_synthetic_rows() {
-        let h=window("elevenrust-sample-events",t!("Просмотр событий", "Event Viewer"),544,400,sample,MAIN,0);
+        use crate::theme::fixture;
+        let (width,height)=fixture::dimensions(544,500);
+        let h=window("elevenrust-sample-events",labels::event_viewer(),width,height,sample,MAIN,0);
         crate::theme::attach(h);
         send(h, WM_SIZE, 0, 0);
-        for cells in [
-            [level("4"),"09:42",t!("Служба рабочего стола", "Desktop service"),"102"],
-            [level("3"),"09:41",t!("Драйвер дисплея", "Display adapter"),"87"],
-            [level("4"),"09:39",t!("Диспетчер окон", "Window manager"),"34"],
-        ] { row(ctl_h(1), &cells); }
-        set_text(ctl_h(2),t!("Служба рабочего стола: операция завершена.", "Desktop service: the operation completed."));
+        let rows=[
+            ("4","09:42:18",t!("Служба рабочего стола", "Desktop service"),"102",t!("Рабочее пространство восстановлено. Параметры открытых окон загружены.", "Workspace restored. Window settings have been loaded.")),
+            ("3","09:41:32",t!("Драйвер дисплея","Display adapter"),"87",t!("Время отклика дисплея превысило ожидаемое. Соединение восстановлено.", "The display took longer than expected to respond. Connection restored.")),
+            ("4","09:39:07",t!("Диспетчер окон","Window manager"),"34",t!("Настройки масштаба применены.","Display scaling settings were applied.")),
+            ("4","09:37:12",t!("Служба профилей","Profile service"),"120",t!("Профиль пользователя загружен.","The user profile was loaded.")),
+            ("2","09:34:43",t!("Служба синхронизации","Sync service"),"212",t!("Запрос не выполнен. Следующая попытка запланирована.","The request failed. A retry has been scheduled.")),
+            ("4","09:32:05",t!("Диспетчер сеансов","Session manager"),"66",t!("Локальный сеанс открыт.","A local session was started.")),
+        ];
+        let mock=rows.iter().map(|&(level,time,name,id,msg)| {
+            let mut e=Evt::from_xml(0, format!("<Event><System><Provider Name='{name}'/><EventID>{id}</EventID><Level>{level}</Level></System><EventData>{msg}</EventData></Event>"));
+            // The fixture's local times do not depend on the machine's UTC offset.
+            e.when=format!("2026-12-18 {time}"); e.readable.set(msg.to_owned()).unwrap(); e
+        }).collect();
+        EVENTS.set(mock);
+        show();
+        assert_eq!(send(ctl_h(1),LB_GETCOUNT,0,0),6);
+        assert_eq!(text(ctl_h(2)),rows[0].4);
+        send(ctl_h(1), LB_SETCURSEL, 1, 0);
+        send(h,WM_COMMAND,2|(LBN_SELCHANGE as usize)<<16,ctl_h(1) as isize);
+        assert_eq!(text(ctl_h(2)),rows[1].4);
+        send(h,WM_COMMAND,9,ctl_h(6) as isize);
+        assert!(text(ctl_h(2)).contains("<EventID>87</EventID>"));
+        send(h,WM_COMMAND,9,ctl_h(6) as isize);
+        send(ctl_h(2), EM_SETSEL,0,4);
+        assert_eq!(send(ctl_h(2),EM_GETSEL,0,0) as u32 >> 16,4);
+        for (input,count) in [("zzz-absent",0),("212",1),("",6)] {
+            set_text(ctl_h(4),input);
+            assert_eq!(send(ctl_h(1),LB_GETCOUNT,0,0),count,"filter by {input:?}");
+            if count==1 {assert_eq!(text(ctl_h(2)),rows[4].4);}
+            if count==0 {assert_eq!(text(ctl_h(2)),labels::select_event_hint());}
+        }
+        send(ctl_h(1), LB_SETCURSEL,0,0); show_detail();
+        // Both utilities use the same functional overflow rail, without native non-client gutters.
+        assert_eq!(unsafe{GetWindowLongW(ctl_h(1),GWL_STYLE)} as u32 & WS_VSCROLL,0);
+        let visible=(client(ctl_h(1)).1/px(surface::ROW_H)).max(1) as isize;
+        let count=send(ctl_h(1),LB_GETCOUNT,0,0);
+        if count>visible {
+            send(ctl_h(1),WM_VSCROLL,SB_BOTTOM as usize,0);
+            assert!(send(ctl_h(1),LB_GETTOPINDEX,0,0)>0);
+            send(ctl_h(1),WM_VSCROLL,SB_TOP as usize,0);
+            assert_eq!(send(ctl_h(1),LB_GETTOPINDEX,0,0),0);
+        }
         assert_eq!(send(ctl_h(0), CB_GETCURSEL, 0, 0), 0);
         assert_eq!(send(ctl_h(3), CB_GETCURSEL, 0, 0), 0);
-        assert_eq!(send(ctl_h(1),LVM_GETITEMCOUNT,0,0),3);
-        let (cx,cy)=client(h);
-        let layout=crate::theme::layout::EventLayout::new(cx,cy,px);
-        assert!(layout.search.y>=layout.channel.y+layout.channel.h);
-        let mut edit: RECT=unsafe{std::mem::zeroed()};
-        assert_ne!(unsafe{GetClientRect(ctl_h(4),&mut edit)},0);
-        assert!(edit.right>=px(240));
-        crate::theme::fixture::capture(h, |cx,cy,pixels| {
-            let at=|x:i32,y:i32|{let off=((y*cx+x)*4) as usize; &pixels[off..off+3]};
-            let bg=at(px(1),px(1)).to_vec();
-            let detail=(px(60)..px(148)).flat_map(|x|(px(8)..px(42)).map(move |y|(x,y)))
-                .filter(|&(x,y)|at(x,y)!=bg).count();
-            assert!(detail>20, "workspace title must be drawn");
-            println!("rendered {cx}x{cy}; heading ink: {detail}px; canvas BGR {bg:?}");
+        fixture::assert_modern_surface(h,&[ctl_h(1),ctl_h(2)]);
+        fixture::capture(h, |cx,cy,pixels| {
+            assert!(cx>240 && cy>220 && pixels.len()==(cx*cy*4) as usize);
         });
         unsafe { DestroyWindow(h); }
+    }
+
+    #[test]
+    fn reads_double_quoted_and_multiline_attributes(){
+        assert_eq!(field("<Provider\n Prev=' Name=\"wrong\"' Name = \"Example\"/>","Provider",Some("Name")),Some("Example"));
+        assert_eq!(field("<TimeCreated SystemTime=\"2026-12-18T09:42:18Z\"/>","TimeCreated",Some("SystemTime")),Some("2026-12-18T09:42:18Z"));
+        assert_eq!(field("<Provider Name=broken/>","Provider",Some("Name")),None);
     }
 
     #[test]
