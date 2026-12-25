@@ -1,0 +1,111 @@
+// Native taskbar-route smoke test. The launcher entry point itself installs hotkeys and
+// may run user mods: never start main() in a test. Drive its real window procedure
+// on a separate desktop (never made the input desktop) with a throwaway profile.
+use super::*;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn CreateDesktopW(name: *const u16, device: *const u16, mode: *const std::ffi::c_void, flags: u32, access: u32, sa: *const std::ffi::c_void) -> isize;
+    fn SetThreadDesktop(desktop: isize) -> i32;
+}
+const CASE: &str = "first_key_window::compact_taskbar_first_input";
+const CHILD: &str = "ELEVENRUST_NATIVE_SEARCH_FIXTURE";
+
+#[test]
+#[ignore = "opt-in Windows private-desktop GUI smoke, no installation or live desktop interaction"]
+fn compact_taskbar_first_input() {
+    let Some(profile) = std::env::var_os(CHILD) else {
+        let profile = std::env::temp_dir().join(format!("elevenrust-search-test-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        fs::create_dir(&profile).unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([CASE, "--exact", "--ignored", "--nocapture"])
+            .env(CHILD, &profile).env("LOCALAPPDATA", profile.join("local"))
+            .env("APPDATA", profile.join("roaming")).env("ProgramData", profile.join("machine"))
+            .env_remove("WINRUST_STYLE").spawn().unwrap();
+        let until = Instant::now() + Duration::from_secs(45);
+        let result = loop {
+            if let Some(code) = child.try_wait().unwrap() { break Ok(code); }
+            if Instant::now() > until { let _ = child.kill(); let _ = child.wait(); break Err("fixture did not respond within 45s"); }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        // Unique directory created above and never populated from a user-selected path.
+        fs::remove_dir_all(&profile).unwrap();
+        let status = result.unwrap();
+        assert!(status.success(), "private desktop search fixture exited with {status}");
+        return;
+    };
+    let profile = PathBuf::from(profile);
+    assert_eq!(profile.parent(), Some(std::env::temp_dir().as_path()));
+    assert!(profile.file_name().unwrap().to_string_lossy().starts_with("elevenrust-search-test-"));
+    assert_eq!(PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap()), profile.join("local"));
+    unsafe { run_fixture() };
+}
+
+unsafe fn pump_until(mut condition: impl FnMut() -> bool, reason: &str) {
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        if condition() { return; }
+        assert!(Instant::now() < until, "timeout: {reason}");
+        let mut m: MSG = zeroed();
+        if PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 {
+            assert_ne!(m.message, WM_QUIT, "unexpected quit: {reason}");
+            TranslateMessage(&m);
+            DispatchMessageW(&m);
+        } else { std::thread::sleep(Duration::from_millis(1)); }
+    }
+}
+
+unsafe fn run_fixture() {
+    let name = wide(&format!("ElevenRustTest-{}", std::process::id()));
+    let desktop = CreateDesktopW(name.as_ptr(), null(), null(), 0, 0x1ff, null());
+    assert_ne!(desktop, 0, "cannot create private desktop: {}", GetLastError());
+    assert_ne!(SetThreadDesktop(desktop), 0, "cannot enter private desktop: {}", GetLastError());
+    let mut token = 0;
+    let mut input: GdiplusStartupInput = zeroed();
+    input.GdiplusVersion = 1;
+    assert_eq!(GdiplusStartup(&mut token, &input, null_mut()), 0);
+    let instance = GetModuleHandleW(null());
+    let class = wide("rs_launcher");
+    let wc = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: instance, lpszClassName: class.as_ptr(), ..zeroed() };
+    assert_ne!(RegisterClassW(&wc), 0);
+    let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, class.as_ptr(), wide("Search fixture").as_ptr(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), instance, null());
+    assert!(!hwnd.is_null());
+    st(|s| s.scale = search_scale());
+    apply_style(hwnd);
+    let mut first_paints = Vec::new();
+    let mut openings = Vec::new();
+    for word in ["settings", "\u{043f}\u{0430}\u{0440}\u{0430}", "2+2", "settings", "\u{043d}\u{0430}\u{0441}", "2+2"] {
+        let opened = Instant::now();
+        // Same posted message and parameters as topbar::launch::open_launcher for a compact button.
+        assert_ne!(PostMessageW(hwnd, WM_HOTKEY, 1, (MOD_ALT | MOD_NOREPEAT) as isize | ((VK_SPACE as isize) << 16)), 0);
+        pump_until(|| IsWindowVisible(hwnd) != 0 && st(|s| s.ta > 0.0), "open");
+        UpdateWindow(hwnd);
+        openings.push(opened.elapsed().as_micros());
+        eprintln!("first frame of {}-unit query, opening took {} us", word.encode_utf16().count(), openings.last().unwrap());
+        let mut letters = word.encode_utf16();
+        let first = letters.next().unwrap();
+        let began = Instant::now();
+        SendMessageW(hwnd, WM_CHAR, first as usize, 0);
+        assert!(st(|s| s.text == [first] && s.ta > 0.0), "first key lost/window dismissed");
+        assert_ne!(InvalidateRect(hwnd, null(), 0), 0);
+        assert_ne!(UpdateWindow(hwnd), 0);
+        first_paints.push(began.elapsed().as_micros());
+        for next in letters { SendMessageW(hwnd, WM_CHAR, next as usize, 0); }
+        assert_eq!(st(|s| String::from_utf16_lossy(&s.text)), word, "rapid query input lost");
+        pump_until(|| st(|s| !s.searching), "receive final query");
+        assert!(IsWindowVisible(hwnd) != 0 && st(|s| s.ta > 0.0));
+        if word == "2+2" {
+            assert!(st(|s| s.results.iter().any(|r| quick::split(r).is_some_and(|r| r.0 == "= 4"))), "current calculator result not delivered");
+        }
+        assert_ne!(PostMessageW(hwnd, WM_HOTKEY, 1, (MOD_ALT | MOD_NOREPEAT) as isize | ((VK_SPACE as isize) << 16)), 0);
+        pump_until(|| IsWindowVisible(hwnd) == 0, "close");
+    }
+    println!("private-desktop native open through first paint (us): {openings:?}");
+    println!("private-desktop WM_CHAR through first paint (us): {first_paints:?}");
+    DestroyWindow(hwnd);
+    UnregisterClassW(class.as_ptr(), instance);
+    windows_sys::Win32::Graphics::GdiPlus::GdiplusShutdown(token);
+    // The child process exits immediately; Windows closes its private desktop handle.
+}
