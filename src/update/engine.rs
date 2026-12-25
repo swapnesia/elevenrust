@@ -71,6 +71,15 @@ pub(crate) fn apply_targets(tmp: &Path, targets: &[PathBuf], place_missing: &imp
     Ok(())
 }
 
+/// The legacy uninstall key and executable are shared with upstream WinRust.
+/// Require both our public brand fields before authorizing a silent update.
+pub(crate) fn launcher_registered(target: &Path, value: impl Fn(&str) -> Option<String>) -> bool {
+    let Some(path) = target.to_str() else { return false; };
+    let uninstall = format!("\"{path}\" rollback --yes");
+    [("DisplayName", "ElevenRust"), ("Publisher", "swapnesia"), ("UninstallString", uninstall.as_str())]
+        .into_iter().all(|(field, expected)| value(field).is_some_and(|found| found.eq_ignore_ascii_case(expected)))
+}
+
 /// An installed copy is ours only if a shipped, machine-wide redirect owns exactly its path.
 /// No suffix matching, variable expansion, arguments, or basename-only fallbacks.
 pub(crate) fn wintools_registered(target: &Path, debugger: impl Fn(&str) -> Option<String>) -> bool {

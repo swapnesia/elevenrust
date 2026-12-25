@@ -45,8 +45,7 @@ pub(crate) fn interactive_release(on_verified: impl FnOnce(&str, &str)) -> Resul
 fn failure(value: impl Into<String>) -> DownloadError { DownloadError::Failure(value.into()) }
 
 fn launcher_registered(root: &Path) -> bool {
-    let expected = format!("\"{}\" rollback --yes", root.join(LAUNCHER).display());
-    machine_string(ARP_SUBKEY, "UninstallString").is_some_and(|value| value.eq_ignore_ascii_case(&expected))
+    engine::launcher_registered(&root.join(LAUNCHER), |field| machine_string(ARP_SUBKEY, field))
 }
 
 fn canonical_version(s: &str) -> Option<[u64; 3]> {

@@ -542,3 +542,25 @@ fn wintools_refresh_needs_the_exact_owned_machine_integration() {
     assert!(!has("calc.exe", r#""%ProgramFiles%\wintools\wintools.exe""#));
     assert!(!engine::wintools_registered(target, |_| None));
 }
+
+#[test]
+fn silent_setup_updates_require_exact_elevenrust_brand_not_the_shared_upstream_key() {
+    let launcher = Path::new(r"C:\Program Files\WinRust\WinRust.exe");
+    let cmd = format!("\"{}\" rollback --yes", launcher.display());
+    let check = |name: Option<&str>, publisher: Option<&str>, uninstall: Option<&str>| {
+        engine::launcher_registered(launcher, |field| match field {
+            "DisplayName" => name,
+            "Publisher" => publisher,
+            "UninstallString" => uninstall,
+            _ => None,
+        }.map(str::to_owned))
+    };
+    assert!(check(Some("elevenrust"), Some("SWAPNESIA"), Some(&cmd)));
+    assert!(!check(Some("WinRust"), Some("swapnesia"), Some(&cmd)));
+    assert!(!check(Some("ElevenRust preview"), Some("swapnesia"), Some(&cmd)));
+    assert!(!check(Some("ElevenRust"), Some("other-publisher"), Some(&cmd)));
+    assert!(!check(Some("ElevenRust"), None, Some(&cmd)));
+    assert!(!check(None, Some("swapnesia"), Some(&cmd)));
+    assert!(!check(Some("ElevenRust"), Some("swapnesia"), None));
+    assert!(!check(Some("ElevenRust"), Some("swapnesia"), Some("WinRust.exe rollback --yes")));
+}
