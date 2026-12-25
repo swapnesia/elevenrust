@@ -42,8 +42,7 @@ pub(super) unsafe fn open_launcher() -> bool {
         return false;
     }
     AllowSetForegroundWindow(u32::MAX); // else no focus, so no click-outside close (#292)
-    PostMessageW(h, WM_HOTKEY, 1, (MOD_ALT | MOD_NOREPEAT) as isize | ((VK_SPACE as isize) << 16));
-    true
+    PostMessageW(h, WM_HOTKEY, 1, (MOD_ALT | MOD_NOREPEAT) as isize | ((VK_SPACE as isize) << 16)) != 0
 }
 
 /// Opens Windows Terminal when its app execution alias exists, falling back to PowerShell.

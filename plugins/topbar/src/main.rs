@@ -90,6 +90,7 @@ mod events;
 mod clock;
 mod appmenu;
 mod launch;
+mod search_button;
 mod snap;
 mod snap_group;
 mod snapview; // the drag-to-edge snap's rule and its preview while dragging
@@ -629,19 +630,7 @@ unsafe fn click(h: i32, left: bool, mid: bool) {
                 }
             }
         }
-        SEARCH if left => {
-            // our search (rs-launcher listens for Alt+Space); without it the Start panel's own search
-            let exe = std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join(r"rs-search\rs-launcher.exe")).filter(|p| p.is_file());
-            if let Some(exe) = exe {
-                if !open_launcher() {
-                    // killed: restart it; faked Alt+Space opens the window menu (#291)
-                    let _ = i18n::launch::program(&exe.to_string_lossy());
-                    fly::toggle(fly::Kind::Start);
-                }
-            } else {
-                fly::toggle(fly::Kind::Start);
-            }
-        }
+        SEARCH if left => search_button::click(),
         // virtual desktops (#83). Task View lives in explorer's shell: without it Win+Tab does nothing (#120), so the button
         // opens our window grid instead (the Alt+Tab one: click a card, arrows + Enter, Esc or the button again closes)
         TASKVIEW if left && !find_other("Shell_TrayWnd").is_null() => keys(&[VK_LWIN, VK_TAB]),
@@ -1173,6 +1162,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             keep_in_place(hwnd); // content-fit sizing follows opened, closed, or retitled app buttons immediately
             repaint_if_changed(hwnd, false);
         }
+        WM_TIMER if wp == search_button::READY_TIMER => search_button::tick(hwnd),
         WM_TIMER => {
             second::follow_hidden(); // a display taken off or put back on the list in rust-settings
             if bar_sliding() {
@@ -2392,3 +2382,7 @@ mod announce_tests {
         assert_eq!(super::bar_click_axis(true, 1860, 20, 310), 310);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/native/search_button.rs"]
+mod search_button_test;
