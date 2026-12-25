@@ -1,12 +1,14 @@
-# Windows x64 preview
+# Build and release verification
 
-**VM only.** The table below documents the earlier local design preview, not the package published on GitHub. Verify the public binary using the checksum attached to [Preview 1](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.8-preview.1). The UI gallery shows design concepts, not screenshots of a live installation.
+[Open the latest Windows x64 release](https://github.com/swapnesia/elevenrust/releases/latest). Check the source commit and SHA-256 in its notes, and verify the exact installer before running it. The update package manifest is signed; the executable does not have a Windows Authenticode signature. Do not disable Windows protection.
 
-| Evidence | Result |
-| --- | --- |
-| Original local design preview | `6be503a492a278011141df7aa4c4e974f9ee96e6` |
-| Preview asset | `ElevenRust-Desktop-x64-UI-Preview.exe`, 36,115,968 bytes |
-| Embedded components | 17 matched the local build outputs |
-| SHA-256 | `a30318095b1a10daf68539da0b06395847645520b972e9adb36b3821121cb4b2` |
+## What was checked for 0.8.18
 
-The broad isolated test run at `d8e4fdf` recorded **1,276 passes and 13 failures**. One layout assertion was updated to cover File Explorer’s two-row design and passed on its targeted rerun. The other **12 baseline failures remain**; the full suite was not rerun at the final commit. Real shell installation, mixed-DPI behavior and Windows recovery in a VM were not verified. The preview is unsigned; no speed or memory improvement is claimed.
+- The launcher and its 17 embedded Windows x64 components were built from the release source, indexed, and checked against the published signed package.
+- Native appearance renders used synthetic data and six accents, including light and dark modes at 100%, 150%, and 200% display scaling. The accent changes the canvas, fields, cards, and selection states.
+- In a separate Windows test, clicking a Personalization control caused an already-open window in another process to repaint with the new palette. A new process then read the same saved choice.
+- The update flow is for previously managed installations. It checks a stable signed release, replaces only installed managed components, and preserves settings. The updater tests cover interruption, locked files and rollback; they do not certify replacing or restoring the Windows shell on a live PC.
+
+## Reproduce
+
+See [build and test](../agents/build-and-test.md) for workspace commands, [the release process](../release-process.md) for package checks, and [the publisher guide](../../tools/winrust-sign/elevenrust-publisher.md) for manifest verification. The README screenshots are native component renders with sample data, not a desktop installation capture.

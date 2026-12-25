@@ -1,12 +1,12 @@
-# WinRust mods
+# WinRust-compatible mods
 
-Mods add your own features to WinRust: hotkeys, search commands, timers, reactions to what happens on the PC, widgets on the bar, text expansions.
+The ElevenRust search launcher supports the upstream WinRust mod format and catalog. Mods add features such as hotkeys, search commands, timers, reactions to what happens on the PC, widgets on the bar, text expansions.
 
 ## The mod store
 
 Open Start: **Mod store** is pinned at the top and opens the store window (typing `mods` in the search card, Alt+Space / Win+S, opens it too). Every mod in this folder is a card, checked ones first; the tabs show all, checked or installed mods, and typing searches names, descriptions and authors:
 
-- **✓ Checked by a moderator**: a WinRust moderator reviewed this exact file and signed it. WinRust verifies the signature and the file's hash before installing; a file changed after the review loses the mark and is refused.
+- **✓ Checked by a moderator**: an upstream WinRust moderator reviewed this exact file and signed it. ElevenRust verifies the signature and the file's hash before installing; a file changed after the review loses the mark and is refused.
 - **Not checked**: in the catalog but not reviewed yet. You are warned before installing.
 
 **Install** shows what the mod is, who made it and which permissions it asks for, and asks first; **Remove** takes it away. An installed script mod has two small buttons: its **log** (what it printed, its errors) and its **settings**. Installed mods live in `%APPDATA%\WinRust\mods\`; the search card picks up changes the next time it opens.

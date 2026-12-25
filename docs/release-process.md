@@ -4,7 +4,7 @@ The only project release channel is [swapnesia/elevenrust](https://github.com/sw
 
 ## Manual VM previews
 
-For new VM previews, follow the [publisher guide](../tools/winrust-sign/elevenrust-publisher.md). For a manual-only VM build, use a suffixed public tag such as v0.8.16-preview.1, mark it prerelease and not latest, and publish ElevenRust.exe, manifest.txt and manifest.sig together. Keep the executable, embedded index and signed manifest at numeric version 0.8.16. The installed launcher does not discover this suffixed GitHub tag. On clients such as 0.8.15 a numeric public tag *is* eligible even with the prerelease flag; reserve it for an update you intend existing installations to receive. Older unsigned manual previews remain available but are excluded from the launcher download channel. Store no private key in the checkout. A preview is never marked latest. An indexed preview can refresh already installed, managed components when the user opens the launcher; it cannot perform a fresh shell installation or schedule a background update. Do not publish binaries with local workstation paths, credentials or other private data.
+For new VM previews, follow the [publisher guide](../tools/winrust-sign/elevenrust-publisher.md). For a manual-only VM build, use a suffixed public tag such as v0.8.16-preview.1, mark it prerelease and not latest, and publish ElevenRust.exe, manifest.txt and manifest.sig together. Keep the executable, embedded index and signed manifest at numeric version 0.8.16. The installed launcher does not discover this suffixed GitHub tag. Versions 0.8.15 and 0.8.16 can discover numeric tags even when GitHub marks them as prereleases. Version 0.8.17 and newer select stable releases only. Use a suffixed tag for every manual-only preview so both groups skip it. Older unsigned manual previews remain available but are excluded from the launcher download channel. Store no private key in the checkout. A preview is never marked latest. An indexed preview can refresh already installed, managed components when the user opens the launcher; it cannot perform a fresh shell installation or schedule a background update. Do not publish binaries with local workstation paths, credentials or other private data.
 
 ## Stable and signed release gate
 
@@ -19,6 +19,6 @@ The manifest signature verifies ElevenRust's package integrity. It is not a Wind
 ## First-time GitHub setup
 
 - Keep the About description and topics specific to what the project does; do not add unrelated popular keywords.
-- Use the English README as the landing page and link the Russian version. Label design concepts and off-screen rendering separately from screenshots of a live installation.
+- Keep the public README, release notes and screenshot gallery in English. Label component renders with sample data separately from live installation screenshots. This does not change the app localization.
 - Use [Issues](https://github.com/swapnesia/elevenrust/issues) for general feedback and the private security report form for sensitive findings.
 - Do not copy upstream popularity badges, download counts, signing credentials, or unverified performance claims.

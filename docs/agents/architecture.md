@@ -1,7 +1,6 @@
 # Architecture
 
-WinRust is one installer (`plugin-launcher.exe`, shipped as `WinRust.exe`) and a set of independent programs ("plugins") that replace
-parts of Windows. Each program is its own exe; none of them links to another. They talk through files, named pipes and the registry.
+ElevenRust ships one Windows installer and a set of independent native programs. The public asset is ElevenRust.exe; the installed launcher retains its legacy WinRust.exe filename for compatibility. Components communicate through shared files, named pipes, window messages and the registry.
 
 ## Pieces
 
@@ -39,9 +38,7 @@ parts of Windows. Each program is its own exe; none of them links to another. Th
    install function, then deletes the folder. Only embedded copies are used.
 3. Every system change goes through the journal (`src/install/journal.rs`, format in `common/src/journal.rs`): the old value is
    written to `%ProgramFiles%\WinRust\journal\<plugin>.txt` first, and uninstall replays it. Failed first installs roll back at once.
-4. Updates: a SYSTEM scheduled task runs `WinRust.exe autoupdate`. It reads the signed manifest of the latest GitHub release,
-   downloads only changed exes, and swaps each in by renaming the running one to `.old` (`src/update/`). The signing public key
-   is `update-key.pub`.
+4. Opening the launcher or pressing F5 checks the verified stable release channel. It verifies the package using elevenrust-update-key.pub, checks its component index, and replaces only managed installed binaries through a recoverable transaction. It does not create a background update task. Historical upstream update modes are separate.
 5. Programs find each other by path (`targets()` in `src/update/mod.rs` lists where each exe lives), by `winrust-common` helpers
    (`launch`, `settings`, `style`) and by the settings under `%ProgramData%\WinRust` and `%APPDATA%\WinRust`.
 6. Language and style are global: the language file is read by every program and a "style changed" window message makes them repaint.
