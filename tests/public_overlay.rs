@@ -131,11 +131,13 @@ fn plan<'a>(
 fn real_signed_windows_overlay_preserves_selection_and_repairs_equal_version() {
     let old=Public::read("ELEVENRUST_REAL_15");
     let mut new=Public::read("ELEVENRUST_REAL_16");
-    let old_release=old.verify(LEGACY,LEGACY,true).unwrap().unwrap();
+    // Replay verified 0.8.15 bytes as the baseline; its actual GitHub entry was a prerelease.
+    let old_release=old.verify(LEGACY,LEGACY,false).unwrap().unwrap();
     let legacy_bundle=bundle::parse(old_release.bytes(),LEGACY,&names()).unwrap().unwrap();
 
     // Exact same release bytes: a public VM suffix is excluded, a numeric production tag would be eligible.
     assert!(new.verify(LEGACY,NEW_PREVIEW,true).unwrap().is_none());
+    assert!(new.verify(LEGACY,NEW,true).unwrap().is_none());
     assert!(new.verify("v0.8.17",NEW,false).unwrap().is_none());
     assert!(old.verify(NEW,LEGACY,true).unwrap().is_none());
 

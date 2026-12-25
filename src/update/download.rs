@@ -99,7 +99,7 @@ fn fail(message: &str) -> DownloadError { DownloadError::Failure(message.into())
 
 fn candidate(release: &serde_json::Value) -> Option<(&str, Vec<u64>)> {
     // GitHub's JSON is discovery only. Never trust a display name, body, digest or URL supplied by it.
-    if release.get("draft")?.as_bool()? { return None; }
+    if release.get("draft")?.as_bool()? || release.get("prerelease")?.as_bool()? { return None; }
     let tag = release.get("tag_name")?.as_str()?;
     let version = stable_version(tag)?;
     let assets = release.get("assets")?.as_array()?;
@@ -145,7 +145,7 @@ pub(crate) fn latest_cached_for_floor(
         Ok(data)
     };
 
-    // This is the launcher's independent public feed (includes numeric-tag previews).
+    // Follow stable releases only, even when a prerelease uses a numeric tag.
     // Consult a bounded recent window instead of fetching an unlimited archive at every launch.
     let mut floor = own;
     let mut tag = None;

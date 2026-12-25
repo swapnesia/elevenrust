@@ -190,7 +190,7 @@ const FEED: &str = "https://api.github.com/repos/swapnesia/elevenrust/releases?p
 
 fn listed(tag: &str) -> serde_json::Value {
     serde_json::json!({
-        "draft": false, "prerelease": true, "tag_name": tag, "name": "Just a release",
+        "draft": false, "prerelease": false, "tag_name": tag, "name": "Just a release",
         "assets": (["manifest.txt", "manifest.sig", "ElevenRust.exe"].map(|name| serde_json::json!({
             "name": name, "state": "uploaded", "browser_download_url": "https://untrusted.invalid/from-json"
         })))
@@ -367,11 +367,14 @@ fn legacy_release_transport_only_allows_fixed_owner_routes_with_per_artifact_lim
 }
 
 #[test]
-fn channel_uses_highest_numeric_tag_including_previews_not_title_order_or_json_urls() {
+fn channel_uses_highest_stable_tag_not_preview_title_order_or_json_urls() {
     let pe = fake_x64_pe();
     let (mut f, key) = download_fixture("v0.10.0", &[("ElevenRust.exe", &pe)]);
-    let mut production = listed("v0.9.99");
-    production["prerelease"] = false.into();
+    let production = listed("v0.9.99");
+    let mut numeric_preview = listed("v40.1.0");
+    numeric_preview["prerelease"] = true.into();
+    let mut unspecified = listed("v50.0.0");
+    unspecified.as_object_mut().unwrap().remove("prerelease");
     let mut draft = listed("v40.0.0");
     draft["draft"] = true.into();
     let mut unsigned = listed("v30.0.0");
@@ -379,7 +382,7 @@ fn channel_uses_highest_numeric_tag_including_previews_not_title_order_or_json_u
     unsigned["assets"].as_array_mut().unwrap().pop();
     let mut unfinished = listed("v20.0.0");
     unfinished["assets"][1]["state"] = "starter".into();
-    feed(&mut f, &[draft, unsigned, production, listed("v3.0.0-preview.1"), listed("v1.0.0/../../x"), listed("v01.12.2"), listed("v0.10.0"), unfinished]);
+    feed(&mut f, &[draft, unsigned, production, listed("v3.0.0-preview.1"), listed("v1.0.0/../../x"), listed("v01.12.2"), listed("v0.10.0"), unfinished, numeric_preview, unspecified]);
     assert_eq!(download::latest("v0.8.9", &key, |url, max| read_fixture(&f, url, max)).unwrap().unwrap().version(), "v0.10.0");
 }
 

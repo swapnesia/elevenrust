@@ -88,6 +88,10 @@ strip = true
 opt-level = 3 # MFT parsing: speed over size, as before the workspace
 
 [[test]]
+name = "setup-flow"
+path = "src/setup_flow.rs"
+
+[[test]]
 name = "explorer-service-settings"
 path = "src/install/explorer/dword_snapshot.rs"
 

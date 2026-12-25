@@ -60,6 +60,7 @@ fn test_payload() -> BTreeMap<&'static str, Vec<u8>> {
 }
 
 struct Feed {
+    tag: String,
     key: String,
     manifest: Vec<u8>,
     signature: Vec<u8>,
@@ -67,11 +68,14 @@ struct Feed {
 }
 
 impl Feed {
-    fn signed(asset: Vec<u8>) -> Self {
+    fn signed(asset: Vec<u8>) -> Self { Self::signed_for(TAG, asset) }
+
+    fn signed_for(tag: &str, asset: Vec<u8>) -> Self {
         // A deterministic test key only; not a production credential.
         let signer = SigningKey::from_bytes(&[29; 32]);
-        let manifest = format!("winrust-manifest 1\nversion {TAG}\n{} ElevenRust.exe\n", sha256_hex(&asset)).into_bytes();
+        let manifest = format!("winrust-manifest 1\nversion {tag}\n{} ElevenRust.exe\n", sha256_hex(&asset)).into_bytes();
         Self {
+            tag: tag.to_owned(),
             key: hex(signer.verifying_key().as_bytes()),
             signature: hex(&signer.sign(&manifest).to_bytes()).into_bytes(),
             manifest,
@@ -80,12 +84,12 @@ impl Feed {
     }
 
     fn read(&self, url: &str, limit: usize) -> Result<Vec<u8>, String> {
-        let endpoint = |name| format!("{}/download/{TAG}/{name}", download::BASE);
+        let endpoint = |name| format!("{}/download/{}/{name}", download::BASE, self.tag);
         let data = if url == FEED {
             serde_json::to_vec(&[serde_json::json!({
                 "draft": false,
-                "prerelease": true,
-                "tag_name": TAG,
+                "prerelease": false,
+                "tag_name": self.tag,
                 "assets": (["manifest.txt", "manifest.sig", "ElevenRust.exe"].map(|name| serde_json::json!({
                     "name": name, "state": "uploaded",
                     "browser_download_url": "https://not-the-release.invalid/do-not-use"
@@ -118,7 +122,7 @@ impl Drop for Temp {
 }
 
 #[test]
-fn signed_preview_equal_to_the_launcher_can_supply_exact_installed_payload_names() {
+fn signed_release_equal_to_the_launcher_can_supply_exact_installed_payload_names() {
     let contents = test_payload();
     assert!(contents.contains_key("Task manager.exe"), "the bundle needs the bare payload name, not its source path");
     let feed = Feed::signed(bundle_bytes(TAG, &contents));
@@ -128,6 +132,36 @@ fn signed_preview_equal_to_the_launcher_can_supply_exact_installed_payload_names
     let parsed = bundle::parse(package.bytes(), package.version(), &expected_names()).unwrap().expect("indexed package");
     for (name, bytes) in contents {
         assert_eq!(parsed.get(name), Some(bytes.as_slice()), "{name}");
+    }
+}
+
+#[test]
+fn consecutive_launcher_checks_apply_new_stable_releases_then_become_no_ops() {
+    let f = Temp::new();
+    let marker = PathBuf::from("version.txt");
+    let executable = PathBuf::from("rs-launcher.exe");
+    let installed = [("rs-launcher.exe", executable.clone())];
+    let allowed = [executable.clone(), marker.clone()];
+    let work = f.0.join("update");
+    fs::write(f.0.join(&marker), b"v0.8.16").unwrap();
+    fs::write(f.0.join(&executable), fake_pe(9)).unwrap();
+    for (version, byte) in [("v0.8.17", 41), ("v0.8.18", 42)] {
+        let mut payload = test_payload();
+        payload.insert("rs-launcher.exe", fake_pe(byte));
+        let feed = Feed::signed_for(version, bundle_bytes(version, &payload));
+        for expected_writes in [2, 0] {
+            let old = fs::read(f.0.join(&marker)).unwrap();
+            let floor = std::str::from_utf8(&old).unwrap().trim();
+            let verified = feed.verified(floor, true).unwrap().unwrap();
+            let bundle = bundle::parse(verified.bytes(), verified.version(), &expected_names()).unwrap().unwrap();
+            let actions = bundle::plan(&bundle, verified.bytes(), verified.version(), marker.clone(), &old,
+                installed.clone(), |_, path| fs::read(f.0.join(path)).map(Some).map_err(|e| e.to_string())).unwrap();
+            assert_eq!(actions.len(), expected_writes);
+            transaction::apply(&f.0, &work, &actions, &allowed).unwrap();
+            assert_eq!(fs::read(f.0.join(&executable)).unwrap(), fake_pe(byte));
+            assert_eq!(fs::read_to_string(f.0.join(&marker)).unwrap().trim(), version);
+            assert!(!work.exists());
+        }
     }
 }
 
