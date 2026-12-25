@@ -266,6 +266,7 @@ fn main() {
         scale,
         edit_brush: Cell::new(0),
         search_rect: Cell::new(R::new(0, 0, 0, 0)),
+        theme_refresh_pending: Cell::new(false),
         run_rect: Cell::new(R::new(0, 0, 0, 0)),
         last_tick: Cell::new(Instant::now()),
     });
@@ -275,6 +276,7 @@ fn main() {
     // global hotkey (default Ctrl+Alt+T), changeable in rust-shortcuts
     let hwnd = app.win.handle.hwnd().unwrap();
     sync_hotkey(hwnd);
+    winrust_common::style::allow_broadcast(hwnd as _);
     winrust_common::shortcuts::allow_broadcast(hwnd as _); // this window may be elevated
 
     // второй запуск присылает это сообщение: показать окно вместо второго диспетчера задач
@@ -284,12 +286,19 @@ fn main() {
     let _raw = nwg::bind_raw_event_handler(&app.win.handle, 0x10000, move |hwnd, msg, w, l| -> Option<isize> {
         match msg {
             WM_PAINT => {
+                if a.theme_refresh_pending.get() { a.apply_theme(); }
                 a.paint(hwnd);
                 Some(0)
             }
-            WM_SETTINGCHANGE | WM_THEMECHANGED => {
-                a.refresh_system_theme();
-                None
+            m if winrust_common::style::is_saved_change(m, w, l) || winrust_common::style::is_windows_appearance_change(m, w) => {
+                let saved = winrust_common::style::is_saved_change(m, w, l);
+                if saved { winrust_common::style::reload(); }
+                if saved || winrust_common::style::refresh_windows_look() {
+                    // Painting coalesces broadcasts; do not rebuild brushes inside another window operation.
+                    a.theme_refresh_pending.set(true);
+                    a.invalidate();
+                }
+                if saved { Some(0) } else { None }
             }
             WM_ERASEBKGND => Some(1),
             WM_GETMINMAXINFO => unsafe {

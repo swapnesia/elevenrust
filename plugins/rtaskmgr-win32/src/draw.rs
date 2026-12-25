@@ -325,7 +325,7 @@ impl App {
     // ---------------- «Производительность» ----------------
     pub fn draw_performance(&self, g: &G, ui: &Ui, d: &Data, lay: &Lay) {
         let th = g.th;
-        let items = perf_items(d);
+        let items = perf_items(d, th.dark);
         let sel_idx = items.iter().position(|i| i.kind == ui.perf_sel).unwrap_or(0);
         // «Сводка графиков»: только графики, без списка слева и без чисел под ними
         let summary = d.cfg.summary;
@@ -856,8 +856,7 @@ pub fn conn_name(adapter: &str) -> &'static str {
     }
 }
 
-pub fn perf_items<'a>(d: &'a Data) -> Vec<PerfItem<'a>> {
-    let dark = d.cfg.theme != 0 && (d.cfg.theme == 1 || crate::sys::system_dark());
+pub fn perf_items<'a>(d: &'a Data, dark: bool) -> Vec<PerfItem<'a>> {
     let col = |i| series_color(i, dark);
     let s = &d.series;
     let last = |q: &VecDeque<f32>| q.back().copied().unwrap_or(0.0);
@@ -1231,7 +1230,7 @@ mod tests {
         d.disks = vec![disk(0, "C:"), disk(1, "D: E:")];
         d.nics = vec![nic("Intel Wi-Fi 6 AX200"), nic("Realtek PCIe GbE Family Controller"), nic("Qualcomm Wireless 802.11ac")];
         d.gpus = vec![gpu("Intel UHD Graphics", 0x8086), gpu("AMD Radeon RX", 0x1002)];
-        let items = perf_items(&d);
+        let items = perf_items(&d, true);
         let titles: Vec<&str> = items.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(titles, ["ЦП", "Память", "Диск 0 (C:)", "Диск 1 (D: E:)", "Wi-Fi", "Ethernet", "Wi-Fi 2", "GPU 0", "GPU 1"]);
         assert_eq!(perf_kinds(&d).len(), items.len());
@@ -1278,7 +1277,7 @@ mod tests {
             ] {
                 d.hw_mem = crate::hw::MemHw { dimms, slots: 2 };
                 assert_eq!(perf_metrics(&d, PerfKind::Mem).facts_count, expected_mem_facts);
-                for item in perf_items(&d) {
+                for item in perf_items(&d, true) {
                     assert_eq!(perf_metrics(&d, item.kind), item.metrics(), "mismatch for {:?} cpu_graph={cpu_graph}", item.kind);
                 }
             }

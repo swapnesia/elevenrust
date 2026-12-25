@@ -17,7 +17,7 @@ impl Rgb {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Theme {
     pub dark: bool,
     pub bg: Rgb,       // фон страницы и таблицы
@@ -71,6 +71,28 @@ pub fn theme(dark: bool) -> Theme {
             bad: Rgb(215, 0, 21),
         }
     }
+}
+
+/// The shell owns the shared accent; explicit local light/dark choices still own their surfaces.
+pub fn palette_theme(mode: u8, shell_dark: bool, p: winrust_common::style::Pal) -> Theme {
+    let unpack = |c: u32| Rgb(c as u8, (c >> 8) as u8, (c >> 16) as u8);
+    let follow = mode > 1;
+    let dark = if follow { shell_dark } else { mode == 1 };
+    let mut th = theme(dark);
+    if follow {
+        th.bg = unpack(p.bg);
+        th.text = unpack(p.text);
+        th.dim = unpack(p.dim);
+        th.border = unpack(p.line);
+        th.nav = th.bg.lerp(th.text, 0.035);
+        th.panel = th.bg.lerp(th.text, 0.065);
+        th.sel = unpack(p.active);
+        th.hover = unpack(p.hover);
+    }
+    th.accent = unpack(p.accent);
+    th.heat0 = th.bg.lerp(th.accent, 0.09);
+    th.heat1 = th.bg.lerp(th.accent, if dark { 0.52 } else { 0.34 });
+    th
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -248,6 +270,7 @@ impl<'a> G<'a> {
 
     /// Высота текста с переносом по словам при заданной ширине.
     pub fn wrap_h(&self, s: &str, f: Font, w: i32) -> i32 {
+        if s.is_empty() { return 0 }
         let ws: Vec<u16> = s.encode_utf16().collect();
         unsafe {
             let old = SelectObject(self.dc, self.fonts.get(f) as HGDIOBJ);
@@ -263,6 +286,7 @@ impl<'a> G<'a> {
     }
 
     pub fn text_w(&self, s: &str, f: Font) -> i32 {
+        if s.is_empty() { return 0 }
         let w: Vec<u16> = s.encode_utf16().collect();
         unsafe {
             let old = SelectObject(self.dc, self.fonts.get(f) as HGDIOBJ);
@@ -378,6 +402,27 @@ mod tests {
         assert_eq!(group_thousands(12), "12");
         assert_eq!(fmt_mem(3_746_000_000), "3,572 МБ");
         assert_eq!(fmt_uptime(2 * 86400 + 18 * 3600 + 27 * 60 + 54), "2:18:27:54");
+    }
+
+    #[test]
+    fn task_manager_follows_shell_palette_without_a_light_dark_flip() {
+        use winrust_common::style::{Pal, rgb};
+        let p = Pal { bg: rgb(25, 21, 36), line: rgb(54, 49, 66), hover: rgb(44, 39, 54), active: rgb(56, 48, 73),
+            accent: rgb(203, 93, 171), text: rgb(241, 240, 246), dim: rgb(174, 167, 182) };
+        let th = palette_theme(2, true, p);
+        assert_eq!(th.bg.c(), p.bg);
+        assert_eq!(th.text.c(), p.text);
+        assert_eq!(th.accent.c(), p.accent);
+        assert_eq!(th.sel.c(), p.active);
+        let next = palette_theme(2, true, Pal { accent: rgb(45, 201, 124), ..p });
+        assert_ne!(next.accent, th.accent);
+        assert_ne!(next.heat1, th.heat1);
+        for mode in [0, 1] {
+            let local = palette_theme(mode, false, p);
+            assert_eq!(local.dark, mode == 1);
+            assert_eq!(local.bg, theme(mode == 1).bg);
+            assert_eq!(local.accent.c(), p.accent);
+        }
     }
 
     #[test]

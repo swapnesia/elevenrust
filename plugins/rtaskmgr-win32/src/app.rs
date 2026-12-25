@@ -194,6 +194,7 @@ pub struct App {
     pub scale: f64,
     pub edit_brush: Cell<isize>,
     pub search_rect: Cell<R>,
+    pub theme_refresh_pending: Cell<bool>,
     pub run_rect: Cell<R>,
     pub last_tick: Cell<Instant>,
 }
@@ -1237,8 +1238,6 @@ impl App {
         if let Some(h) = self.win.handle.hwnd() {
             winrust_common::icons::apply(h as _, 1);
         }
-        // Elevated windows can miss appearance broadcasts from unelevated settings apps.
-        self.refresh_system_theme();
         let every = if self.hidden() { 4900 } else { 900 };
         if self.last_tick.get().elapsed() >= Duration::from_millis(every) {
             self.last_tick.set(Instant::now());
@@ -1449,8 +1448,8 @@ impl App {
     /// Текст выбранного ресурса для буфера обмена: заголовок, устройство, показатели и сведения.
     fn perf_text(&self) -> String {
         let d = self.data.borrow();
-        let sel = self.ui.borrow().perf_sel;
-        let items = perf_items(&d);
+        let (sel, dark) = { let ui = self.ui.borrow(); (ui.perf_sel, ui.th.dark) };
+        let items = perf_items(&d, dark);
         let Some(it) = items.iter().find(|i| i.kind == sel).or_else(|| items.first()) else { return String::new() };
         let mut out = it.big_title.clone();
         if !it.device.is_empty() {
@@ -1872,28 +1871,17 @@ impl App {
     }
 
     // ================= окно, тема, настройки =================
-    pub fn refresh_system_theme(&self) {
-        // Setting changes can arrive synchronously during another UI operation.
-        let (Ok(data), Ok(ui)) = (self.data.try_borrow(), self.ui.try_borrow_mut()) else { return };
-        let changed = follows_changed_theme(data.cfg.theme, ui.th.dark, sys::system_dark);
+    pub fn apply_theme(&self) {
+        let (Ok(data), Ok(mut ui)) = (self.data.try_borrow(), self.ui.try_borrow_mut()) else {
+            self.theme_refresh_pending.set(true);
+            return;
+        };
+        let th = palette_theme(data.cfg.theme, !winrust_common::style::style().light(), *winrust_common::style::pal());
+        self.theme_refresh_pending.set(false);
+        if self.edit_brush.get() != 0 && ui.th == th { return }
+        ui.th = th;
         drop(ui);
         drop(data);
-        if changed {
-            self.apply_theme();
-        }
-    }
-
-    pub fn apply_theme(&self) {
-        let dark = {
-            let d = self.data.borrow();
-            match d.cfg.theme {
-                0 => false,
-                1 => true,
-                _ => sys::system_dark(),
-            }
-        };
-        let th = theme(dark);
-        self.ui.borrow_mut().th = th;
         if let Some(h) = self.win.handle.hwnd() {
             sys::set_titlebar(h, th);
         }
@@ -1903,7 +1891,7 @@ impl App {
                 winapi::um::wingdi::DeleteObject(old as _);
             }
         }
-        set_menu_theme(dark);
+        set_menu_theme(th.dark);
         self.invalidate();
         for h in [self.search.handle.hwnd(), self.run_input.handle.hwnd()].into_iter().flatten() {
             unsafe { InvalidateRect(h, null(), 1) };
@@ -1949,7 +1937,7 @@ impl App {
     }
 
     pub fn show_window(&self) {
-        self.refresh_system_theme();
+        self.apply_theme();
         self.win.set_visible(true);
         if let Some(h) = self.win.handle.hwnd() {
             unsafe {
@@ -2090,10 +2078,6 @@ pub fn set_menu_theme(dark: bool) {
     }
 }
 
-fn follows_changed_theme(mode: u8, dark: bool, system_dark: impl FnOnce() -> bool) -> bool {
-    mode == 2 && dark != system_dark()
-}
-
 // A process tree or user group can contain different executables. Such a
 // selection must not silently create a rule for just its first process.
 fn priority_rule_name(procs: &[Proc], pids: &[u32]) -> Option<String> {
@@ -2140,17 +2124,6 @@ mod tests {
         assert_eq!(App::speed_ms(1), Some(1000)); // обычная
         assert_eq!(App::speed_ms(2), Some(4000)); // низкая
         assert_eq!(App::speed_ms(3), None); // приостановлено: такта нет вовсе
-    }
-
-    #[test]
-    fn theme_changes_only_in_system_mode() {
-        for dark in [true, false] {
-            assert!(super::follows_changed_theme(2, dark, || !dark));
-            assert!(!super::follows_changed_theme(2, dark, || dark));
-            for manual in [0, 1] {
-                assert!(!super::follows_changed_theme(manual, dark, || unreachable!()));
-            }
-        }
     }
 
     use super::*;
