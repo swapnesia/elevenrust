@@ -50,7 +50,7 @@ Rendered off-screen with test data. This shows the native card, not its placemen
 
 ### Updating ElevenRust
 
-The 0.8.15 launcher checks ElevenRust Releases when opened. On an existing managed installation it can apply a newer, signed and indexed package to the components already installed, without opening a second installer. It keeps preferences and does not add components or run a background installation task. Restart any open programs that still use the previous binaries. For a first installation or an incompatible package, use the usual setup confirmation. Older launchers may need a one-time manual update. The release signature verifies the package but does not replace Authenticode.
+The launcher checks ElevenRust Releases when opened. On an existing managed installation it applies a newer, signed and indexed package only to components already installed. Preferences and open programs stay untouched; running components use the new files next time they open. No new component or background installation task is added. Starting with 0.8.17, setup can hand its window over to the verified installed launcher after updating. When updating from 0.8.15 or 0.8.16 with that old launcher still open, close it once and reopen ElevenRust from Start. For a first installation or an incompatible package, use the usual setup confirmation. The release signature verifies the package but is not Windows Authenticode signing.
 
 ### Theme-linked wallpapers
 

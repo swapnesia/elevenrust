@@ -12,6 +12,7 @@ mod transaction;
 mod download;
 mod download_win;
 mod engine;
+mod installed_handoff;
 mod manifest;
 mod swap;
 use engine::{ReleaseConfig, ReleaseTransport, apply_targets, check_release, combine_outcomes, available_version, needs_update};
@@ -22,7 +23,7 @@ use manifest::{marker_outdated, sha256_hex, ver};
 const KEY: &str = include_str!("../../elevenrust-update-key.pub");
 // Deliberately independent: trusting a package for interactive use does not authorize automatic installation.
 const LEGACY_KEY: &str = match option_env!("ELEVENRUST_LEGACY_UPDATE_PUBLIC_KEY") { Some(key) => key, None => "" };
-pub(crate) use auto_apply::{AUTO_WRITING, InteractiveRelease, interactive_release};
+pub(crate) use auto_apply::{AUTO_WRITING, InteractiveRelease, RESUME_INSTALLED_ARG, interactive_release, is_resumed_installed_launcher, reopen_installed};
 pub(crate) use download::{BASE, DownloadError};
 const TASK: &str = "WinRust-update";
 

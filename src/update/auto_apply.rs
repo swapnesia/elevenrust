@@ -22,8 +22,8 @@ pub(crate) enum InteractiveRelease {
     NoUpdate,
     Unsupported,
     Available(SavedRelease),
-    Current(String),
-    Applied(String),
+    Current(SavedRelease),
+    Applied(SavedRelease),
 }
 
 /// Normal setup already entered through its requireAdministrator Windows manifest. No
@@ -51,6 +51,39 @@ fn launcher_registered(root: &Path) -> bool {
 fn canonical_version(s: &str) -> Option<[u64; 3]> {
     let [major, minor, patch] = ver(s)?.try_into().ok()?;
     (format!("v{major}.{minor}.{patch}") == s).then_some([major, minor, patch])
+}
+
+pub(crate) const RESUME_INSTALLED_ARG: &str = "--resume-installed-update";
+
+fn marker_matches(root: &Path, expected: &str) -> bool {
+    read_member(&root.join(VERSION), 128).ok().flatten()
+        .is_some_and(|bytes| std::str::from_utf8(&bytes).is_ok_and(|text| text.trim() == expected))
+}
+
+/// Accept the one-shot startup flag only in the managed canonical executable after the version commits.
+pub(crate) fn is_resumed_installed_launcher() -> bool {
+    let Ok(root) = download_win::protected_root() else { return false; };
+    if !launcher_registered(&root) || !marker_matches(&root, current()) { return false; }
+    let exe = root.join(LAUNCHER);
+    member_exists(&exe, FILE_LIMIT).ok() == Some(true)
+        && std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())
+            .zip(exe.canonicalize().ok()).is_some_and(|(me, installed)| me == installed)
+}
+
+/// Replace only the old installer window after a fresh verified update; no component or session is closed here.
+pub(crate) fn reopen_installed(release: &SavedRelease, owner: HWND) -> Result<(), String> {
+    if !canonical_version(&release.version).zip(canonical_version(current())).is_some_and(|(new, old)| new > old) {
+        return Err("the verified launcher is not newer than this window".into());
+    }
+    let lock = UpdateLock::acquire().ok_or("another ElevenRust update is still running")?;
+    let root = download_win::protected_root().map_err(|e| e.to_string())?;
+    if !launcher_registered(&root) || !marker_matches(&root, &release.version) {
+        return Err("the installed launcher version is no longer current".into());
+    }
+    let image = installed_handoff::lock_verified_image(&root, Path::new(LAUNCHER), &release.digest)
+        .map_err(|e| e.to_string())?;
+    drop(lock);
+    installed_handoff::open_when_ready(&image, RESUME_INSTALLED_ARG, owner).map_err(|e| e.to_string())
 }
 
 /// Fixed destinations from the installer, relative to the real protected Program Files directory.
@@ -166,7 +199,7 @@ fn check_managed(root: &Path, cache: &Path, on_verified: impl FnOnce(&str, &str)
         read_member(&dest, FILE_LIMIT)
     })?;
     if actions.is_empty() {
-        return Ok(InteractiveRelease::Current(package.version().into()));
+        return Ok(InteractiveRelease::Current(SavedRelease { version: package.version().into(), digest }));
     }
     if deferred >= 16 { return Err("restart ElevenRust to finish cleaning previous update files".into()); }
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
@@ -175,5 +208,5 @@ fn check_managed(root: &Path, cache: &Path, on_verified: impl FnOnce(&str, &str)
     transaction::apply_with_stage(root, &journal, &actions, &allowed, |relative, stage| {
         if relative == Path::new(LAUNCHER) { download_win::mark_downloaded(stage) } else { Ok(()) }
     })?;
-    Ok(InteractiveRelease::Applied(package.version().into()))
+    Ok(InteractiveRelease::Applied(SavedRelease { version: package.version().into(), digest }))
 }
