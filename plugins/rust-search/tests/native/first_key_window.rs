@@ -107,6 +107,11 @@ unsafe fn run_fixture(pinned: &str) {
             assert!(st(|s| s.results.iter().any(|r| r == pinned)), "Cyrillic fixture file missing");
         } else if word == "2+2" {
             assert!(st(|s| s.results.iter().any(|r| quick::split(r).is_some_and(|r| r.0 == "= 4"))), "current calculator result not delivered");
+            if let Some(path) = std::env::var_os("ELEVENRUST_NATIVE_CALC_BMP") {
+                let only_calculator = st(|s| s.results.iter().filter(|r| quick::split(r).is_some_and(|v| v.0 == "= 4")).cloned().collect());
+                apply_results(hwnd, only_calculator);
+                capture_calculator(hwnd, PathBuf::from(path));
+            }
         }
         assert_ne!(PostMessageW(hwnd, WM_HOTKEY, 1, (MOD_ALT | MOD_NOREPEAT) as isize | ((VK_SPACE as isize) << 16)), 0);
         pump_until(|| IsWindowVisible(hwnd) == 0, "close");
@@ -117,4 +122,36 @@ unsafe fn run_fixture(pinned: &str) {
     UnregisterClassW(class.as_ptr(), instance);
     windows_sys::Win32::Graphics::GdiPlus::GdiplusShutdown(token);
     // The child process exits immediately; Windows closes its private desktop handle.
+}
+
+
+unsafe fn capture_calculator(hwnd: HWND, out: PathBuf) {
+    assert!(st(|s| s.text == "2+2".encode_utf16().collect::<Vec<_>>() && s.results.len() == 1));
+    let size = st(|s| (s.viewport.width, s.th.round() as i32));
+    SetWindowPos(hwnd, null_mut(), 0, 0, size.0, size.1, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    InvalidateRect(hwnd, null(), 0);
+    UpdateWindow(hwnd);
+    let window_dc = GetDC(hwnd);
+    let dc = CreateCompatibleDC(window_dc);
+    let mut bi: BITMAPINFO = zeroed();
+    bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    bi.bmiHeader.biWidth = size.0;
+    bi.bmiHeader.biHeight = -size.1;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    let mut bits = null_mut();
+    let bmp = CreateDIBSection(window_dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    assert!(!bmp.is_null() && !bits.is_null());
+    let old = SelectObject(dc, bmp);
+    assert_ne!(BitBlt(dc, 0, 0, size.0, size.1, window_dc, 0, 0, SRCCOPY), 0);
+    GdiFlush();
+    assert_eq!(GetPixel(dc, size.0 / 2, 7), rgb(c_bg()), "unpainted private window");
+    let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), (size.0 * size.1 * 4) as usize);
+    let mut b = Vec::with_capacity(54 + pixels.len());
+    b.extend(b"BM"); b.extend(((54 + pixels.len()) as u32).to_le_bytes());
+    b.extend(0u32.to_le_bytes()); b.extend(54u32.to_le_bytes()); b.extend(40u32.to_le_bytes());
+    b.extend(size.0.to_le_bytes()); b.extend((-size.1).to_le_bytes());
+    b.extend(1u16.to_le_bytes()); b.extend(32u16.to_le_bytes()); b.resize(54, 0); b.extend_from_slice(pixels);
+    fs::write(out, b).unwrap();
+    SelectObject(dc, old); DeleteObject(bmp); DeleteDC(dc); ReleaseDC(hwnd, window_dc);
 }
