@@ -70,7 +70,7 @@ pub(super) fn open_path(h: HWND, p: PathBuf) {
             unsafe { PostMessageW(hw as HWND, WM_NET, Box::into_raw(Box::new((p, ok))) as usize, 0) };
         });
     } else if this_pc(&p) || is_bin(&p) || sh::is_portable(&p) || zipx::split_zip(&p).is_some() || p.is_dir() || !run_address_cmd(h, &p.to_string_lossy(), &cur_dir()) {
-        load(h, p);
+        folder_open::open(h, p);
     }
 }
 

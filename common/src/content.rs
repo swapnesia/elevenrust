@@ -57,16 +57,29 @@ static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
 
 /// Saves what was learned and frees the memory (the search card closed). In a thread: the file is large.
 pub fn release() {
-    std::thread::spawn(|| {
-        let mut c = CACHE.lock().unwrap();
-        c.save();
-        *c = Cache::default();
-    });
+    std::thread::spawn(release_on_worker);
+}
+
+/// Called by the GUI's existing content lane, after its previous scan has stopped.
+pub fn release_on_worker() {
+    let mut c = CACHE.lock().unwrap();
+    c.save();
+    *c = Cache::default();
 }
 
 /// Up to 100 files holding the phrase, recently changed files first (the list only grows while it runs). None: there is no service to list files (or it is too old).
 /// `alive` turning false (the user typed on) stops the reading; `found` gets the hits so far after each new one.
 pub fn search(query: &Query, alive: impl Fn() -> bool + Sync, found: impl Fn(&[String]) + Sync) -> Option<Vec<String>> {
+    search_with(query, &alive, found, search::ask)
+}
+
+/// Same content matching and cache; only the interactive listing request is cancellable.
+pub fn search_interactive(query: &Query, alive: impl Fn() -> bool + Sync, found: impl Fn(&[String]) + Sync) -> Option<Vec<String>> {
+    search_with(query, &alive, found, |drive, q| search::interactive::ask(drive, q, &alive))
+}
+
+fn search_with(query: &Query, alive: impl Fn() -> bool + Sync, found: impl Fn(&[String]) + Sync,
+    ask: impl FnOnce(char, &str) -> Option<std::io::Result<String>>) -> Option<Vec<String>> {
     let folder = query.folder.clone().or_else(|| std::env::var("USERPROFILE").ok())?;
     let drive = folder.chars().next()?.to_ascii_uppercase();
     let mut rules = search::excludes();
@@ -77,7 +90,7 @@ pub fn search(query: &Query, alive: impl Fn() -> bool + Sync, found: impl Fn(&[S
         return Some(vec![]);
     }
     let head = format!("{LIST}{folder}{LIST}{}", query.exts);
-    let reply = search::ask(drive, &search::request(&head, &mine))?.ok()?;
+    let reply = ask(drive, &search::request(&head, &mine))?.ok()?;
     let mut lines = reply.lines();
     if lines.next() != Some("\u{2}ok") {
         return None;

@@ -1,7 +1,7 @@
-//! The notifications under the calendar (#126): Windows keeps them, UserNotificationListener reads and dismisses them.
+//! The notifications under the calendar (#126): Windows owns them. Consent enables a read-only projection of selected application senders.
 //! The calls wait, so they run in a thread; the flyout paints the last answer.
 use std::sync::{
-    Mutex,
+    Mutex, OnceLock,
     atomic::{AtomicBool, Ordering::Relaxed},
 };
 use windows::UI::Notifications::{KnownNotificationBindings, Management::UserNotificationListener, Management::UserNotificationListenerAccessStatus as Status, NotificationKinds, UserNotification};
@@ -45,26 +45,29 @@ pub unsafe fn bell(dc: super::HDC, rect: super::RECT, size: i32, ink: u32) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access { Checking, Ask, Denied, Unavailable, Allowed }
 
-pub struct Snapshot { pub access: Access, pub entries: Vec<Note> }
+pub struct Snapshot { pub access: Access, pub entries: Vec<Note>, hidden: Vec<(u32, i64)> }
 impl Snapshot {
-    fn empty(access: Access) -> Self { Self { access, entries: Vec::new() } }
+    fn empty(access: Access) -> Self { Self { access, entries: Vec::new(), hidden: Vec::new() } }
 }
-pub static LIST: Mutex<Snapshot> = Mutex::new(Snapshot { access: Access::Checking, entries: Vec::new() });
+pub static LIST: Mutex<Snapshot> = Mutex::new(Snapshot { access: Access::Checking, entries: Vec::new(), hidden: Vec::new() });
 static BUSY: AtomicBool = AtomicBool::new(false);
 static REQUESTING: AtomicBool = AtomicBool::new(false);
 static SERIAL: Mutex<()> = Mutex::new(());
 
 /// A desktop EXE without package identity cannot declare userNotificationListener.
 fn has_package() -> bool {
-    let mut len = 0;
-    unsafe { windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName(&mut len, std::ptr::null_mut())
-        == windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER }
+    static PACKAGED: OnceLock<bool> = OnceLock::new();
+    *PACKAGED.get_or_init(|| {
+        let mut len = 0;
+        unsafe { windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName(&mut len, std::ptr::null_mut())
+            == windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER }
+    })
 }
 
 fn access_for(status: Status, packaged: bool) -> Access {
+    if !packaged { return Access::Unavailable }
     match status {
         Status::Allowed => Access::Allowed,
-        _ if !packaged => Access::Unavailable,
         Status::Denied => Access::Denied,
         Status::Unspecified => Access::Ask,
         _ => Access::Unavailable,
@@ -76,27 +79,35 @@ fn one_line(parts: &[String]) -> String {
     parts.iter().flat_map(|p| p.split_whitespace()).collect::<Vec<_>>().join(" ")
 }
 
-fn note(n: &UserNotification) -> windows::core::Result<Note> {
+fn note(n: &UserNotification) -> windows::core::Result<Option<Note>> {
+    let info = n.AppInfo()?;
+    let sender = info.AppUserModelId()?.to_string();
+    // Windows owns unrecognized and security senders. Do not access their text.
+    if !app_sender(&sender) { return Ok(None) }
     // Legacy/textless toasts still have an ID and source. Do not silently drop them from history.
     let texts = n.Notification().and_then(|notification| notification.Visual()).and_then(|visual| {
         visual.GetBinding(&KnownNotificationBindings::ToastGeneric()?).or_else(|_| visual.Bindings()?.GetAt(0))
     }).and_then(|binding| binding.GetTextElements());
     let parts: Vec<String> = texts.into_iter().flatten().filter_map(|t| t.Text().ok().map(|s| s.to_string())).collect();
-    let info = n.AppInfo().ok();
-    let app = info.as_ref().and_then(|a| a.DisplayInfo().ok()).and_then(|d| d.DisplayName().ok()).map(|s| s.to_string()).unwrap_or_default();
-    let sender = info.and_then(|a| a.AppUserModelId().ok()).map(|s| s.to_string()).unwrap_or_default();
+    let app = info.DisplayInfo().and_then(|d| d.DisplayName()).map(|s| s.to_string()).unwrap_or_default();
     let app = if app.trim().is_empty() { sender.clone() } else { app };
-    Ok(Note { id: n.Id()?, app, text: one_line(&parts), sender, created: n.CreationTime().map_or(0, |t| t.UniversalTime) })
+    Ok(Some(Note { id: n.Id()?, app, text: one_line(&parts), sender, created: n.CreationTime().map_or(0, |t| t.UniversalTime) }))
 }
 
 // Windows keeps ownership of system and security messages. No sender is inferred from display text.
 fn app_sender(id: &str) -> bool {
-    let id = id.trim().to_ascii_lowercase();
-    if id == "elevenrust.notify" || id == "winrust.notify" { return true }
-    !id.is_empty() && !id.contains(['\u{0}', '\\', '/']) &&
-        !["windows.", "microsoft.windows.", "microsoft.windowsdefender", "microsoft.sechealthui",
-          "microsoft.security", "microsoft.defender", "microsoft.immersivecontrolpanel",
-          "microsoftwindows.client.", "elevenrust", "winrust"].iter().any(|prefix| id.starts_with(prefix))
+    // Exact IDs only; a display name or a vendor prefix must never make a warning
+    // look like an ordinary chat message. Unsupported IDs retain native delivery.
+    const APPS: &[&str] = &[
+        "ElevenRust.notify", "WinRust.notify", "TelegramDesktop", "Chrome", "MSEdge",
+        "com.squirrel.Discord.Discord", "MSTeams_8wekyb3d8bbwe!MSTeams",
+        "Microsoft.Outlook", "Microsoft.Office.OUTLOOK.EXE.15",
+        "Microsoft.OutlookForWindows_8wekyb3d8bbwe!Microsoft.OutlookforWindows",
+        "OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0!ChatGPT", "OpenAI.Codex_2p2nqsd0c76g0!App",
+        "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
+        "TelegramMessengerLLP.TelegramDesktop_t4vj0pshhgkwm!TelegramDesktop",
+    ];
+    APPS.iter().any(|known| id.eq_ignore_ascii_case(known))
 }
 
 fn banners_enabled(id: &str) -> bool {
@@ -106,16 +117,16 @@ fn banners_enabled(id: &str) -> bool {
 }
 
 fn read() -> windows::core::Result<Snapshot> {
+    if !has_package() { return Ok(Snapshot::empty(Access::Unavailable)) }
     let l = UserNotificationListener::Current()?;
-    let status = l.GetAccessStatus()?;
-    let access = access_for(status, status != Status::Allowed && has_package());
+    let access = access_for(l.GetAccessStatus()?, true);
     if access != Access::Allowed {
         return Ok(Snapshot::empty(access));
     }
     let all = l.GetNotificationsAsync(NotificationKinds::Toast)?.join()?;
-    let mut v: Vec<Note> = all.into_iter().filter_map(|n| note(&n).ok()).collect();
+    let mut v: Vec<Note> = all.into_iter().filter_map(|n| note(&n).ok().flatten()).collect();
     newest_first(&mut v); // enumeration order is not an arrival guarantee
-    Ok(Snapshot { access: Access::Allowed, entries: v })
+    Ok(Snapshot { access: Access::Allowed, entries: v, hidden: Vec::new() })
 }
 
 fn newest_first(v: &mut [Note]) {
@@ -123,6 +134,19 @@ fn newest_first(v: &mut [Note]) {
 }
 
 fn fetch() -> Snapshot { read().unwrap_or_else(|_| Snapshot::empty(Access::Unavailable)) }
+
+// Dismissing a local copy must not remove the original or break a Windows toast's actions.
+fn merge_snapshot(old: &mut Snapshot, mut new: Snapshot) {
+    if new.access == Access::Allowed && !old.hidden.is_empty() {
+        let active: std::collections::HashSet<_> = new.entries.iter().map(|n| (n.id, n.created)).collect();
+        old.hidden.retain(|key| active.contains(key));
+        new.hidden = std::mem::take(&mut old.hidden);
+        let hidden: std::collections::HashSet<_> = new.hidden.iter().copied().collect();
+        new.entries.retain(|n| !hidden.contains(&(n.id, n.created)));
+    }
+    *old = new;
+}
+fn publish(new: Snapshot) { merge_snapshot(&mut LIST.lock().unwrap(), new); }
 
 /// Only invoked by an explicit click on the flyout's UI thread. Never block it on the OS dialog.
 pub fn request() {
@@ -132,7 +156,7 @@ pub fn request() {
         let _com = Apartment::new();
         let requested = op.and_then(|op| op.join());
         let _guard = SERIAL.lock().unwrap();
-        *LIST.lock().unwrap() = if requested.is_ok() { fetch() } else { Snapshot::empty(Access::Unavailable) };
+        publish(if requested.is_ok() { fetch() } else { Snapshot::empty(Access::Unavailable) });
         REQUESTING.store(false, Relaxed);
     });
 }
@@ -148,37 +172,45 @@ impl Drop for Apartment {
     fn drop(&mut self) { if self.0 { unsafe { windows::Win32::System::Com::CoUninitialize(); } } }
 }
 
-/// Runs `f` on the listener (if given), then reads the list again. One thread at a time.
-fn run(f: Option<Box<dyn FnOnce(&UserNotificationListener) + Send>>) {
-    if f.is_none() && (REQUESTING.load(Relaxed) || BUSY.swap(true, Relaxed)) {
+/// Refresh only on request; a plain EXE has no listener identity and needs no worker.
+pub fn refresh() {
+    if !has_package() {
+        LIST.lock().unwrap().access = Access::Unavailable;
         return;
     }
-    std::thread::spawn(move || {
+    if REQUESTING.load(Relaxed) || BUSY.swap(true, Relaxed) { return }
+    std::thread::spawn(|| {
         let _com = Apartment::new();
-        let refresh_only = f.is_none();
         let _serial = SERIAL.lock().unwrap();
-        if let (Some(f), Ok(l)) = (f, UserNotificationListener::Current()) {
-            if l.GetAccessStatus().ok() == Some(Status::Allowed) { f(&l); }
-        }
         let snapshot = fetch();
         if snapshot.access != Access::Allowed { forget(); }
-        *LIST.lock().unwrap() = snapshot;
-        if refresh_only { BUSY.store(false, Relaxed); }
+        publish(snapshot);
+        BUSY.store(false, Relaxed);
     });
 }
 
-pub fn refresh() {
-    run(None);
-}
-
-/// Notifications that came since the last look, for the bar's pop-up.
-pub static FRESH: Mutex<Vec<Note>> = Mutex::new(Vec::new());
+#[path = "notif_queue.rs"]
+mod queue;
 type Seen = Option<std::collections::HashSet<(u32, i64)>>;
 static SEEN: Mutex<Seen> = Mutex::new(None);
+static PENDING: Mutex<queue::Pending<Note>> = Mutex::new(queue::Pending::new());
+static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub fn forget() {
-    *SEEN.lock().unwrap() = None;
-    FRESH.lock().unwrap().clear();
+    let mut seen = SEEN.lock().unwrap();
+    EPOCH.fetch_add(1, Relaxed);
+    *seen = None;
+    PENDING.lock().unwrap().clear();
+}
+
+pub fn dispatch(bar: super::HWND) {
+    let note = PENDING.lock().unwrap().next(std::time::Instant::now());
+    if let Some(note) = note {
+        if LIST.lock().unwrap().hidden.contains(&(note.id, note.created)) { return }
+        if !unsafe { super::owned_toast::deliver(bar, &note) } {
+            PENDING.lock().unwrap().clear();
+        }
+    }
 }
 
 /// What is new in `now`; the first look only remembers.
@@ -187,28 +219,45 @@ fn fresh(seen: &mut Seen, now: &[Note]) -> Vec<Note> {
     old.map(|o| now.iter().filter(|n| !o.contains(&(n.id, n.created))).cloned().collect()).unwrap_or_default()
 }
 
-/// Polling also works in the unpackaged desktop shell. Recheck focus on the UI thread before display.
+/// The native permission belongs to the package. Do not create a worker on every idle tick in the portable build.
 pub fn poll() {
-    if BUSY.swap(true, Relaxed) {
+    if !has_package() {
+        LIST.lock().unwrap().access = Access::Unavailable;
         return;
     }
-    std::thread::spawn(|| {
+    let epoch = EPOCH.load(Relaxed);
+    if REQUESTING.load(Relaxed) || BUSY.swap(true, Relaxed) {
+        return;
+    }
+    std::thread::spawn(move || {
         let _com = Apartment::new();
         let _serial = SERIAL.lock().unwrap();
         let snapshot = fetch();
         if snapshot.access == Access::Allowed {
-            let arrivals = fresh(&mut SEEN.lock().unwrap(), &snapshot.entries);
-            let new: Vec<_> = arrivals.into_iter().filter(|n| !n.app.trim().is_empty() && banners_enabled(&n.sender)).take(ROWS).collect();
-            if !new.is_empty() {
-                let mut fresh = FRESH.lock().unwrap();
-                *fresh = new;
-                let bar = super::BAR.load(Relaxed) as windows_sys::Win32::Foundation::HWND;
-                if bar.is_null() || unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(bar, super::TOAST, 0, 0) } == 0 {
-                    fresh.clear(); // do not replay stale items on a later successful post
+            let arrivals = {
+                let mut seen = SEEN.lock().unwrap();
+                (epoch == EPOCH.load(Relaxed)).then(|| fresh(&mut seen, &snapshot.entries))
+            };
+            if let Some(arrivals) = arrivals {
+                let current: std::collections::HashSet<_> = snapshot.entries.iter().map(|n| (n.id, n.created)).collect();
+                // Per-app preference reads may block. Never hold the UI queue lock across them.
+                let eligible: Vec<_> = arrivals.into_iter().rev()
+                    .filter(|n| !n.app.trim().is_empty() && banners_enabled(&n.sender)).collect();
+                let mut pending = PENDING.lock().unwrap();
+                if epoch == EPOCH.load(Relaxed) {
+                    pending.retain(|n| current.contains(&(n.id, n.created)));
+                    let now = std::time::Instant::now();
+                    for n in eligible { pending.push(now, n); }
+                    if !pending.is_empty() {
+                        let bar = super::BAR.load(Relaxed) as windows_sys::Win32::Foundation::HWND;
+                        if bar.is_null() || unsafe { windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(bar, super::TOAST, 0, 0) } == 0 {
+                            pending.clear();
+                        }
+                    }
                 }
             }
         } else { forget(); }
-        *LIST.lock().unwrap() = snapshot;
+        publish(snapshot);
         BUSY.store(false, Relaxed);
     });
 }
@@ -231,7 +280,10 @@ pub fn accepts_banner(bar: super::HWND) -> bool {
 
 pub(super) fn example() -> Note {
     Note { id: 0, created: 0, sender: "ElevenRust.notify".into(), app: "ElevenRust".into(),
-        text: winrust_common::t!("Проверка доставки уведомлений.", "Testing notification delivery.").into() }
+        text: winrust_common::t!("Так выглядит баннер в выбранной теме.", "This is how a banner looks in your theme.",
+            ja: "現在のテーマでのバナーの表示例です。", pt: "Assim fica um banner no seu tema.", zh: "这是当前主题下的横幅。",
+            es: "Así se ve un banner con tu tema.", de: "So sieht ein Banner mit deinem Design aus.", fr: "Voici une bannière dans votre thème.",
+            tr: "Bir bildirim seçili temada böyle görünür.", tw: "這是目前佈景主題下的橫幅。", ko: "현재 테마의 배너 예시입니다.").into() }
 }
 
 /// The row has room for one line: the whole text in a box (#339).
@@ -248,18 +300,16 @@ pub fn open(id: u32) {
 }
 
 pub fn dismiss(id: u32) {
-    LIST.lock().unwrap().entries.retain(|n| n.id != id);
-    run(Some(Box::new(move |l| _ = l.RemoveNotification(id))));
+    let mut list = LIST.lock().unwrap();
+    if let Some(index) = list.entries.iter().position(|n| n.id == id) {
+        let n = list.entries.remove(index);
+        list.hidden.push((n.id, n.created));
+    }
 }
 
 pub fn clear() {
-    let ids: Vec<u32> = LIST.lock().unwrap().entries.drain(..).map(|n| n.id).collect();
-    run(Some(Box::new(move |l| {
-        // Remove only what the user just saw: arrivals after their click should not be cleared.
-        for id in ids {
-            let _ = l.RemoveNotification(id);
-        }
-    })));
+    let mut list = LIST.lock().unwrap();
+    for n in std::mem::take(&mut list.entries) { list.hidden.push((n.id, n.created)); }
 }
 
 #[cfg(test)]
@@ -311,7 +361,7 @@ mod tests {
         assert_eq!(access_for(Status::Unspecified, true), Access::Ask);
         assert_eq!(access_for(Status::Denied, true), Access::Denied);
         assert_eq!(access_for(Status::Allowed, true), Access::Allowed);
-        assert_eq!(access_for(Status::Allowed, false), Access::Allowed);
+        assert_eq!(access_for(Status::Allowed, false), Access::Unavailable);
     }
     #[test]
     fn only_what_came_since_the_last_look_is_fresh() {
@@ -324,8 +374,27 @@ mod tests {
     }
 
     #[test]
+    fn dismissed_copies_hide_only_that_identity_lifetime_and_never_touch_windows() {
+        use super::{merge_snapshot, Access, Note, Snapshot};
+        let snapshot = |created| Snapshot { access: Access::Allowed, entries: vec![Note {
+            id: 7, created, app: "Chat".into(), text: "Synthetic".into(), sender: "Chrome".into()
+        }], hidden: vec![] };
+        let mut old = snapshot(1);
+        old.hidden.push((7, 1));
+        merge_snapshot(&mut old, snapshot(1));
+        assert!(old.entries.is_empty());
+        merge_snapshot(&mut old, snapshot(2));
+        assert_eq!(old.entries.len(), 1);
+        assert!(old.hidden.is_empty());
+        merge_snapshot(&mut old, Snapshot::empty(Access::Denied));
+        assert!(old.hidden.is_empty());
+        assert!(old.entries.is_empty());
+    }
+
+    #[test]
     fn regular_application_toasts_can_reach_the_shell() {
-        for id in ["TelegramDesktop", "Chrome", "MSTeams_8wekyb3d8bbwe!MSTeams", "Microsoft.Outlook"] {
+        for id in ["TelegramDesktop", "Chrome", "MSTeams_8wekyb3d8bbwe!MSTeams", "Microsoft.Outlook",
+                   "OpenAI.Codex_2p2nqsd0c76g0!App", "com.squirrel.Discord.Discord"] {
             assert!(super::app_sender(id), "{id}");
         }
     }
@@ -369,7 +438,7 @@ mod tests {
     }
     #[test]
     fn unknown_system_and_security_senders_stay_out_of_banners() {
-        for id in ["", "ElevenRust", "Windows.SystemToast.SecurityAndMaintenance", "ElevenRust.notify.other", "Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI", "Microsoft.Windows.ShellExperienceHost", "  "] {
+        for id in ["", "ElevenRust", "Windows.SystemToast.SecurityAndMaintenance", "ElevenRust.notify.other", "Random.Product", "ChatGPT", "OpenAI.Codex_2p2nqsd0c76g0!Security", "com.squirrel.Discord.Discord.backup", "Chrome\\anything", "Microsoft.SecHealthUI_8wekyb3d8bbwe!SecHealthUI", "Microsoft.Windows.ShellExperienceHost", "  "] {
             assert!(!super::app_sender(id));
         }
         assert!(super::app_sender("ElevenRust.notify"));

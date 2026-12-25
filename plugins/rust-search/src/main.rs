@@ -132,6 +132,44 @@ impl Index {
         })
     }
 
+    /// Count all hits, but for an early page keep at most 2k candidates per partition.
+    /// The record number is the unique final tie-breaker, so discarding worse keys is exact.
+    fn par_smallest<T: Ord + Send>(&self, k: usize, f: impl Fn(u32, &str) -> Option<T> + Sync) -> (Vec<T>, usize) {
+        fn trim<T: Ord>(buf: &mut Vec<T>, k: usize) {
+            if buf.len() > k {
+                buf.select_nth_unstable(k);
+                buf.truncate(k);
+            }
+        }
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+        let chunk = self.ents.len().div_ceil(threads).max(1);
+        std::thread::scope(|s| {
+            let jobs: Vec<_> = self.ents.chunks(chunk).enumerate().map(|(ci, c)| {
+                let f = &f;
+                s.spawn(move || {
+                    let (mut kept, mut total) = (Vec::new(), 0);
+                    for (i, e) in c.iter().enumerate().filter(|(_, e)| e.len > 0) {
+                        if let Some(hit) = f((ci * chunk + i) as u32, self.name(e)) {
+                            total += 1;
+                            kept.push(hit);
+                            if kept.len() == 2 * k { trim(&mut kept, k); }
+                        }
+                    }
+                    trim(&mut kept, k);
+                    (kept, total)
+                })
+            }).collect();
+            let (mut kept, mut total) = (Vec::new(), 0);
+            for job in jobs {
+                let (mut part, count) = job.join().unwrap();
+                total += count;
+                kept.append(&mut part);
+                trim(&mut kept, k);
+            }
+            (kept, total)
+        })
+    }
+
     fn compact(&mut self) {
         let mut arena = Vec::with_capacity(self.arena.len() - self.garbage);
         for e in self.ents.iter_mut().filter(|e| e.len > 0) {
@@ -160,31 +198,48 @@ impl Index {
         w.write_all(&self.arena)
     }
 
-    /// Inverse of write_to. None for anything that is not a fully consistent snapshot: the arena is read
-    /// back through `from_utf8_unchecked`, so every live name is re-validated here.
+    #[cfg(test)]
     fn read_from(b: &[u8]) -> Option<(Index, u64, i64)> {
-        const HEADER: usize = 8 + 5 * 8;
-        if b.len() < HEADER || &b[..8] != MAGIC {
-            return None;
-        }
-        let num = |i: usize| u64::from_le_bytes(b[8 + i * 8..16 + i * 8].try_into().unwrap());
-        let (jid, usn, n_ents, arena_len, live) = (num(0), num(1) as i64, num(2) as usize, num(3) as usize, num(4) as usize);
-        if n_ents > MAX_REC || b.len() != HEADER + n_ents * 12 + arena_len {
-            return None;
-        }
-        let arena = b[HEADER + n_ents * 12..].to_vec();
-        let (mut ents, mut seen, mut used) = (Vec::with_capacity(n_ents), 0usize, 0usize);
-        for c in b[HEADER..HEADER + n_ents * 12].as_chunks::<12>().0 {
-            let e = Ent { parent: u32::from_le_bytes(c[0..4].try_into().unwrap()), off: u32::from_le_bytes(c[4..8].try_into().unwrap()), len: u16::from_le_bytes(c[8..10].try_into().unwrap()) };
-            if e.len > 0 {
-                let name = arena.get(e.off as usize..e.off as usize + e.len as usize)?;
-                std::str::from_utf8(name).ok()?;
-                seen += 1;
-                used += e.len as usize;
+        Self::read_snapshot(b, b.len() as u64, |_, _| true)
+    }
+
+    /// Decode directly into the live slot table and arena. Holding the entire snapshot file
+    /// as a third allocation used to almost double memory use while restoring a large index.
+    fn read_snapshot(mut reader: impl Read, file_len: u64, accept: impl FnOnce(u64, i64) -> bool) -> Option<(Index, u64, i64)> {
+        let mut header = [0u8; 48];
+        reader.read_exact(&mut header).ok()?;
+        if &header[..8] != MAGIC { return None; }
+        let num = |i: usize| u64::from_le_bytes(header[8 + i * 8..16 + i * 8].try_into().unwrap());
+        let (jid, usn, slots, bytes, live) = (num(0), num(1) as i64, num(2), num(3), num(4));
+        if !accept(jid, usn) || slots > MAX_REC as u64 || live > slots
+            || slots.checked_mul(12)?.checked_add(48)?.checked_add(bytes)? != file_len { return None; }
+        let (slots, bytes) = (usize::try_from(slots).ok()?, usize::try_from(bytes).ok()?);
+        let mut ents = Vec::new();
+        ents.try_reserve_exact(slots).ok()?;
+        let mut block = [0u8; 12 * 1024];
+        while ents.len() < slots {
+            let count = (slots - ents.len()).min(1024);
+            let records = &mut block[..count * 12];
+            reader.read_exact(records).ok()?;
+            for c in records.as_chunks::<12>().0 {
+                ents.push(Ent { parent: u32::from_le_bytes(c[..4].try_into().unwrap()), off: u32::from_le_bytes(c[4..8].try_into().unwrap()),
+                    len: u16::from_le_bytes(c[8..10].try_into().unwrap()) });
             }
-            ents.push(e);
         }
-        (seen == live).then(|| (Index { ents, arena, live, garbage: arena_len.saturating_sub(used) }, jid, usn))
+        let mut arena = Vec::new();
+        arena.try_reserve_exact(bytes).ok()?;
+        arena.resize(bytes, 0);
+        reader.read_exact(&mut arena).ok()?;
+        // Reject a file that grew or shrank since its length was sampled.
+        if reader.read(&mut [0u8; 1]).ok()? != 0 { return None; }
+        let (mut seen, mut used) = (0usize, 0usize);
+        for e in ents.iter().filter(|e| e.len > 0) {
+            let off = e.off as usize;
+            std::str::from_utf8(arena.get(off..off.checked_add(e.len as usize)?)?).ok()?;
+            seen += 1;
+            used = used.checked_add(e.len as usize)?;
+        }
+        (seen as u64 == live).then(|| (Index { ents, arena, live: seen, garbage: bytes.saturating_sub(used) }, jid, usn))
     }
 
     /// Drop the slack left by growth; call once after the initial scan.
@@ -380,8 +435,12 @@ fn index_path(drive: char) -> Option<PathBuf> {
 
 /// The saved index and the journal position to resume from, if it still fits this volume's journal.
 fn load_saved(drive: char, j: &USN_JOURNAL_DATA_V0) -> Option<(Index, i64)> {
-    let (idx, jid, usn) = Index::read_from(&fs::read(index_path(drive)?).ok()?)?;
-    (jid == j.UsnJournalID && usn >= j.FirstUsn && usn <= j.NextUsn).then_some((idx, usn))
+    let file = File::open(index_path(drive)?).ok()?;
+    let bytes = file.metadata().ok()?.len();
+    let (idx, _, usn) = Index::read_snapshot(file, bytes, |jid, usn| {
+        jid == j.UsnJournalID && usn >= j.FirstUsn && usn <= j.NextUsn
+    })?;
+    Some((idx, usn))
 }
 
 /// Only the periodic writer calls this. Consume the dirty flag while the journal position and
@@ -494,21 +553,30 @@ fn query(idx: &Index, drive: char, terms: &[String], rules: &[Exclude]) -> (Vec<
 /// gives disjoint pages even when the parallel scan returns the same candidates in a different order.
 fn query_page(idx: &Index, drive: char, terms: &[String], rules: &[Exclude], offset: usize) -> (Vec<String>, usize) {
     // Launchable entries are candidates first so a name-length cut cannot drop them behind data files or folders.
-    let mut hits: Vec<(u8, u8, usize, u32)> = idx.par_filter_map(|rec, n| {
+    let candidate = |rec, n: &str| {
         if !terms.iter().all(|t| term_matches(n, t)) || (!rules.is_empty() && excluded(idx, drive, rec, rules)) {
             return None;
         }
-        let n = n.to_lowercase(); // only for the few hits
-        let stem = strip_app_ext(&n);
-        let rank = if stem == terms[0] || n == terms[0] { 0 } else if n.starts_with(&terms[0]) { 1 } else { 2 };
-        Some((!is_launchable_ext(&n) as u8, rank, stem.len(), rec))
-    });
-    let total = hits.len();
-    if offset >= total { return (Vec::new(), total); }
-    // Preserve the original first 1,000 candidates and their ordering. Deep pages need only
-    // one more partition, never the full paths of all earlier matches.
+        // ASCII lowercasing cannot change byte length. Avoid an allocation for each common one-letter hit.
+        let lower;
+        let n = if n.is_ascii() { n } else { lower = n.to_lowercase(); &lower };
+        let stem = strip_app_ext(n);
+        let first = terms[0].as_str();
+        let rank = if stem.eq_ignore_ascii_case(first) || n.eq_ignore_ascii_case(first) { 0 }
+            else if n.get(..first.len()).is_some_and(|p| p.eq_ignore_ascii_case(first)) { 1 } else { 2 };
+        Some((!is_launchable_ext(n) as u8, rank, stem.len(), rec))
+    };
     const CAND: usize = 10 * SHOW;
     let start = offset / CAND * CAND;
+    let (mut hits, total) = if start == 0 {
+        idx.par_smallest(CAND, candidate)
+    } else {
+        // Deep pages use the original selection algorithm; do not allocate offset-sized heaps per core.
+        let hits = idx.par_filter_map(candidate);
+        let total = hits.len();
+        (hits, total)
+    };
+    if offset >= total { return (Vec::new(), total); }
     if start != 0 { hits.select_nth_unstable(start); }
     let block = &mut hits[start..];
     if block.len() > CAND { block.select_nth_unstable(CAND - 1); }
@@ -944,6 +1012,62 @@ mod tests {
         bad_count[8 + 4 * 8] ^= 1; // the `live` counter no longer matches the slots
         assert!(Index::read_from(&bad_count).is_none(), "live count");
         assert!(Index::read_from(&[]).is_none());
+    }
+
+    #[test]
+    fn stale_journal_rejects_snapshot_before_reading_the_slot_table_or_arena() {
+        let mut good = snapshot(&sample());
+        let size = good.len() as u64;
+        let mut cursor = io::Cursor::new(&good);
+        assert!(Index::read_snapshot(&mut cursor, size, |_, _| false).is_none());
+        assert_eq!(cursor.position(), 48);
+        good[32..40].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(Index::read_from(&good).is_none());
+    }
+
+    // Independent pre-optimization ranking oracle, including Unicode lowercasing and the original
+    // block cut. Compare exact strings, ordering and total count, not just the first result.
+    fn exhaustive_page(idx: &Index, terms: &[String], rules: &[Exclude], offset: usize) -> (Vec<String>, usize) {
+        let mut hits = Vec::new();
+        for (rec, e) in idx.ents.iter().enumerate().filter(|(_, e)| e.len > 0) {
+            let name = idx.name(e);
+            if !terms.iter().all(|t| term_matches(name, t)) || excluded(idx, 'C', rec as u32, rules) { continue }
+            let n = name.to_lowercase();
+            let stem = strip_app_ext(&n);
+            let rank = if stem == terms[0] || n == terms[0] { 0 } else if n.starts_with(&terms[0]) { 1 } else { 2 };
+            hits.push((!is_launchable_ext(&n) as u8, rank, stem.len(), rec as u32));
+        }
+        hits.sort_unstable();
+        let k = SHOW * 10;
+        let start = offset / k * k;
+        let mut paths: Vec<_> = hits.iter().skip(start).take(k).map(|&(_, rank, _, rec)| {
+            let p = full_path(idx, 'C', rec);
+            let l = p.to_lowercase();
+            (path_tier(&l), rank, JUNK.iter().any(|j| l.contains(j)), p.len(), p)
+        }).collect();
+        paths.sort_unstable();
+        (paths.into_iter().skip(offset - start).take(SHOW).map(|p| p.4).collect(), hits.len())
+    }
+
+    #[test]
+    fn bounded_ranking_is_exact_for_broad_unicode_excluded_and_deep_queries() {
+        let mut idx = Index::new();
+        idx.insert(2, 0, "fixture");
+        idx.insert(3, 2, "hidden");
+        idx.insert(4, 2, "WinSxS");
+        for i in 20..12_050 {
+            let prefix = ["Alpha", "ALPHA", "\u{130}nput-alpha", "\u{4eac}Alpha", "Alpha-long", "z-ALPHA"][i as usize % 6];
+            let ext = [".lnk", ".EXE", ".txt", ".dat", ".EXE.lnk"][i as usize % 5];
+            idx.insert(i, [2, 3, 4][i as usize % 3], &format!("{prefix}-{}{ext}", i % 117));
+        }
+        for (q, rules) in [("a", vec![]), ("alpha", parse_excludes("hidden")), ("*.lnk", vec![]),
+            ("i\u{307}", vec![]), ("\u{4eac}", vec![]), ("absent", vec![])] {
+            let terms = vec![q.into()];
+            for offset in [0, 100, 900, 1_000, 2_100, 12_800] {
+                assert_eq!(query_page(&idx, 'C', &terms, &rules, offset), exhaustive_page(&idx, &terms, &rules, offset),
+                    "query={q}, offset={offset}");
+            }
+        }
     }
 
     #[test]

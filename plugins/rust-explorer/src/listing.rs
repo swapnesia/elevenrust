@@ -367,17 +367,7 @@ pub(super) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> {
     let mut rows = if desk() && !bin_hidden() { vec![Row { name: BIN.into(), dir: false, size: 0, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }] } else { vec![] };
     for (n, d) in dirs.iter().enumerate() {
         let Ok(rd) = fs::read_dir(d) else { if n == 0 { return None } else { continue } };
-        for e in rd.flatten() {
-            let m = e.metadata().ok();
-            let m = if m.as_ref().is_none_or(|m| m.is_symlink() || (m.file_attributes() & 0x400 != 0)) {
-                fs::metadata(e.path()).ok().or(m)
-            } else {
-                m
-            };
-            if (desk() || !SHOW_HIDDEN.load(Relaxed)) && m.as_ref().is_some_and(|m| m.file_attributes() & 2 != 0) { continue; } // FILE_ATTRIBUTE_HIDDEN
-            let name = if n == 0 { e.file_name().to_string_lossy().into_owned() } else { e.path().to_string_lossy().into_owned() };
-            rows.push(row(name, m.as_ref()));
-        }
+        read_fs_entries(rd, n != 0, desk() || !SHOW_HIDDEN.load(Relaxed), &mut rows, &|| false);
     }
     if !desk() { fill_known_sizes(dir, &mut rows); } // sizes found earlier this session: a tab opened again shows them at once
     sort_rows(&mut rows, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed), grouped);
@@ -391,7 +381,23 @@ pub(super) fn changed_at(dir: &Path) -> Option<std::time::SystemTime> {
     fs::metadata(dir).and_then(|m| m.modified()).ok()
 }
 
-fn rows_differ(shown: &[&Row], fresh: &[Row]) -> bool {
+/// The worker and synchronous/special views must agree on metadata, link targets and hidden entries.
+pub(super) fn read_fs_entries(rd: fs::ReadDir, absolute: bool, hide: bool, rows: &mut Vec<Row>, cancelled: &dyn Fn() -> bool) -> bool {
+    for entry in rd {
+        if cancelled() { return false; }
+        let Ok(e) = entry else { continue };
+        let m = e.metadata().ok();
+        let m = if m.as_ref().is_none_or(|m| m.is_symlink() || (m.file_attributes() & 0x400 != 0)) {
+            fs::metadata(e.path()).ok().or(m)
+        } else { m };
+        if hide && m.as_ref().is_some_and(|m| m.file_attributes() & 2 != 0) { continue; }
+        let name = if absolute { e.path().to_string_lossy().into_owned() } else { e.file_name().to_string_lossy().into_owned() };
+        rows.push(row(name, m.as_ref()));
+    }
+    true
+}
+
+pub(super) fn rows_differ(shown: &[&Row], fresh: &[Row]) -> bool {
     shown.len() != fresh.len()
         || shown.iter().zip(fresh).any(|(a, b)| a.name != b.name || a.dir != b.dir || a.size != b.size || a.time != b.time || a.grp != b.grp)
 }
@@ -462,7 +468,7 @@ pub(super) fn desk_rows_changed() -> bool {
 pub(super) unsafe fn refresh_if_changed(h: HWND) { unsafe {
     // a running copy / move / delete already owns the disks and reloads the list when it posts WM_JOB; polling the
     // folder from the UI thread meanwhile queues metadata calls behind saturated I/O and freezes the window
-    if RENAMING.load(Relaxed) || jobs::busy() { return; }
+    if RENAMING.load(Relaxed) || jobs::busy() || folder_open::poll(h) { return; }
     let (list, dir) = ST.with_borrow(|st| (st.list, st.dir.clone()));
     if ui::searching() || this_pc(&dir) || in_zip() || sh::is_portable(&dir) || dir.to_string_lossy().starts_with(r"\\") { return; }
     let root: PathBuf = dir.components().take(2).collect();
@@ -488,7 +494,7 @@ pub(super) unsafe fn refresh_if_changed(h: HWND) { unsafe {
     }
     // Only enumerate selected items when we actually need to replace the rows.
     let paths = selected().2;
-    load_rows(h, dir, now, fresh);
+    load_rows(h, dir, now, fresh, false);
     let (list, again) = ST.with_borrow(|st| (st.list, selection_indices(&st.dir, &st.rows, &paths)));
     for i in again {
         let mut item: LVITEMW = std::mem::zeroed();
@@ -588,10 +594,11 @@ pub(super) fn load(h: HWND, dir: PathBuf) {
         ui::place_edit(ST.with_borrow(|st| st.tab));
     }
     let Some(rows) = rows_of(&dir) else { return };
-    load_rows(h, dir, seen, rows);
+    folder_open::cancel();
+    load_rows(h, dir, seen, rows, false);
 }
 
-fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTime>, mut rows: Vec<Row>) {
+pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTime>, mut rows: Vec<Row>, completing: bool) {
     let from = cur_dir(); // going up from it selects the folder we were in (#879)
     sync_group_state(); // the icon list's own folds are about to be rebuilt or hidden
     let (same, thumbs, prev_collapsed, old_active) = ST.with_borrow(|st| (st.dir == dir, st.thumbs, st.collapsed, st.list));
@@ -603,7 +610,7 @@ fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTime>, mut row
     SEEN_CHANGE.set(seen);
     if !desk() { before_load(same); }
     ABSORB_POLLS.set(0);
-    if !desk() { unsafe { SetWindowTextW(h, w(&address_text(&dir)).as_ptr()) }; }
+    if !desk() && !completing { unsafe { SetWindowTextW(h, w(&address_text(&dir)).as_ptr()) }; }
     // before the rows change: anything below may repaint the list, and a picture asked for then under the old
     // listing's number was dropped on arrival while its row stayed "asked", blank until Refresh
     reset_thumbs();
@@ -626,8 +633,10 @@ fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTime>, mut row
             ui::layout_children(cr.right, cr.bottom);
         }
     }
-    unsafe { SetWindowTextW(edit, w(&address_text(&dir)).as_ptr()) };
-    shellwin::navigated(&dir);
+    if !completing {
+        unsafe { SetWindowTextW(edit, w(&address_text(&dir)).as_ptr()) };
+        shellwin::navigated(&dir);
+    }
     if !desk() { list_view(list, this_pc(&dir)); unsafe { ui::measure_columns(main_list, same) }; ui::place_edit(tab); }
     tab_text(tab, active, &label(&dir), false);
     ui::nav_dirty(); // the pane highlights where we are

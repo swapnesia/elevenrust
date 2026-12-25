@@ -19,11 +19,13 @@ The updater verifies a project-signed package manifest. That is **not** a Window
 | Component | What you can do |
 | --- | --- |
 | Start, taskbar and Search | Press **Ctrl+Esc** to open ElevenRust Start when its taskbar is running. Find apps, files or commands from Search. **Ctrl+Shift+Esc** stays separate. |
-| File Explorer | Browse folders in tabs, open the Recycle Bin or start a command prompt in the current folder. |
+| File Explorer | Browse folders in tabs, preview a local PDF with **Space**, or ask **Who is using this file?** from its context menu. |
 | Command Prompt | With Accessories installed, enter `cmd` in ElevenRust Search or Run. The ElevenRust entry opens the genuine Windows command interpreter in your configured console host; scripts and explicit `cmd.exe` still work normally. |
 | Calculator | Start with the standard keypad, or switch to scientific, programmer or unit conversion mode. Recall a previous result from history; it sits below the keypad in a narrow window and beside it in a wide one. |
 | Event Viewer | Filter Windows events, find a source or event ID, then select a row to read its message or inspect its XML. In narrow windows the details move below the event list. |
 | Other tools | Inspect processes in Task Manager, see which folders use the most space with Disk Analysis, or open pictures in Photo Viewer. |
+| Launch profiles | Right-click a group of Start pins to open eligible apps not already running. [Supported apps and how to set up a group](docs/launch-profiles.md). |
+| Notifications | Open the notification center to preview the ElevenRust banner. [Windows permission and delivery limits](docs/notification-delivery.md). |
 
 ## Make it yours
 

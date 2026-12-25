@@ -2,6 +2,9 @@
 //! (split out of main.rs; shares its items through `super::*`).
 
 use super::*;
+#[path = "file_users.rs"]
+mod file_users;
+const MENU_FILE_USERS: u32 = 0x901C;
 
 /// The toolbar's New menu. `at`: the screen point under the button (None: at the pointer).
 pub(super) fn new_menu(h: HWND, at: Option<POINT>) {
@@ -208,6 +211,7 @@ pub(super) fn quick_menu(h: HWND, paths: &[PathBuf], extra: &[(u32, &str)], at: 
         reuse(MENU_PIN, "\u{E718}");
         menu::sep(m);
         reuse(MENU_CALC_SIZE, "\u{E9D9}");
+        reuse(MENU_FILE_USERS, "\u{E72E}");
         add(MENU_PROPERTIES, "\u{E946}", properties_label());
         add(MENU_MORE, "\u{E712}", more_label());
         (menu::track_at(h, m, at) as u32, share_entries)
@@ -239,6 +243,7 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
     if paths.len() == 1 { extra.push((MENU_RENAME, t!("Переименовать", "Rename", ja: "名前の変更", pt: "Renomear", zh: "重命名", es: "Cambiar nombre", de: "Umbenennen", fr: "Renommer", tr: "Yeniden adlandır", tw: "重新命名", ko: "이름 바꾸기"))); }
     // the shell's "Set as desktop background" needs Explorer's own verb handler (#571)
     if let [p] = paths { if is_wallpaper_image(p) { extra.push((MENU_WALLPAPER, t!("Сделать фоновым изображением рабочего стола", "Set as desktop background", ja: "デスクトップの背景に設定", pt: "Definir como plano de fundo da área de trabalho", zh: "设置为桌面背景", es: "Establecer como fondo de escritorio", de: "Als Desktophintergrund festlegen", fr: "Choisir comme arrière-plan du Bureau", tr: "Masaüstü arka planı olarak ayarla", tw: "設定為桌面背景"))); } }
+    if matches!(paths, [p] if file_users::local_name(p) && p.is_file()) { extra.push((MENU_FILE_USERS, file_users::label())); }
     let pin = match paths { [path] => ui::pin_action(path), _ => None };
     if let Some(action) = pin { extra.push((MENU_PIN, action.label())); }
     if can_calc_folder_sizes(dir) && ST.with_borrow(|st| !folder_names_for(dir, &st.rows, paths).is_empty()) {
@@ -273,6 +278,7 @@ pub(super) fn item_menu(h: HWND, dir: &Path, paths: &[PathBuf], at: Option<POINT
         Ok(sh::MenuChoice::Custom(MENU_OPEN_WITH)) => openwith::open_with(h, &paths[0]),
         Ok(sh::MenuChoice::Custom(id @ (MENU_CUT | MENU_COPY))) => if let Err(e) = sh::clip_set(h, paths, id == MENU_CUT) { warn(h, &e.message()) },
         Ok(sh::MenuChoice::Custom(MENU_COPY_PATH)) => if let Err(e) = sh::clip_text(h, &path_text(paths)) { warn(h, &e.message()) },
+        Ok(sh::MenuChoice::Custom(MENU_FILE_USERS)) => if let [p] = paths { file_users::show(h, p.clone()); },
         Ok(sh::MenuChoice::Custom(MENU_DELETE)) | Ok(sh::MenuChoice::Delete) => {
             delete_in_background(h, paths);
         }

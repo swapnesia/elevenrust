@@ -9,6 +9,10 @@ use windows_sys::Win32::{
     UI::{Controls::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
 };
 
+mod pdf;
+mod pdf_view;
+pub(super) use pdf_view::{active_key, quick_look};
+
 const WM_IMAGE: u32 = WM_APP + 20; // worker -> list: wp = which hover asked, lp = HBITMAP
 const SIZE: i32 = 400;
 
@@ -158,6 +162,13 @@ unsafe extern "system" fn popup_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) ->
 }
 
 unsafe extern "system" fn list_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id: usize, _data: usize) -> LRESULT {
+    if pdf_view::list_message(h, m, wp) {
+        hide();
+        return 0;
+    }
+    if pdf_view::active(h) && matches!(m, WM_MOUSEMOVE | WM_MOUSEHOVER) {
+        return if m == WM_MOUSEHOVER { 0 } else { DefSubclassProc(h, m, wp, lp) };
+    }
     match m {
         WM_MOUSEMOVE => {
             if ROW.get() >= 0 && row_at(h) != ROW.get() {

@@ -45,6 +45,9 @@ fn compact_taskbar_first_input() {
     let pins = profile.join("roaming").join("WinRust");
     fs::create_dir_all(&pins).unwrap();
     fs::write(pins.join("search-pins.txt"), pinned.to_string_lossy().as_bytes()).unwrap();
+    // No live installation, app catalog or user's file index participates in this desktop fixture.
+    fs::write(pins.join("search-exclude.txt"), ('A'..='Z').map(|d| format!("{d}:\\\n")).collect::<String>()).unwrap();
+    FIXTURE_CATALOG.set(std::sync::Arc::new(vec![])).unwrap();
     unsafe { run_fixture(&pinned.to_string_lossy()) };
 }
 
@@ -99,7 +102,7 @@ unsafe fn run_fixture(pinned: &str) {
         first_paints.push(began.elapsed().as_micros());
         for next in letters { SendMessageW(hwnd, WM_CHAR, next as usize, 0); }
         assert_eq!(st(|s| String::from_utf16_lossy(&s.text)), word, "rapid query input lost");
-        pump_until(|| st(|s| !s.searching), "receive final query");
+        pump_until(|| st(|s| s.index_answered.is_some()), "receive final query");
         assert!(IsWindowVisible(hwnd) != 0 && st(|s| s.ta > 0.0));
         if word == "settings" {
             assert!(st(|s| s.results.iter().any(|r| quick::split(r).is_some_and(|v| v.3.starts_with("run:ms-settings:")))), "settings destination missing");

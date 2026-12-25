@@ -240,7 +240,7 @@ static CLOSING: AtomicBool = AtomicBool::new(false); // close_bar handoff to Exp
 const WIN_NUM: u32 = WM_APP + 15; // posted by the keyboard hook: Win+1..9 (wp 0..8) = the n-th button of the bar
 const WIN_X: u32 = WM_APP + 17; // posted by the keyboard hook: Win+X = our power-user menu (start_menu)
 pub(crate) const FOCUS_WIN: u32 = WM_APP + 44; // posted by fly::focus_when_shown: bring window wp to the front
-const TOAST: u32 = WM_APP + 20; // posted by notif::poll: new notifications wait in notif::FRESH
+const TOAST: u32 = WM_APP + 20; // posted by notif::poll: new notifications wait in the bounded delivery queue
 const NEXT_LANG: u32 = WM_APP + 16; // posted by the keyboard hook: Win+Space with no explorer (wp 1 = Shift held: previous layout)
 const FLASH_TIMER: usize = 47; // the blink of a window asking for attention
 const LANG_TIMER: usize = 10; // 9 is the charging animation
@@ -944,6 +944,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         relook(true);
         second::invalidate();
         fly::invalidate();
+        owned_toast::invalidate();
         if !TRAYFLY.get().is_null() && IsWindowVisible(TRAYFLY.get()) != 0 {
             popups::fly_refresh();
         }
@@ -1122,10 +1123,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         TILE_WINDOWS => tile_windows(),
         ALT_UP if wp == 2 => alt_close(SW.with_borrow(|(_, i)| *i)),
         ALT_UP => alt_done(wp == 1),
-        TOAST => {
-            let fresh: Vec<notif::Note> = notif::FRESH.lock().unwrap().drain(..).collect();
-            owned_toast::deliver(hwnd, &fresh);
-        }
+        TOAST => notif::dispatch(hwnd),
         SNIP if wp == 1 && !prtsc_region() => screenshot_notice(hwnd, false),
         SNIP if wp == 3 => screenshot_notice(hwnd, true), // Alt: the window in front
         SNIP if wp == 4 => upload_notice(hwnd),

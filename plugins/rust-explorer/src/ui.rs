@@ -47,7 +47,10 @@ thread_local! {
 }
 
 /// The list shows search hits for `q` (None: a folder again); the pill says so instead of showing the path.
-pub fn set_search(q: Option<String>) { SEARCHING.set(q); }
+pub fn set_search(q: Option<String>) {
+    if q.is_some() { crate::folder_open::cancel(); }
+    SEARCHING.set(q);
+}
 pub fn searching() -> bool { SEARCHING.with_borrow(|query| query.is_some()) }
 
 thread_local! {
@@ -549,11 +552,18 @@ fn list_fonts() -> (isize, isize) {
 
 /// "Today, 09:48" / "Yesterday, 21:50" for recent files, the plain date otherwise.
 pub(crate) fn friendly_date(ft: u64) -> String {
-    let s = date_text(ft);
+    friendly_date_at(ft, &date_reference())
+}
+
+fn date_reference() -> (String, String) {
     let mut now: windows_sys::Win32::Foundation::FILETIME = unsafe { std::mem::zeroed() };
     unsafe { windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut now) };
     let now = (now.dwHighDateTime as u64) << 32 | now.dwLowDateTime as u64;
-    let (today, yest) = (date_text(now), date_text(now.saturating_sub(864_000_000_000))); // 24 h in 100 ns ticks
+    (date_text(now), date_text(now.saturating_sub(864_000_000_000))) // 24 h in 100 ns ticks
+}
+
+fn friendly_date_at(ft: u64, (today, yest): &(String, String)) -> String {
+    let s = date_text(ft);
     match s.get(..10) {
         Some(d) if s.len() >= 16 && today.get(..10) == Some(d) => tf!("Сегодня, {}", "Today, {}", ja: "今日 {}", pt: "Hoje, {}", zh: "今天 {}", es: "Hoy, {}", de: "Heute, {}", fr: "Aujourd’hui, {}", tr: "Bugün, {}", tw: "今天 {}", &s[11..]),
         Some(d) if s.len() >= 16 && yest.get(..10) == Some(d) => tf!("Вчера, {}", "Yesterday, {}", ja: "昨日 {}", pt: "Ontem, {}", zh: "昨天 {}", es: "Ayer, {}", de: "Gestern, {}", fr: "Hier, {}", tr: "Dün, {}", tw: "昨天 {}", &s[11..]),
@@ -1119,23 +1129,30 @@ pub unsafe fn measure_columns(list: HWND, keep: bool) {
         SelectObject(dc, old);
     }
     let old = SelectObject(dc, f_reg as HGDIOBJ);
-    let mut fit = |k: usize, s: &str, pad: i32| {
-        let width = label_width(dc, s) + sc(pad);
-        min[k] = min[k].max(width.min(sc(280)));
+    // Identical formatted labels have identical extents in this DC/font. Measure each once,
+    // especially dates with minute precision, repeated extensions and the many "1 KB" entries.
+    let mut measured: [std::collections::HashSet<String>; 3] = Default::default();
+    let dates = date_reference();
+    let max_width = sc(280);
+    let mut fit = |k: usize, s: String, pad: i32| {
+        if min[k] >= max_width || measured[k].contains(&s) { return; }
+        let width = label_width(dc, &s) + sc(pad);
+        min[k] = min[k].max(width.min(max_width));
+        measured[k].insert(s);
     };
     ST.with_borrow(|st| {
         for r in st.rows.iter().filter(|r| !r.hdr).take(2000) {
             if drives {
-                fit(0, &drive_text(&r.name, 1), 18);
-                fit(1, &drive_text(&r.name, 2), 18);
-                fit(2, &drive_text(&r.name, 3), 24);
+                fit(0, drive_text(&r.name, 1), 18);
+                fit(1, drive_text(&r.name, 2), 18);
+                fit(2, drive_text(&r.name, 3), 24);
             } else {
-                fit(0, &friendly_date(r.time), 18);
+                fit(0, friendly_date_at(r.time, &dates), 18);
                 let kind = if search && Path::new(&r.name).is_absolute() {
                     Path::new(&r.name).parent().map_or(String::new(), |p| p.to_string_lossy().into_owned())
                 } else { type_text(&r.name, r.dir) };
-                fit(1, &kind, 18);
-                if r.size != SIZE_UNKNOWN { fit(2, &size_text(r.size), 24); }
+                fit(1, kind, 18);
+                if r.size != SIZE_UNKNOWN { fit(2, size_text(r.size), 24); }
             }
         }
     });
@@ -2219,6 +2236,7 @@ pub unsafe fn paint_status(h: HWND) {
     if let Some((n, sel, bytes, drives)) = snap {
         let selected = |s: usize| tf!("выбрано: {}", "{} selected", ja: "{} 個選択", pt: "{} selecionado(s)", zh: "已选择 {} 项", es: "{} seleccionados", de: "{} ausgewählt", fr: "{} élément(s) sélectionné(s)", tr: "{} seçili", tw: "已選取 {} 個項目", s);
         let left = match (sel, bytes) {
+            (0, _) if crate::folder_open::pending() => t!("Загрузка…", "Loading…", ja: "読み込み中…", pt: "Carregando…", zh: "正在加载…", es: "Cargando…", de: "Wird geladen …", fr: "Chargement…", tr: "Yükleniyor…", tw: "載入中…", cs: "Načítání…", ko: "불러오는 중…").into(),
             (0, _) => items_text(n),
             (s, 0) => format!("{}  \u{00B7}  {}", items_text(n), selected(s)),
             (s, b) => format!("{}  \u{00B7}  {}  \u{00B7}  {}", items_text(n), selected(s), size_text(b)),

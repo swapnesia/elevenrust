@@ -3,6 +3,8 @@
 mod appicons;
 mod start;
 mod start_pins_ui;
+mod profile_plan;
+mod start_profile;
 mod radio;
 mod bt;
 mod calendar;
@@ -1677,23 +1679,17 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
         Act::NoteRequest => crate::notif::request(),
         Act::NoteNative => {
             close();
-            if system_switcher() { keys(&[VK_LWIN, b'N' as u16]); }
+            if owned_toast::native_shell_present() { keys(&[VK_LWIN, b'N' as u16]); }
         }
-        Act::NoteTest if !system_switcher() => {
-            close();
+        Act::NoteTest => {
             let bar = BAR.load(Relaxed) as HWND;
-            if !bar.is_null() { owned_toast::deliver(bar, &[notif::example()]); }
+            if !bar.is_null() && owned_toast::preview(bar, &notif::example()) { close(); }
+            else { notecenter::preview_blocked(); }
         }
-        Act::NoteOwned | Act::NoteTest => {
+        Act::NoteOwned => {
             if let Some(exe) = notecenter::own_tool() {
                 let mut cmd = Command::new(exe);
                 cmd.arg("notify");
-                if a == Act::NoteTest {
-                    cmd.arg("ElevenRust").arg(t!("Проверка доставки уведомлений.", "Testing notification delivery.",
-                        ja: "通知の配信をテストしています。", pt: "Teste de entrega de notificações.", zh: "正在测试通知发送。",
-                        es: "Prueba de entrega de notificaciones.", de: "Test der Benachrichtigungszustellung.",
-                        fr: "Test de distribution des notifications.", tr: "Bildirim teslimi sınanıyor.", tw: "正在測試通知傳送。", ko: "알림 전송을 테스트합니다."));
-                }
                 if cmd.creation_flags(NO_WINDOW).spawn().is_ok() { close(); }
                 else { note(t!("Не удалось открыть сообщения ElevenRust", "Could not open ElevenRust messages")); }
             }
@@ -2072,6 +2068,13 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 InvalidateRect(hw, null(), 0);
             }
         }
+        WM_CONTEXTMENU if k == Kind::Start && lp as u32 == u32::MAX && QUERY.with_borrow(|q| q.is_empty())
+            && OPEN_PIN_GROUP.get().is_none() => {
+            let i = SEL.get();
+            if let Some(rc) = pin_tile_rect(size(k).0, i).and_then(clip_to_vp) {
+                start_profile::menu_for_group(hw, i, (rc.left + rc.right) / 2, rc.bottom);
+            }
+        }
         WM_RBUTTONUP => {
             match (k, act_at(k, x, y)) {
                 (Kind::Start, Some((_, Act::App(i)))) => app_menu(hw, i, x, y),
@@ -2083,6 +2086,8 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     });
                     if let Some(path) = path {
                         app_menu_path(hw, &path, x, y);
+                    } else {
+                        start_profile::menu_for_group(hw, idx, x, y);
                     }
                 }
                 (Kind::Start, Some((_, Act::PinGroupBackdrop))) => {

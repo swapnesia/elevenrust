@@ -16,12 +16,16 @@ thread_local! {
     // Clicks must resolve against the IDs that were drawn; the listener may update on its worker in between.
     static PAINTED_IDS: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     static PAINTED_ACTIONS: Cell<[Option<Act>; 3]> = const { Cell::new([None; 3]) };
+    static PREVIEW_BLOCKED: Cell<bool> = const { Cell::new(false) };
     static HAS_TOOL: Cell<bool> = const { Cell::new(false) };
     static PAGE: Cell<usize> = const { Cell::new(0) };
     static PAINTED_PAGES: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
 }
 
+pub(super) unsafe fn preview_blocked() { PREVIEW_BLOCKED.set(true); invalidate(); }
+
 pub(super) fn reset() {
+    PREVIEW_BLOCKED.set(false);
     PAINTED_IDS.with_borrow_mut(Vec::clear);
     PAINTED_ACTIONS.set([None; 3]);
     HAS_TOOL.set(own_tool().is_some()); // inspect once per opening, never on paint
@@ -109,9 +113,10 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
             list.entries.iter().skip(PAGE.get()*l.rows).take(l.rows).cloned().collect::<Vec<_>>())
     };
     let has_tool = HAS_TOOL.get();
-    let system = if system_switcher() { Some(Act::NoteNative) } else { has_tool.then_some(Act::NoteOwned) };
+    let native_shell = owned_toast::native_shell_present();
+    let system = if native_shell { Some(Act::NoteNative) } else { has_tool.then_some(Act::NoteOwned) };
     let recovery_action = match access { Access::Ask => Some(Act::NoteRequest), Access::Denied => Some(PRIVACY), _ => None };
-    let can_test = if system_switcher() { has_tool } else { opt(Opt::NoToasts) == 0 };
+    let can_test = opt(Opt::NoToasts) == 0;
     PAINTED_ACTIONS.set([recovery_action, system, can_test.then_some(Act::NoteTest)]);
     PAINTED_IDS.with_borrow_mut(|ids| {
         ids.clear();
@@ -140,7 +145,7 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
         let background = mix(p.bg, p.text, 0.05);
         panel(dc, c, background, p.line, sc(6));
         g(Act::NoteClear, c, background, p.hover, 6);
-        text(dc, t!("Очистить все", "Clear all", ja: "すべて消去", pt: "Limpar tudo", zh: "全部清除", tw: "全部清除"),
+        text(dc, t!("Скрыть все", "Hide all", ja: "すべて隠す", pt: "Ocultar tudo", zh: "全部隐藏", tw: "全部隱藏"),
             c, p.text, DT_CENTER | DT_END_ELLIPSIS);
     } else {
         let (title, detail) = if access == Access::Allowed {
@@ -155,7 +160,7 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
                 Access::Checking => (t!("Проверяем доступ…", "Checking access…"),
                     t!("Историю хранит Windows.", "Your notification history is stored by Windows.")),
                 _ => (t!("История Windows недоступна", "Windows history is unavailable"),
-                    if system_switcher() { t!("Откройте центр Windows, чтобы посмотреть историю.", "Open Windows Center to view your history.") }
+                    if native_shell { t!("Откройте центр Windows, чтобы посмотреть историю.", "Open Windows Center to view your history.") }
                     else { t!("Эта сборка не может прочитать историю Windows.", "This build cannot read the Windows notification history.") }),
             }
         };
@@ -218,7 +223,8 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
     }
     text(dc, t!("Параметры уведомлений", "Notification settings", ja: "通知設定", pt: "Opções de notificação", zh: "通知设置", tw: "通知設定"),
         footer, p.accent, DT_CENTER | DT_END_ELLIPSIS);
-    let label = if system_switcher() { t!("Баннеры приложений: Windows", "App banners: Windows") }
+    let label = if PREVIEW_BLOCKED.get() { t!("Предпросмотр недоступен", "Preview unavailable") }
+        else if native_shell { t!("Баннеры приложений: Windows", "App banners: Windows") }
         else if !can_test { t!("Баннеры отключены", "Banners off") }
         else if access != Access::Allowed { t!("Только проверка", "Preview only") }
         else { t!("Баннеры: ElevenRust", "Banners: ElevenRust") };
@@ -227,8 +233,8 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
     if can_test {
         let c = test_link(w, &l);
         g(Act::NoteTest, c, p.bg, p.hover, 6);
-        text(dc, t!("Тест уведомления", "Test notification", ja: "通知をテスト", pt: "Testar notificação", zh: "测试通知",
-            es: "Probar notificación", de: "Benachrichtigung testen", fr: "Tester la notification", tr: "Bildirimi sına", tw: "測試通知", ko: "알림 테스트"), c, p.accent, DT_CENTER | DT_END_ELLIPSIS);
+        text(dc, t!("Пример баннера", "Preview banner", ja: "バナーのプレビュー", pt: "Prévia do banner", zh: "预览横幅",
+            es: "Ver banner", de: "Banner-Vorschau", fr: "Aperçu de la bannière", tr: "Başlığı önizle", tw: "預覽橫幅", ko: "배너 미리 보기"), c, p.accent, DT_CENTER | DT_END_ELLIPSIS);
     }
 }
 

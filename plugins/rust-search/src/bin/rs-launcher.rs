@@ -24,6 +24,8 @@ mod store_win;
 mod script_host;
 #[path = "../mods_rt.rs"]
 mod mods_rt;
+#[path = "../latest.rs"]
+mod latest;
 #[path = "../recent.rs"]
 mod recent;
 use std::{
@@ -163,6 +165,7 @@ struct St {
     index_answered: Option<bool>, // no extra ping; observed in the current query's own answer
     top: usize, // first visible result
     sel: usize,
+    manual_selection: bool, // preserve a chosen local row when late file results reorder it
     sel_f: f32, // animated selection row, relative to `top`
     height: f32,
     th: f32, // target height
@@ -317,6 +320,21 @@ unsafe fn search_scale() -> f32 {
     if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 }
 }
 
+#[cfg(test)]
+static FIXTURE_CATALOG: std::sync::OnceLock<std::sync::Arc<Vec<winrust_common::apps::App>>> = std::sync::OnceLock::new();
+
+fn search_catalog() -> std::sync::Arc<Vec<winrust_common::apps::App>> {
+    #[cfg(test)]
+    if let Some(catalog) = FIXTURE_CATALOG.get() { return catalog.clone(); }
+    winrust_common::apps::catalog()
+}
+
+fn refresh_search_catalog(age: std::time::Duration) {
+    #[cfg(test)]
+    if FIXTURE_CATALOG.get().is_some() { return; }
+    winrust_common::apps::refresh_if_older(age);
+}
+
 unsafe fn show(h: HWND, run: bool) {
     // Catch a missed broadcast once before showing a new card. Never re-read files on the
     // paint, caret, animation, or query paths, or when swapping Search and Run in an open card.
@@ -328,7 +346,7 @@ unsafe fn show(h: HWND, run: bool) {
     load_mods(h);
     let viewport = search_viewport(h, true);
     let pins = if run { Vec::new() } else { winrust_common::search::pins() };
-    winrust_common::apps::refresh_if_older(std::time::Duration::from_secs(30)); // apps installed or removed since
+    refresh_search_catalog(std::time::Duration::from_secs(30)); // apps installed or removed since
     let font_changed = st(|s| {
         let changed = s.scale != viewport.scale;
         s.viewport = viewport;
@@ -336,6 +354,7 @@ unsafe fn show(h: HWND, run: bool) {
         s.text.clear();
         s.pending_input = None;
         s.pins = pins;
+        s.manual_selection = false;
         s.all = false;
         s.run = run;
         // Run mode opens on the recent history; search opens on the recently opened files
@@ -368,8 +387,10 @@ unsafe fn show(h: HWND, run: bool) {
 
 unsafe fn hide(h: HWND) {
     KillTimer(h, T_DEBOUNCE);
-    QUERY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // stops a content search nobody waits for
-    content::release(); // the cache is hundreds of MB: not kept while the card is hidden
+    let seq = QUERY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    // Regular opens/closes never start content workers. If there was a scan, save and drop its cache
+    // on the existing content lane, after the cancelled scan, not racing it on another thread.
+    if let Some(lane) = CONTENT.get() { lane.submit(seq, content::release_on_worker); }
     st(|s| s.ta = 0.0);
     start_anim(h);
 }
@@ -431,13 +452,18 @@ struct QueryAnswer {
 }
 static ANSWER: std::sync::Mutex<Option<QueryAnswer>> = std::sync::Mutex::new(None);
 
-fn deliver_answer(hw: isize, answer: QueryAnswer) {
-    let mut pending = ANSWER.lock().unwrap();
-    // Recheck while holding the slot; an older worker must not overwrite a newer answer.
-    if QUERY_SEQ.load(std::sync::atomic::Ordering::SeqCst) != answer.seq { return }
+fn offer_answer(seq: &std::sync::atomic::AtomicU64, slot: &std::sync::Mutex<Option<QueryAnswer>>, answer: QueryAnswer) -> bool {
+    let mut pending = slot.lock().unwrap();
+    // Reject late results after another key, clear, hide, or rename, even if the newer answer was already consumed.
+    if seq.load(std::sync::atomic::Ordering::SeqCst) != answer.seq { return false }
     *pending = Some(answer);
-    drop(pending);
-    unsafe { PostMessageW(hw as HWND, WM_RESULTS, 0, 0) };
+    true
+}
+
+fn deliver_answer(hw: isize, answer: QueryAnswer) {
+    if offer_answer(&QUERY_SEQ, &ANSWER, answer) {
+        unsafe { PostMessageW(hw as HWND, WM_RESULTS, 0, 0) };
+    }
 }
 
 unsafe fn refresh(h: HWND) {
@@ -448,44 +474,79 @@ unsafe fn refresh(h: HWND) {
         return apply_recent(h);
     }
     let hw = h as isize;
-    let mods = st(|s| s.mods.clone());
-    let scripts: Vec<_> = st(|s| s.scripts.iter().map(|x| x.2.clone()).collect());
     if q.trim_start().starts_with(content::PREFIX) {
         return search_text(h, seq, q);
     }
-    std::thread::spawn(move || {
-        // Pinned matches still lead apps, calculator and mod rows; only index availability is new.
-        if QUERY_SEQ.load(SeqCst) != seq { return; }
-        let (mut found, answered) = winrust_common::search::ask_all_with_index_status(&q);
-        if QUERY_SEQ.load(SeqCst) != seq { return; }
-        let pins = winrust_common::search::pins();
-        let n = found.iter().take_while(|p| winrust_common::search::is_pinned(&pins, p)).count();
+    let (mods, scripts, pins) = st(|s| (s.mods.clone(), s.scripts.iter().map(|x| x.2.clone()).collect::<Vec<_>>(), s.pins.clone()));
+    let current = move || QUERY_SEQ.load(SeqCst) == seq;
+    providers().search(seq, current, move || {
+        let catalog = search_catalog();
+        let used = winrust_common::usage::with(Clone::clone);
+        let quick = quick::answers(&q, &mods, winrust_common::proc::list);
+        let script_rows = mods_rt::search_rows(&q, &scripts);
+        let mix = SearchMix { q, catalog, used, pins, quick, script_rows };
+        let mut checks = HashMap::new();
+        // Check matching local apps once. Reuse the availability decisions when merging index hits.
+        let mut keep = move |p: &str| current() && checks.get(p).copied().unwrap_or_else(|| {
+            let live = winrust_common::apps::app_row_not_known_stale(p);
+            checks.insert(p.to_owned(), live);
+            live
+        });
+        let local = mix.rows(Vec::new(), &mut keep);
+        if !current() { return None }
+        if !local.is_empty() {
+            deliver_answer(hw, QueryAnswer { seq, rows: local.clone(), index_answered: None });
+        }
+        Some(move || {
+            let (found, answered) = winrust_common::search::ask_all_while(&mix.q, &mix.pins, current);
+            if !current() { return }
+            let rows = if found.is_empty() { local } else { mix.rows(found, &mut keep) };
+            deliver_answer(hw, QueryAnswer { seq, rows, index_answered: Some(answered) });
+        })
+    });
+}
+
+fn providers() -> &'static latest::Providers {
+    static LANES: std::sync::OnceLock<latest::Providers> = std::sync::OnceLock::new();
+    LANES.get_or_init(latest::Providers::new)
+}
+
+struct SearchMix {
+    q: String,
+    catalog: std::sync::Arc<Vec<winrust_common::apps::App>>,
+    used: HashMap<String, u32>,
+    pins: Vec<String>,
+    quick: Vec<String>,
+    script_rows: Vec<String>,
+}
+
+impl SearchMix {
+    fn rows(&self, mut found: Vec<String>, keep: impl FnMut(&str) -> bool) -> Vec<String> {
+        let is_pinned = |p: &str| winrust_common::search::is_pinned(&self.pins, p);
+        let n = found.iter().take_while(|p| is_pinned(p)).count();
         let mut res: Vec<String> = found.drain(..n).collect();
-        // apps next, Start Menu shortcuts and Apps folder entries ranked together: Store apps (the new Outlook, Settings,
-        // Calculator) have no file whose name is the app's, so only the Apps folder finds them. Among equally good
-        // matches the ones launched more often (here or from Start) lead. A pinned one leads them all.
-        let catalog = winrust_common::apps::catalog();
-        let used = winrust_common::usage::with(Clone::clone); // don't hold the counts lock while checking paths
-        let apps = winrust_common::apps::app_rows_by_checked(&mut found, &catalog, &q,
-            |n| used.get(n).copied().unwrap_or(0),
-            |p| QUERY_SEQ.load(SeqCst) == seq && winrust_common::apps::app_row_not_known_stale(p));
-        let (pinned_apps, apps): (Vec<String>, Vec<String>) = apps.into_iter().partition(|p| winrust_common::search::is_pinned(&pins, p));
-        res.extend(pinned_apps);
-        if QUERY_SEQ.load(SeqCst) != seq { return; }
-        let mut instant = quick::answers(&q, &mods, winrust_common::proc::list);
-        // An explicit command should beat a coincidental filename (manual pins still win).
-        if winrust_common::command_prompt::interactive_alias(q.trim(), "", false) {
+        let keep = RefCell::new(keep);
+        let apps = winrust_common::apps::app_rows_by_checked(&mut found, &self.catalog, &self.q,
+            |n| self.used.get(n).copied().unwrap_or(0), |p| keep.borrow_mut()(p));
+        let (pinned, apps): (Vec<_>, Vec<_>) = apps.into_iter().partition(|p| is_pinned(p));
+        for path in pinned {
+            if !res.iter().any(|p| p.eq_ignore_ascii_case(&path)) { res.push(path); }
+        }
+        let mut instant = self.quick.clone();
+        if winrust_common::command_prompt::interactive_alias(self.q.trim(), "", false) {
             if let Some(i) = instant.iter().position(|r| quick::split(r).is_some_and(|(_, _, _, a)| a == "run:cmd")) {
                 res.push(instant.remove(i));
             }
         }
         res.extend(apps);
         res.extend(instant);
-        res.extend(mods_rt::search_rows(&q, &scripts));
+        res.extend(self.script_rows.iter().cloned());
         res.extend(found);
-        deliver_answer(hw, QueryAnswer { seq, rows: res, index_answered: Some(answered) });
-    });
+        res
+    }
 }
+
+static CONTENT: std::sync::OnceLock<latest::Lane> = std::sync::OnceLock::new();
 
 /// `text:phrase`: reading files takes seconds, so the card says so at once and the files replace that row.
 unsafe fn search_text(h: HWND, seq: u64, q: String) {
@@ -496,10 +557,13 @@ unsafe fn search_text(h: HWND, seq: u64, q: String) {
     };
     apply_results(h, vec![hint(winrust_common::t!("Читаю файлы…", "Reading files…", ja: "ファイルを読み取り中…", pt: "Lendo arquivos…", zh: "正在读取文件…", es: "Leyendo archivos…", de: "Dateien werden gelesen…", fr: "Lecture des fichiers…", tr: "Dosyalar okunuyor…", tw: "正在讀取檔案…", ko: "파일을 읽는 중…"))]);
     let hw = h as isize;
-    std::thread::spawn(move || {
+    // A file read in explicit text: mode can block independently of filenames (e.g. a slow drive).
+    // Allocate this third bounded lane only if the user actually asks to search inside files.
+    CONTENT.get_or_init(|| latest::Lane::new("search-content")).submit(seq, move || {
+        if QUERY_SEQ.load(SeqCst) != seq { return }
         let post = |res: Vec<String>| deliver_answer(hw, QueryAnswer { seq, rows: res, index_answered: None });
         // matches appear as they are found: a first search over cold files can take minutes
-        let res = match content::search(&query, || QUERY_SEQ.load(SeqCst) == seq, |sofar| post(sofar.to_vec())) {
+        let res = match content::search_interactive(&query, || QUERY_SEQ.load(SeqCst) == seq, |sofar| post(sofar.to_vec())) {
             Some(found) if !found.is_empty() => found,
             Some(_) => vec![hint(winrust_common::t!("Ничего не найдено", "Nothing found", ja: "見つかりません", pt: "Nada encontrado", zh: "未找到任何内容", es: "No se encontró nada", de: "Nichts gefunden", fr: "Aucun résultat", tr: "Hiçbir şey bulunamadı", tw: "找不到任何內容", ko: "결과 없음"))],
             None => vec![hint(winrust_common::t!("Служба поиска не отвечает", "The search service does not answer", ja: "検索サービスが応答しません", pt: "O serviço de busca não responde", zh: "搜索服务无响应", es: "El servicio de búsqueda no responde", de: "Der Suchdienst antwortet nicht", fr: "Le service de recherche ne répond pas", tr: "Arama hizmeti yanıt vermiyor", tw: "搜尋服務沒有回應", ko: "검색 서비스가 응답하지 않습니다"))],
@@ -508,18 +572,25 @@ unsafe fn search_text(h: HWND, seq: u64, q: String) {
     });
 }
 
+fn install_results(s: &mut St, res: Vec<String>) {
+    // a content search adds rows under the old ones: the selection must not jump back
+    let grown = !s.results.is_empty() && res.starts_with(&s.results);
+    let selected = (s.manual_selection && !grown && s.index_answered.is_some())
+        .then(|| s.results.get(s.sel).and_then(|p| res.iter().position(|r| r == p))).flatten();
+    s.results = res;
+    (s.recent, s.searching) = (false, false);
+    if !grown {
+        s.menu = None;
+        s.sel = selected.unwrap_or(0);
+        if selected.is_none() { s.top = 0; s.manual_selection = false; }
+        keep_selection_visible(s);
+        s.sel_f = (s.sel - s.top) as f32;
+    }
+    s.th = target_height(s);
+}
+
 unsafe fn apply_results(h: HWND, res: Vec<String>) {
-    st(|s| {
-        // a content search adds rows under the old ones: the selection must not jump back
-        let grown = !s.results.is_empty() && res.starts_with(&s.results);
-        s.results = res;
-        (s.recent, s.searching) = (false, false);
-        if !grown {
-            s.menu = None;
-            (s.top, s.sel, s.sel_f) = (0, 0, 0.0);
-        }
-        s.th = target_height(s);
-    });
+    st(|s| install_results(s, res));
     start_anim(h);
 }
 
@@ -980,6 +1051,7 @@ fn move_sel(delta: isize) {
         if s.results.is_empty() || s.rename.is_some() {
             return;
         }
+        s.manual_selection = true;
         s.sel = (s.sel as isize + delta).clamp(0, s.results.len() as isize - 1) as usize;
         keep_selection_visible(s);
     });
@@ -1090,7 +1162,7 @@ fn query_pending(s: &mut St) -> bool {
 unsafe fn text_changed(h: HWND) { text_edited(h, false); }
 
 unsafe fn text_edited(h: HWND, first: bool) {
-    st(|s| { s.all = false; s.pending_input = None; });
+    st(|s| { s.all = false; s.pending_input = None; s.manual_selection = false; });
     let seq = QUERY_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1; // any answer still in flight is for older text
     if st(|s| s.rename.is_some()) {
         // editing a file name: the results must stay put
@@ -1366,7 +1438,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LR
                 far
             });
             if let Some(i) = moved.then(|| row_at(pos.1)).flatten() {
-                if st(|s| std::mem::replace(&mut s.sel, i)) != i {
+                if st(|s| { s.manual_selection = true; std::mem::replace(&mut s.sel, i) }) != i {
                     start_anim(h);
                 }
             }
@@ -1604,6 +1676,7 @@ fn menu_hit(x: i32, y: i32) -> Option<Option<usize>> {
 unsafe fn open_menu(h: HWND, row: usize, x: i32, y: i32) {
     st(|s| {
         if let Some(path) = s.results.get(row).cloned() {
+            s.manual_selection = true;
             s.sel = row;
             let items: Vec<usize> = if s.run {
                 (0..run::menu_len(&path)).collect()
@@ -2752,6 +2825,113 @@ fn purge_working_hint(open: winrust_common::shortcuts::Shortcut, alt: winrust_co
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn local_app_and_command_are_usable_while_an_older_file_query_is_still_blocked() {
+        use std::sync::{Arc, atomic::{AtomicU64, Ordering::SeqCst}, mpsc};
+        use std::time::{Duration, Instant};
+        let lanes = latest::Providers::new();
+        let (enter, entered) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        lanes.files.submit(1, move || {
+            enter.send(()).unwrap();
+            let _ = released.recv_timeout(Duration::from_secs(10));
+        });
+        entered.recv_timeout(Duration::from_secs(3)).unwrap();
+        let current = Arc::new(AtomicU64::new(2));
+        let (send, recv) = mpsc::channel();
+        let started = Instant::now();
+        for (seq, q) in [(2, "calc"), (3, "cmd")] {
+            current.store(seq, SeqCst);
+            let (generation, tx) = (current.clone(), send.clone());
+            lanes.search(seq, move || generation.load(SeqCst) == seq, move || {
+                let command = quick::row("Command Prompt", "", "", "run:cmd");
+                let mix = SearchMix {
+                    q: q.into(), catalog: Arc::new(vec![winrust_common::apps::App::new("Calculator", "Fixture!Calc")]),
+                    pins: vec![], used: HashMap::new(), quick: if q == "cmd" { vec![command.clone()] } else { vec![] }, script_rows: vec![],
+                };
+                let local = mix.rows(vec![], |_| true);
+                assert_eq!(local[0], if q == "cmd" { command } else { mix.catalog[0].row.clone() });
+                tx.send((seq, "local")).unwrap();
+                Some(move || tx.send((seq, "files")).unwrap())
+            });
+            assert_eq!(recv.recv_timeout(Duration::from_secs(3)).unwrap(), (seq, "local"));
+        }
+        assert!(recv.try_recv().is_err());
+        eprintln!("Local app and command displayed by the provider in {:?} before the file lane was released", started.elapsed());
+        release.send(()).unwrap();
+        assert_eq!(recv.recv_timeout(Duration::from_secs(3)).unwrap(), (3, "files"));
+    }
+
+    #[test]
+    fn a_typing_burst_keeps_only_the_latest_queued_job() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let lane = latest::Lane::new("search-fixture");
+        let (send, recv) = mpsc::channel();
+        let (go, wait) = mpsc::channel();
+        let begin = send.clone();
+        lane.submit(1, move || {
+            begin.send(1).unwrap();
+            let _ = wait.recv_timeout(Duration::from_secs(10));
+        });
+        assert_eq!(recv.recv_timeout(Duration::from_secs(3)).unwrap(), 1);
+        for seq in 2..=1024 {
+            let tx = send.clone();
+            lane.submit(seq, move || tx.send(seq).unwrap());
+        }
+        // An older local completion cannot displace a newer directly submitted content query.
+        lane.submit(90, || panic!("an old generation was resurrected"));
+        go.send(()).unwrap();
+        assert_eq!(recv.recv_timeout(Duration::from_secs(3)).unwrap(), 1024);
+        drop(lane);
+        drop(send);
+        assert!(matches!(recv.recv_timeout(Duration::from_secs(3)), Err(mpsc::RecvTimeoutError::Disconnected)));
+    }
+
+    #[test]
+    fn combining_partial_and_indexed_results_preserves_pins_and_explicit_commands() {
+        let app = winrust_common::apps::App::new("cmd helper", "Example!Helper");
+        let pinned = r"D:\fixture\cmd.txt".to_owned();
+        let other = r"D:\fixture\another command.cmd".to_owned();
+        let command = quick::row("Command Prompt", "", "", "run:cmd");
+        let mix = SearchMix { q: "cmd".into(), catalog: std::sync::Arc::new(vec![app.clone()]),
+            used: HashMap::new(), pins: vec![pinned.clone()], quick: vec![command.clone()], script_rows: vec![] };
+        assert_eq!(mix.rows(vec![], |_| true), [command.clone(), app.row.clone()]);
+        assert_eq!(mix.rows(vec![pinned.clone(), other.clone()], |_| true), [pinned, command, app.row, other]);
+    }
+
+    #[test]
+    fn stale_local_file_and_content_answers_cannot_resurrect_a_closed_or_edited_query() {
+        use std::sync::{Mutex, atomic::{AtomicU64, Ordering::SeqCst}};
+        let current = AtomicU64::new(1);
+        let slot = Mutex::new(None);
+        let answer = |seq, status| QueryAnswer { seq, rows: vec![], index_answered: status };
+        assert!(offer_answer(&current, &slot, answer(1, None)));
+        current.fetch_add(1, SeqCst);
+        assert!(offer_answer(&current, &slot, answer(2, None)));
+        assert!(!offer_answer(&current, &slot, answer(1, Some(true))));
+        assert_eq!(slot.lock().unwrap().take().unwrap().seq, 2);
+        current.fetch_add(1, SeqCst);
+        assert!(!offer_answer(&current, &slot, answer(2, None)));
+        assert!(slot.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn choosing_a_local_row_keeps_that_row_selected_after_file_results_arrive() {
+        let mut state = St {
+            results: vec!["calc".into(), "calculator help".into()], manual_selection: true,
+            sel: 1, index_answered: Some(true), ..St::default()
+        };
+        let rows: Vec<String> = ["pinned file", "new shortcut", "calc", "calculator help", "file"].map(String::from).into();
+        install_results(&mut state, rows.clone());
+        assert_eq!((&state.results[state.sel], state.sel), (&"calculator help".into(), 3));
+        state.manual_selection = false;
+        state.results = vec!["calc".into()];
+        state.sel = 0;
+        install_results(&mut state, rows);
+        assert_eq!(state.sel, 0, "without user navigation the highest-ranked pin must lead");
+    }
 
     #[test]
     fn windows_appearance_notices_are_distinct_from_work_area_and_input_messages() {

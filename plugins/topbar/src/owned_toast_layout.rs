@@ -1,4 +1,4 @@
-//! Pure placement for a WinRust-drawn card; does not inspect, move, or replace Windows notifications.
+//! Pure placement for an ElevenRust card; does not inspect, move, or replace Windows notifications.
 //! All bounds/anchors are physical virtual-screen pixels. Only card dimensions and padding are DIPs.
 
 pub type Rect = [i32; 4];
@@ -51,10 +51,25 @@ pub fn place(input: Layout) -> Option<Rect> {
     Some([x, y, x + w, y + h].map(|coord| coord as i32))
 }
 
-/// A native toast or a higher-priority WinRust surface keeps the card quiet.
-/// The card callback only runs if the Island did not accept the delivery.
-pub fn route(blocked: bool, offer_island: impl FnOnce() -> bool, show_card: impl FnOnce()) {
-    if !blocked && !offer_island() { show_card(); }
+/// A local Test click may preview our card alongside Explorer, but never through a quiet-mode gate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Origin { Arrival, Preview }
+
+pub fn eligible(origin: Origin, native_shell: bool, quiet: bool) -> bool {
+    !quiet && (origin == Origin::Preview || !native_shell)
+}
+
+pub fn excerpt(text: &str, limit: usize) -> String {
+    if limit == 0 { return String::new() }
+    let mut chars = text.chars();
+    let mut out: String = chars.by_ref().take(limit).collect();
+    if chars.next().is_some() { out.pop(); out.push('…'); }
+    out
+}
+
+/// Prefer the full card. A failed card can fall back once; a successful one is never echoed by the Island.
+pub fn route(show_card: impl FnOnce() -> bool, fallback: impl FnOnce() -> bool) -> bool {
+    show_card() || fallback()
 }
 
 #[cfg(test)]
@@ -66,15 +81,11 @@ mod tests {
     }
 
     #[test]
-    fn native_or_priority_surface_blocks_both_channels_and_island_blocks_duplicate_card() {
-        use std::cell::Cell;
-        let calls = Cell::new(0);
-        route(true, || panic!("must not call Island"), || panic!("must not show card"));
-        route(false, || true, || panic!("must not duplicate the Island"));
-        route(false, || false, || calls.set(calls.get() + 1));
-        assert_eq!(calls.get(), 1);
+    fn the_full_card_is_preferred_and_fallback_is_not_a_duplicate() {
+        assert!(route(|| true, || panic!("a second banner must not appear")));
+        assert!(route(|| false, || true));
+        assert!(!route(|| false, || false));
     }
-
     #[test]
     fn all_four_edges_use_the_inside_of_the_panel() {
         for (edge, bar, want) in [
@@ -112,5 +123,26 @@ mod tests {
         assert_eq!(place(tiny), Some([-36, -36, -24, -24]));
         assert!(place(input(Edge::Bottom, Some([0, 0, 1000, 1000]))).is_none());
         assert!(place(Layout { work: [0, 0, 0, 0], ..input(Edge::Bottom, None) }).is_none());
+    }
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+    #[test]
+    fn a_preview_does_not_need_to_replace_the_shell_but_never_bypasses_quiet_mode() {
+        for native in [false, true] {
+            assert!(eligible(Origin::Preview, native, false));
+            assert!(!eligible(Origin::Preview, native, true));
+            assert_eq!(eligible(Origin::Arrival, native, false), !native);
+            assert!(!eligible(Origin::Arrival, native, true));
+        }
+    }
+    #[test]
+    fn long_previews_are_bounded_and_honestly_truncated_without_splitting_unicode() {
+        assert_eq!(excerpt("🪷漢字", 3), "🪷漢字");
+        assert_eq!(excerpt("🪷漢字 abc", 3), "🪷漢…");
+        assert_eq!(excerpt("A&B", 4), "A&B");
+        assert_eq!(excerpt("abc", 0), "");
     }
 }

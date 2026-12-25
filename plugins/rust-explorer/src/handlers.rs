@@ -115,9 +115,11 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
         // and walks up from there to the desktop window: it must accept the drop too
         if desk() { let _ = sh::register_drop(h as _, h as isize); }
         let (start, pick) = if desk() { (sh::desktop_dirs().into_iter().next().unwrap_or_default(), None) } else { window_target() };
-        load(h, start);
+        folder_open::open(h, start);
         // the list is still 0x0 here, so scrolling to the row now is lost: select it once the window is shown and sized
-        if let Some(name) = pick { PostMessageW(h, WM_SELECT, Box::into_raw(Box::new(name)) as usize, 0); }
+        if let Some(name) = pick {
+            if !folder_open::defer_selection(&name) { PostMessageW(h, WM_SELECT, Box::into_raw(Box::new(name)) as usize, 0); }
+        }
         if desk() {
             use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
             let mut dirs: Vec<PathBuf> = [&FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos].iter().filter_map(|id| sh::known_dir(id)).collect();
@@ -164,7 +166,7 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
             3 => tab_new(),
             4 => nav(h, true),
             5 => nav(h, false),
-            6 => { if let Some(p) = up_target(&cur_dir()) { load(h, p) } }
+            6 => { if let Some(p) = up_target(&cur_dir()) { folder_open::open(h, p) } }
             7 => { clear_shares(); ui::nav_refresh(); reload(h) }
             8 => viewmode::drop_down(h),
             9 => search_focus(),
@@ -212,7 +214,7 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
             28 => tab_detach(h, lp as usize), // a tab was dragged out of the bar: open it in a new window
             29 => tab_give(h, lp as usize), // a tab was dropped on another explorer window: remove it, or close this window if it was the last
             30 if !desk() => sort_browser(h, ST.with_borrow(|st| st.list), 0),
-            21 => { if let Some(p) = ui::crumb_path(lp as usize) { load(h, p); } } // a part of the path in the address pill
+            21 => { if let Some(p) = ui::crumb_path(lp as usize) { folder_open::open(h, p); } } // a part of the path in the address pill
             _ => {}
         }
         0
@@ -610,6 +612,9 @@ pub(super) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
     if sc::is_modifier_vk(vk) {
         return false;
     }
+    if preview::active_key(ST.with_borrow(|st| st.list), vk, mods) {
+        return true;
+    }
     if vk == 0x1B && jobs::busy() {
         jobs::cancel();
         return true;
@@ -625,8 +630,15 @@ pub(super) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
     }
     if let Some(act) = resolve_explorer_shortcut(&sc::snapshot(), vk, mods, desk(), this_pc(&dir)) {
         match act {
-            Action::ExplorerParent => if let Some(p) = up_target(&dir) { load(h, p); }
-            Action::ExplorerQuickLook => if let Some(p) = paths.first().filter(|p| p.is_file()) { unsafe { activate(h, p.clone(), false) }; }
+            Action::ExplorerParent => if let Some(p) = up_target(&dir) { folder_open::open(h, p); }
+            Action::ExplorerQuickLook => {
+                if let Some(p) = paths.first() {
+                    if !desk() && paths.len() == 1 && preview::quick_look(list, p) {
+                        return true;
+                    }
+                    if p.is_file() { activate(h, p.clone(), false); }
+                }
+            }
             Action::ExplorerSearch => search_focus(),
             Action::ExplorerAddress => address_focus(),
             Action::ExplorerToggleView => toggle_view(h),

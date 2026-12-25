@@ -14,6 +14,8 @@ use windows_sys::Win32::{
     Storage::FileSystem::{GetLogicalDrives, SECURITY_IDENTIFICATION},
 };
 
+pub mod interactive;
+
 const ERROR_PIPE_BUSY: i32 = 231;
 const PIPE_RETRY_ATTEMPTS: usize = 25;
 const PIPE_RETRY_DELAY: Duration = Duration::from_millis(5);
@@ -43,24 +45,7 @@ pub fn drive_letters() -> Vec<char> {
 
 /// Asks drive `d`'s service. None = no service for that drive (pipe missing).
 pub fn ask(d: char, q: &str) -> Option<io::Result<String>> {
-    let name = pipe_name(d);
-    let mut attempt = 0;
-    let mut p = loop {
-        // identification only: whoever holds the pipe must not act as the (maybe elevated) caller
-        match OpenOptions::new().read(true).write(true).security_qos_flags(SECURITY_IDENTIFICATION).open(&name) {
-            Ok(p) => break p,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
-            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && attempt < PIPE_RETRY_ATTEMPTS => {
-                attempt += 1;
-                thread::sleep(PIPE_RETRY_DELAY);
-            }
-            Err(e) => return Some(Err(e)),
-        }
-    };
-    // any user can create a pipe of this name: one that is not the service's counts as no service
-    if !trusted(&p) {
-        return None;
-    }
+    let mut p = match open_pipe(d, 0, || true)? { Ok(p) => p, Err(e) => return Some(Err(e)) };
     Some((|| {
         p.write_all(q.as_bytes())?;
         let (mut out, mut chunk) = (Vec::new(), [0u8; 1 << 16]);
@@ -75,6 +60,29 @@ pub fn ask(d: char, q: &str) -> Option<io::Result<String>> {
         }
         Ok(paths_only(&String::from_utf8_lossy(&out)))
     })())
+}
+
+fn open_pipe(d: char, flags: u32, alive: impl Fn() -> bool) -> Option<io::Result<fs::File>> {
+    let name = pipe_name(d);
+    let mut attempt = 0;
+    let p = loop {
+        if !alive() { return None; }
+        // identification only: whoever holds the pipe must not act as the (maybe elevated) caller
+        match OpenOptions::new().read(true).write(true).custom_flags(flags).security_qos_flags(SECURITY_IDENTIFICATION).open(&name) {
+            Ok(p) => break p,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && attempt < PIPE_RETRY_ATTEMPTS => {
+                attempt += 1;
+                thread::sleep(PIPE_RETRY_DELAY);
+            }
+            Err(e) => return Some(Err(e)),
+        }
+    };
+    // any user can create a pipe of this name: one that is not the service's counts as no service
+    if !trusted(&p) {
+        return None;
+    }
+    Some(Ok(p))
 }
 
 /// The service runs elevated (SYSTEM task, or `rs --serve` from an admin shell), so its pipe belongs to SYSTEM or
@@ -266,6 +274,10 @@ pub fn request(q: &str, rules: &[&Exclude]) -> String {
 /// matches no file name): it is then asked the plain query. Either way the reply is filtered here too. None also for a
 /// drive that is excluded as a whole.
 pub fn ask_excluding(d: char, q: &str, rules: &[Exclude]) -> Option<io::Result<String>> {
+    ask_excluding_with(d, q, rules, ask)
+}
+
+fn ask_excluding_with(d: char, q: &str, rules: &[Exclude], ask: impl Fn(char, &str) -> Option<io::Result<String>>) -> Option<io::Result<String>> {
     let mine: Vec<&Exclude> = rules.iter().filter(|r| r.drive.is_none_or(|x| x == d)).collect();
     if mine.is_empty() {
         return ask(d, q);
@@ -353,19 +365,33 @@ pub fn ask_all(q: &str) -> Vec<String> {
 
 /// Also says whether at least one file index answered. No additional pipe requests are made.
 pub fn ask_all_with_index_status(q: &str) -> (Vec<String>, bool) {
+    let (mut paths, answered) = collect_paths(q, ask, || true);
+    pin_first(&mut paths, q, &pins(), |p| Path::new(p).exists());
+    (paths, answered)
+}
+
+/// Interactive clients do not leave superseded or unresponsive named-pipe reads queued ahead of new queries.
+pub fn ask_all_while(q: &str, pins: &[String], alive: impl Fn() -> bool) -> (Vec<String>, bool) {
+    let (mut paths, answered) = collect_paths(q, |d, q| interactive::ask(d, q, &alive), &alive);
+    if alive() {
+        pin_first(&mut paths, q, pins, |p| alive() && Path::new(p).exists());
+    }
+    (paths, answered)
+}
+
+fn collect_paths(q: &str, ask: impl Fn(char, &str) -> Option<io::Result<String>>, alive: impl Fn() -> bool) -> (Vec<String>, bool) {
     let rules = excludes();
     let mut answered = false;
     let mut out: Vec<String> = drive_letters()
-        .into_iter()
+        .into_iter().take_while(|_| alive())
         .filter_map(|d| {
-            let reply = ask_excluding(d, q, &rules)?.ok()?;
+            let reply = ask_excluding_with(d, q, &rules, &ask)?.ok()?;
             answered = true;
             Some(reply)
         })
         .flat_map(|s| s.lines().filter(|l| !l.is_empty() && !l.starts_with("... ")).map(String::from).collect::<Vec<_>>())
         .collect();
-    sort_paths(&mut out, q);
-    pin_first(&mut out, q, &pins(), |p| Path::new(p).exists());
+    if alive() { sort_paths(&mut out, q); }
     (out, answered)
 }
 

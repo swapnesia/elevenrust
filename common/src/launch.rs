@@ -133,6 +133,18 @@ pub fn executable_args(exe: &Path, args: &[&str]) -> bool {
     Command::new(exe).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
 }
 
+/// Starts a validated absolute executable directly with the desktop user's non-elevated token.
+/// No shell, shortcut arguments, associations, or elevation prompt are used.
+pub fn desktop_app_no_args(exe: &Path) -> bool {
+    let Some(dir) = exe.parent().filter(|_| exe.is_absolute() && exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))) else { return false };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    match unsafe { process_elevation(GetCurrentProcess()) } {
+        Some(false) => Command::new(exe).current_dir(dir).stdin(std::process::Stdio::null()).spawn().is_ok(),
+        Some(true) => as_session_user_in(&quoted_arg(&exe.to_string_lossy()), Some(dir)),
+        None => false,
+    }
+}
+
 /// The longest command line CreateProcess takes is 32767 UTF-16 units with its closing NUL; this leaves room.
 const MAX_CMDLINE: usize = 32_000;
 
@@ -272,6 +284,27 @@ fn elevated() -> bool {
 /// when it is missing): the token a program started from the desktop gets. Needs an elevated caller (CreateProcessWithTokenW
 /// wants SeImpersonatePrivilege). False when nothing was started.
 fn as_session_user(cmdline: &str) -> bool {
+    as_session_user_in(cmdline, None)
+}
+
+unsafe fn token_elevation(token: windows_sys::Win32::Foundation::HANDLE) -> Option<bool> {
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TokenElevation};
+    let mut e = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut n = 0;
+    (unsafe { GetTokenInformation(token, TokenElevation, (&raw mut e).cast(), size_of::<TOKEN_ELEVATION>() as u32, &mut n) } != 0)
+        .then_some(e.TokenIsElevated != 0)
+}
+
+unsafe fn process_elevation(process: windows_sys::Win32::Foundation::HANDLE) -> Option<bool> {
+    use windows_sys::Win32::{Foundation::CloseHandle, Security::TOKEN_QUERY, System::Threading::OpenProcessToken};
+    let mut token = std::ptr::null_mut();
+    if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 { return None; }
+    let value = unsafe { token_elevation(token) };
+    unsafe { CloseHandle(token) };
+    value
+}
+
+fn as_session_user_in(cmdline: &str, app_dir: Option<&Path>) -> bool {
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE},
         Security::{DuplicateTokenEx, SecurityImpersonation, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary},
@@ -285,7 +318,9 @@ fn as_session_user(cmdline: &str) -> bool {
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     unsafe {
         let mut mine = 0u32;
-        ProcessIdToSessionId(std::process::id(), &mut mine);
+        if ProcessIdToSessionId(std::process::id(), &mut mine) == 0 && app_dir.is_some() {
+            return false;
+        }
         // the donors in this session, sihost first
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap.is_null() || snap as isize == -1 {
@@ -313,7 +348,10 @@ fn as_session_user(cmdline: &str) -> bool {
         }
         CloseHandle(snap);
         donors.sort();
-        let dir = std::env::var("USERPROFILE").map(|d| wide(&d)).unwrap_or_else(|_| vec![0]);
+        let dir = match app_dir {
+            Some(d) => wide(&d.to_string_lossy()),
+            None => std::env::var("USERPROFILE").map(|d| wide(&d)).unwrap_or_else(|_| vec![0]),
+        };
         for (_, pid) in donors {
             let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if p.is_null() {
@@ -323,6 +361,10 @@ fn as_session_user(cmdline: &str) -> bool {
             let got = OpenProcessToken(p, TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY, &mut tok) != 0;
             CloseHandle(p);
             if !got {
+                continue;
+            }
+            if app_dir.is_some() && token_elevation(tok) != Some(false) {
+                CloseHandle(tok);
                 continue;
             }
             let dup = DuplicateTokenEx(tok, MAXIMUM_ALLOWED, std::ptr::null(), SecurityImpersonation, TokenPrimary, &mut prim) != 0;
