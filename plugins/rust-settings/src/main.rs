@@ -309,9 +309,11 @@ const BT_PAGE: usize = 4;
 const APPS_PAGE: usize = 5;
 const DEFAULT_APPS_PAGE: usize = 6;
 const WU_PAGE: usize = 7;
+const PERSONAL_PAGE: usize = 8;
 const MENU_PAGE: usize = 9;
 const SECURITY_PAGE: usize = 10;
 const SHORTCUTS_PAGE: usize = 11;
+const ABOUT_PAGE: usize = 12;
 
 thread_local! { static EXPANDED: RefCell<Option<String>> = const { RefCell::new(None) } } // the adapter whose details show
 thread_local! { static RADIO: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) } }
@@ -702,8 +704,10 @@ fn main() {
         SetProcessDPIAware();
         let dpi = GetDpiForSystem() as i32;
         let start = if let instance::Request::Page(page) = request { Some(page) } else { None };
-        let (pg, lay) = (pages(), display::layout()); // read before the borrow: COM calls inside can run the window procedure
-        APP.with_borrow_mut(|a| (a.pages, a.page, a.dpi, a.layout) = (pg, start.unwrap_or(0), dpi, lay));
+        let pg = pages();
+        // CreateWindowEx can re-enter proc before a deep link is ready; until
+        // goto opens that category, nothing should probe the default Display page.
+        APP.with_borrow_mut(|a| (a.pages, a.page, a.dpi, a.home) = (pg, start.unwrap_or(0), dpi, true));
         refresh_fonts();
         let (inst, class) = (GetModuleHandleW(null()), wide(instance::CLASS));
         let wc = WNDCLASSW { style: 0, lpfnWndProc: Some(proc), cbClsExtra: 0, cbWndExtra: 0, hInstance: inst, hIcon: LoadIconW(inst, 1 as _), hCursor: LoadCursorW(null_mut(), IDC_ARROW), hbrBackground: null_mut(), lpszMenuName: null(), lpszClassName: class.as_ptr() };
@@ -716,11 +720,8 @@ fn main() {
         frame(hwnd);
         winrust_common::icons::apply(hwnd, 1);
         MAIN.store(hwnd as isize, std::sync::atomic::Ordering::Relaxed);
-        wifi::watch(hwnd);
         if let Some(page) = start {
             goto(hwnd, page); // reads the page fresh and starts what it needs (a Wi-Fi scan, the Bluetooth lists)
-        } else {
-            APP.with_borrow_mut(|a| a.home = true);
         }
         SetTimer(hwnd, 2, 4000, None);
         let mut m: MSG = std::mem::zeroed();
@@ -812,6 +813,38 @@ mod tests {
     fn short_pages_do_not_scroll_and_long_ones_stop_at_the_end() {
         assert_eq!(max_scroll(3, 620), 0);
         assert_eq!(max_scroll(20, 620), ROWS_TOP + ROW_H * 20 + 24 - 620);
+    }
+
+    #[test]
+    fn home_builds_only_titles_without_probing_unopened_pages() {
+        let started = std::time::Instant::now();
+        let menu = pages();
+        let loaded = menu.iter().filter(|page| !page.rows.is_empty()).count();
+        eprintln!("settings home model: {:?}, {} titles, {loaded} populated pages", started.elapsed(), menu.len());
+        assert_eq!(menu.len(), PAGE_KEYS.len());
+        assert!(menu.iter().all(|page| !page.title.trim().is_empty()));
+        assert_eq!(loaded, 0, "a fresh home view must not probe devices, programs or drives");
+    }
+
+    #[test]
+    fn home_refresh_and_direct_navigation_only_fill_the_requested_category() {
+        unsafe {
+            let hwnd = CreateWindowExW(0, wide("STATIC").as_ptr(), null(), 0, 0, 0, 600, 400, null_mut(), null_mut(), null_mut(), null());
+            assert!(!hwnd.is_null(), "hidden test window");
+            let previous = APP.replace(App { pages: pages(), home: true, dpi: 96, ..App::default() });
+            refresh_page(hwnd);
+            assert!(APP.with_borrow(|a| a.pages.iter().all(|p| p.rows.is_empty())));
+            goto(hwnd, start_page(Some("ms-settings:personalization")).unwrap());
+            assert!(APP.with_borrow(|a| !a.home && a.page == PERSONAL_PAGE
+                && a.pages[a.page].rows.iter().any(|r| matches!(r, Row::Item(_, _, Cmd::UiFont)))
+                && a.pages.iter().enumerate().all(|(i, p)| i == PERSONAL_PAGE || p.rows.is_empty())));
+            goto(hwnd, start_page(Some("ms-settings:about")).unwrap());
+            assert!(APP.with_borrow(|a| a.page == ABOUT_PAGE
+                && a.pages[a.page].rows.iter().any(|r| matches!(r, Row::Item(_, _, Cmd::WinRustUpdate)))
+                && a.pages.iter().enumerate().all(|(i, p)| [PERSONAL_PAGE, ABOUT_PAGE].contains(&i) || p.rows.is_empty())));
+            APP.set(previous);
+            DestroyWindow(hwnd);
+        }
     }
 
     #[test]

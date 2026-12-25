@@ -205,7 +205,8 @@ pub(super) unsafe fn choose(hwnd: HWND, op: Op, i: usize) {
                 if l != lang!() {
                     let written = winrust_common::set_lang(l);
                     // the titles and rows of this window are read again right away; the other programs follow the broadcast
-                    APP.with_borrow_mut(|a| a.pages = pages());
+                    let localized = pages();
+                    APP.with_borrow_mut(|a| a.pages = localized);
                     unsafe { refresh_page(hwnd) };
                     note(language_feedback::save_message(l, written).to_owned());
                 }

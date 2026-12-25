@@ -146,8 +146,20 @@ pub(super) fn note(s: String) {
 /// outside the borrow of the state: the Win32/COM calls that read them can run the window procedure (STA message pumping).
 pub(super) unsafe fn refresh_page(hwnd: HWND) {
     unsafe {
-        let (page, busy, mut apps) = APP.with_borrow_mut(|a| (a.page, a.pick.is_some() || a.drag.is_some() || a.arr.is_some(), a.apps.take()));
-        let (rows, layout) = if busy { (None, None) } else { (dynamic(page, &mut apps), (page == 0).then(display::layout)) };
+        if APP.with_borrow(|a| a.home) {
+            InvalidateRect(hwnd, null(), 0);
+            return;
+        }
+        let (page, busy, empty, mut apps) = APP.with_borrow_mut(|a| (
+            a.page, a.pick.is_some() || a.drag.is_some() || a.arr.is_some(),
+            a.pages.get(a.page).is_some_and(|p| p.rows.is_empty()), a.apps.take(),
+        ));
+        let (rows, layout) = if busy {
+            (None, None)
+        } else {
+            let rows = dynamic(page, &mut apps).or_else(|| if empty { initial_static_rows(page) } else { None });
+            (rows, (page == 0).then(display::layout))
+        };
         APP.with_borrow_mut(|a| {
             a.apps = apps;
             if let Some(l) = layout {
@@ -193,6 +205,8 @@ pub(super) unsafe fn goto(hwnd: HWND, i: usize) {
         match i {
             APPS_PAGE => open_app_search(hwnd),
             NET_PAGE => {
+                static WATCH: std::sync::Once = std::sync::Once::new();
+                WATCH.call_once(|| wifi::watch(hwnd));
                 wifi::scan();
                 hotspot::refresh(ping);
             }
@@ -395,7 +409,7 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                         if let Some(file) = sys::pick_file(hwnd, live::FILTER) {
                             match live::add(std::path::Path::new(&file)) {
                                 Ok(()) => {
-                                    APP.with_borrow_mut(|a| a.pages = pages()); // the list has a new row
+                                    APP.with_borrow_mut(|a| a.pages[PERSONAL_PAGE].rows.clear()); // reload this gallery only
                                     refresh_page(hwnd);
                                 }
                                 Err(e) => say(e),
