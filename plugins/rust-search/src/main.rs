@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod common;
+mod reply_cache;
 use common::*;
 use winrust_common::content::{self, LIST};
 use winrust_common::search::{Exclude, REQUEST_MAX, ask_excluding, excludes, is_launchable_ext, parse_excludes, path_tier, strip_app_ext};
@@ -43,6 +44,7 @@ const _: () = assert!(size_of::<Ent>() == 10);
 #[derive(Default)]
 struct Index {
     ents: Vec<Ent>,
+    replies: reply_cache::ReplyCache, // tied to this volume image; never part of the snapshot
     arena: Vec<u8>,
     live: usize,
     garbage: usize, // arena bytes owned by deleted/renamed entries
@@ -66,6 +68,7 @@ impl Index {
         if rec >= MAX_REC || name.len() > u16::MAX as usize {
             return;
         }
+        self.replies.clear();
         if rec >= self.ents.len() {
             // grow in fixed chunks: after shrink() a doubling Vec would double the whole index
             if rec >= self.ents.capacity() {
@@ -94,6 +97,7 @@ impl Index {
     fn remove(&mut self, frn: u64) {
         if let Some(e) = self.ents.get_mut((frn & REC_MASK) as usize) {
             if e.len > 0 {
+                self.replies.clear();
                 self.garbage += e.len as usize;
                 e.len = 0;
                 self.live -= 1;
@@ -239,7 +243,7 @@ impl Index {
             seen += 1;
             used = used.checked_add(e.len as usize)?;
         }
-        (seen as u64 == live).then(|| (Index { ents, arena, live: seen, garbage: bytes.saturating_sub(used) }, jid, usn))
+        (seen as u64 == live).then(|| (Index { ents, arena, live: seen, garbage: bytes.saturating_sub(used), replies: Default::default() }, jid, usn))
     }
 
     /// Drop the slack left by growth; call once after the initial scan.
@@ -403,6 +407,9 @@ fn maintain(drive: char, sh: Arc<Mutex<Shared>>) {
     loop {
         let t0 = Instant::now();
         tail(drive, &sh);
+        // The old image may still serve requests while a volume reconnects, but it no longer
+        // has a reliable journal cursor. Do not cache answers until a fresh image replaces it.
+        sh.lock().unwrap().idx.replies.suspend();
         backoff = next_backoff(backoff, t0.elapsed());
         thread::sleep(Duration::from_secs(backoff)); // never spin or hammer a resetting disk
         loop {
@@ -552,6 +559,11 @@ fn query(idx: &Index, drive: char, terms: &[String], rules: &[Exclude]) -> (Vec<
 /// Rank one fixed-size candidate block at a time. The record number breaks ties, so a stable index
 /// gives disjoint pages even when the parallel scan returns the same candidates in a different order.
 fn query_page(idx: &Index, drive: char, terms: &[String], rules: &[Exclude], offset: usize) -> (Vec<String>, usize) {
+    let (rows, total) = ranked_page(idx, drive, terms, rules, offset);
+    (rows.into_iter().map(|(_, p)| p).collect(), total)
+}
+
+fn ranked_page(idx: &Index, drive: char, terms: &[String], rules: &[Exclude], offset: usize) -> (Vec<(u32, String)>, usize) {
     // Launchable entries are candidates first so a name-length cut cannot drop them behind data files or folders.
     let candidate = |rec, n: &str| {
         if !terms.iter().all(|t| term_matches(n, t)) || (!rules.is_empty() && excluded(idx, drive, rec, rules)) {
@@ -581,42 +593,56 @@ fn query_page(idx: &Index, drive: char, terms: &[String], rules: &[Exclude], off
     let block = &mut hits[start..];
     if block.len() > CAND { block.select_nth_unstable(CAND - 1); }
     // Ties: OS component stores (WinSxS, WindowsApps) last, then shorter paths first.
-    let mut paths: Vec<(u8, u8, u8, usize, String)> = block.iter().take(CAND).copied()
+    let mut paths: Vec<(u8, u8, u8, usize, String, u32)> = block.iter().take(CAND).copied()
         .map(|(_, rank, _, f)| {
             let p = full_path(idx, drive, f);
             let l = p.to_lowercase();
             let tier = path_tier(&l);
             let junk = JUNK.iter().any(|j| l.contains(j)) as u8;
-            (tier, rank, junk, p.len(), p)
+            (tier, rank, junk, p.len(), p, f)
         })
         .collect();
     paths.sort_unstable();
-    (paths.into_iter().skip(offset - start).take(SHOW).map(|t| t.4).collect(), total)
+    (paths.into_iter().skip(offset - start).take(SHOW).map(|t| (t.5, t.4)).collect(), total)
 }
 
 const JUNK: [&str; 2] = ["\\winsxs\\", "\\windowsapps\\"];
 
-fn render(idx: &Index, drive: char, terms: &[String], rules: &[Exclude]) -> String {
-    // A colon cannot occur in a Windows file name. Keep the existing line protocol and exclusions.
-    let (offset, terms) = match terms.first().and_then(|t| t.strip_prefix("page:")) {
-        Some(n) => {
-            let Some(offset) = n.parse::<usize>().ok().and_then(|p| p.checked_sub(1)).and_then(|p| p.checked_mul(SHOW))
-                else { return String::new() };
-            (offset, &terms[1..])
-        }
+fn page_terms(terms: &[String]) -> Option<(usize, &[String])> {
+    let (offset, terms) = match terms.first()?.strip_prefix("page:") {
+        Some(n) => (n.parse::<usize>().ok()?.checked_sub(1)?.checked_mul(SHOW)?, &terms[1..]),
         None => (0, terms),
     };
-    if terms.is_empty() { return String::new(); }
-    let (paths, total) = query_page(idx, drive, terms, rules, offset);
-    let mut out = paths.join("\n");
-    if !out.is_empty() {
-        out.push('\n');
-    }
-    let remaining = total.saturating_sub(offset + paths.len());
-    if remaining > 0 {
-        out += &format!("... {remaining} more (page:{})\n", offset / SHOW + 2);
-    }
+    (!terms.is_empty()).then_some((offset, terms))
+}
+
+fn page_text(paths: impl ExactSizeIterator<Item=String>, total: usize, offset: usize) -> String {
+    let remaining = total.saturating_sub(offset.saturating_add(paths.len()));
+    let mut out = String::new();
+    for p in paths { out.push_str(&p); out.push('\n'); }
+    if remaining > 0 { out += &format!("... {remaining} more (page:{})\n", offset / SHOW + 2); }
     out
+}
+
+fn render(idx: &Index, drive: char, terms: &[String], rules: &[Exclude]) -> String {
+    let Some((offset, terms)) = page_terms(terms) else { return String::new() };
+    let (rows, total) = ranked_page(idx, drive, terms, rules, offset);
+    page_text(rows.into_iter().map(|(_, p)| p), total, offset)
+}
+
+/// Only complete filename pages pass through here. File contents and LIST replies never enter
+/// the cache. On a hit, materialize current paths from bounded record IDs, not stored path strings.
+fn filename_reply(idx: &mut Index, drive: char, client: u32, request: &str) -> String {
+    if let Some(page) = idx.replies.get(client, drive, request) {
+        return page_text(page.ids.iter().map(|&id| full_path(idx, drive, id)), page.total, page.offset);
+    }
+    let (q, rest) = request.split_once('\n').unwrap_or((request, ""));
+    let terms = split_terms(q);
+    let Some((offset, terms)) = page_terms(&terms) else { return String::new() };
+    let rules: Vec<_> = parse_excludes(rest).into_iter().filter(|r| r.drive.is_none_or(|d| d == drive)).collect();
+    let (rows, total) = ranked_page(idx, drive, terms, &rules, offset);
+    idx.replies.remember(client, drive, request, rows.iter().map(|(id, _)| *id), total, offset);
+    page_text(rows.into_iter().map(|(_, p)| p), total, offset)
 }
 
 /// The reply to a content search's request `\u{2}folder\u{2}ext,ext`: every file under the folder with one of those
@@ -696,6 +722,20 @@ fn serve(drive: char, allow: Option<String>) -> Result<(), String> {
     answer(own as HANDLE, drive, &idx)
 }
 
+fn service_reply(pipe: HANDLE, drive: char, idx: &Mutex<Shared>, request: &str) -> Option<String> {
+    let (q, rest) = request.split_once('\n').unwrap_or((request, ""));
+    if q.trim().is_empty() { return None; }
+    if let Some(list) = q.strip_prefix(LIST) {
+        let rules: Vec<_> = parse_excludes(rest).into_iter().filter(|r| r.drive.is_none_or(|d| d == drive)).collect();
+        return Some(list_files(&idx.lock().unwrap().idx, drive, list, &rules));
+    }
+    let mut client = 0;
+    // This is a reuse partition, not authentication. The existing local pipe DACL authorizes
+    // every request before we get here. If Windows cannot identify the client, skip caching.
+    if unsafe { GetNamedPipeClientProcessId(pipe, &mut client) } == 0 { client = 0; }
+    Some(filename_reply(&mut idx.lock().unwrap().idx, drive, client, request))
+}
+
 /// One pipe instance: a client at a time, for ever.
 fn answer(pipe: HANDLE, drive: char, idx: &Mutex<Shared>) -> ! {
     loop {
@@ -707,15 +747,7 @@ fn answer(pipe: HANDLE, drive: char, idx: &Mutex<Shared>) -> ! {
             if let Ok(n) = f.read(&mut buf) {
                 // the typed text, then the client's exclusions, one per line (common/src/search.rs, request)
                 let req = String::from_utf8_lossy(&buf[..n]);
-                let (q, rest) = req.split_once('\n').unwrap_or((&req, ""));
-                let list = q.strip_prefix(LIST);
-                let terms = if list.is_some() { vec![] } else { split_terms(q) };
-                let rules: Vec<Exclude> = parse_excludes(rest).into_iter().filter(|r| r.drive.is_none_or(|d| d == drive)).collect();
-                let out = match list {
-                    Some(l) => Some(list_files(&idx.lock().unwrap().idx, drive, l, &rules)),
-                    None => (!terms.is_empty()).then(|| render(&idx.lock().unwrap().idx, drive, &terms, &rules)),
-                };
-                if let Some(out) = out {
+                if let Some(out) = service_reply(pipe, drive, idx, &req) {
                     let _ = f.write_all(out.as_bytes());
                     let _ = f.sync_all(); // FlushFileBuffers: wait until the client has read the reply
                 }
@@ -975,6 +1007,119 @@ mod tests {
             for q in ["報表a", "🍎", "äpfel", "a", "", "txt", "é"] {
                 assert_eq!(contains_ci(name, q), name.to_lowercase().contains(q));
             }
+        }
+    }
+
+    #[test]
+    fn wire_page_cache_matches_independent_ranking_and_loses_no_new_entries() {
+        let mut idx = sample();
+        for i in 100..4700 {
+            let n = ["\u{130}nput-Alpha", "Alpha", "\u{4eac}Alpha", "z-ALPHA"][i % 4];
+            let ext = ["EXE", "lnk", "txt"][i % 3];
+            idx.insert(i as u64, [5,6,10][i % 3], &format!("{n}-{}.{ext}", i % 107));
+        }
+        for (q, rest) in [("a", ""), ("page:2 a", ""), ("page:11 a", ""), ("a", "C:\\Users\\Docs\nWinSxS"),
+            ("a", "WinSxS\nC:\\Users\\Docs"), ("i\u{307}", ""), ("*.lnk", "C:\\Users\\Docs"),
+            ("\u{4eac}", "D:\\Users"), ("nothing matches", ""), ("page:99999 a", "")] {
+            let wire = format!("{q}\n{rest}");
+            let terms = split_terms(q);
+            let (offset, terms) = page_terms(&terms).unwrap();
+            let (paths,n) = exhaustive_page(&idx,terms,&parse_excludes(rest),offset);
+            // Independent serializer: compare exact paths, continuation line and final newline.
+            let mut oracle = paths.join("\n");
+            if !paths.is_empty() { oracle.push('\n'); }
+            let left = n.saturating_sub(offset + paths.len());
+            if left != 0 { oracle += &format!("... {left} more (page:{})\n", offset / SHOW + 2); }
+            for client in [27,27,81,0] {
+                assert_eq!(filename_reply(&mut idx, 'C', client, &wire), oracle, "{wire}");
+            }
+            assert!(idx.replies.get(0, 'C', &wire).is_none());
+        }
+        const Q: &str = "wanted\nhidden";
+        assert_eq!(filename_reply(&mut idx,'C',27,Q), "");
+        idx.insert(80, 5, "Docs2");
+        idx.insert(81, 80, "wanted.txt");
+        assert_eq!(filename_reply(&mut idx,'C',27,Q), "C:\\Users\\Docs2\\wanted.txt\n");
+        idx.insert(80, 5, "hidden");
+        assert_eq!(filename_reply(&mut idx,'C',27,Q), "");
+        idx.insert(80, 5, "changed");
+        assert_eq!(filename_reply(&mut idx,'C',27,Q), "C:\\Users\\changed\\wanted.txt\n");
+        idx.remove(81);
+        assert_eq!(filename_reply(&mut idx,'C',27,Q), "");
+        idx.replies.suspend();
+        assert!(idx.replies.get(27,'C',Q).is_none(), "lost journal invalidates even unchanged rows");
+        assert_eq!(filename_reply(&mut idx,'C',27,Q), "");
+        assert!(idx.replies.get(27,'C',Q).is_none(), "old image stays uncached during rebuild");
+        let (mut restored, ..) = Index::read_from(&snapshot(&idx)).unwrap();
+        assert!(restored.replies.get(27,'C',Q).is_none(), "snapshot must not restore previous cache");
+        assert!(Index::new().replies.get(27,'C',Q).is_none(), "a rescan gets a new cache");
+        assert_eq!(filename_reply(&mut restored,'C',27,Q), "");
+    }
+
+    #[test]
+    fn local_pipe_partitions_filename_pages_and_bypasses_content_lists() {
+        // Fresh same-process local pipe, synthetic volume image, no running/installing a service.
+        let name = format!(r"\\.\pipe\elevenrust-fixture-filename-page-{}", std::process::id());
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let handle = unsafe { CreateNamedPipeW(wide.as_ptr(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 8192, 8192, 0, ptr::null()) };
+        assert_ne!(handle, INVALID_HANDLE_VALUE);
+        let mut server = unsafe { File::from_raw_handle(handle as _) };
+        let mut client = fs::OpenOptions::new().read(true).write(true).open(name).unwrap();
+        let connected = unsafe { ConnectNamedPipe(handle, ptr::null_mut()) };
+        assert!(connected != 0 || unsafe { GetLastError() } == ERROR_PIPE_CONNECTED);
+        let sh = Mutex::new(Shared { idx: sample(), jid: 11, usn: 22, dirty: false });
+        let q = "report\n\\WinSxS";
+        let list = format!("{LIST}C:\\Users{LIST}txt");
+        for req in [q, q, &list] {
+            client.write_all(req.as_bytes()).unwrap();
+            let mut buffer = vec![0; req.len()];
+            server.read_exact(&mut buffer).unwrap();
+            let text = service_reply(handle,'C',&sh,str::from_utf8(&buffer).unwrap()).unwrap();
+            server.write_all(text.as_bytes()).unwrap();
+            let mut reply = vec![0; text.len()];
+            client.read_exact(&mut reply).unwrap();
+            if req == q {
+                assert_eq!(str::from_utf8(&reply).unwrap(), "C:\\Users\\Docs\\report\nC:\\Users\\Docs\\Report Final.TXT\n");
+                assert!(sh.lock().unwrap().idx.replies.get(std::process::id(),'C',q).is_some());
+            } else {
+                assert_eq!(str::from_utf8(&reply).unwrap(), format!("{LIST}ok\nC:\\Users\\Docs\\Report Final.TXT"));
+                assert!(sh.lock().unwrap().idx.replies.get(std::process::id(),'C',req).is_none());
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "synthetic A/B; no volume or live pipe access"]
+    fn bench_identical_filename_requests() {
+        let mut idx = Index::new();
+        idx.insert(1, 0, "fixture");
+        for n in 2..200 { idx.insert(n, 1, &format!("d{n}")); }
+        for n in 200..600_200 {
+            let stem = ["Fixture-Alpha", "\u{130}nput-alpha", "notepad", "library", "delta"][n as usize % 5];
+            let ext = ["dll", "txt", "exe", "lnk", "log", "dat", "bak"][n as usize % 7];
+            idx.insert(n, 2 + (n % 198), &format!("{stem}-{}.{ext}", n % 111113));
+        }
+        idx.shrink();
+        let workload = ["notepad", "*.dll", "a\nC:\\fixture\\d2\nbin", "page:11 a", "i\u{307}", "absent-key"];
+        let mut uncached = [Vec::new(),Vec::new(),Vec::new(),Vec::new(),Vec::new(),Vec::new()];
+        let mut warm = uncached.clone();
+        for n in 0..8 {
+            for (i,&q) in workload.iter().enumerate() {
+                let a = Instant::now();
+                let control = filename_reply(&mut idx, 'C', 0, q);
+                let elapsed_a = a.elapsed().as_micros();
+                let b = Instant::now();
+                let cached = filename_reply(&mut idx, 'C', 27, q);
+                let elapsed_b = b.elapsed().as_micros();
+                assert_eq!(control,cached);
+                if n>0 { uncached[i].push(elapsed_a); warm[i].push(elapsed_b); }
+                std::hint::black_box(cached);
+            }
+        }
+        for (i, label) in ["stem","extension","exclude","deep page","unicode","empty"].into_iter().enumerate() {
+            uncached[i].sort_unstable(); warm[i].sort_unstable();
+            eprintln!("{label} median of 7: uncached {} us, repeated {} us", uncached[i][3],warm[i][3]);
         }
     }
 

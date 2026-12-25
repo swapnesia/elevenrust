@@ -1,6 +1,8 @@
 //! topbar: lang (split out of main.rs; shares its items through `super::*`).
 use super::*;
 mod profile;
+mod watch;
+use watch::{InputWatch, reconcile_timer};
 pub(crate) use profile::{current_name, has_icon, paint_language};
 
 type Choice = (HKL, Option<profile::Profile>);
@@ -351,8 +353,12 @@ fn chinese_mode(query: impl Fn(WPARAM) -> Option<usize>) -> Option<&'static str>
     Some(if conversion & IME_CMODE_NATIVE as usize != 0 { "中" } else { "英" })
 }
 
+fn has_live_mode(layout: HKL) -> bool {
+    layout as usize & 0x3ff == LANG_CHINESE as usize // PRIMARYLANGID; Shift can switch mode with the same HKL
+}
+
 unsafe fn lang_name(target: HWND, layout: HKL) -> Option<String> {
-    if layout as usize & 0x3ff == LANG_CHINESE as usize { // PRIMARYLANGID
+    if has_live_mode(layout) {
         let ime = ImmGetDefaultIMEWnd(target);
         if !ime.is_null() && let Some(label) = chinese_mode(|command| {
             let mut reply = 0;
@@ -391,16 +397,44 @@ pub(crate) unsafe fn stop() {
 }
 
 pub(crate) unsafe fn refresh_lang() {
+    queue_language(lang_target());
+}
+
+unsafe fn queue_language(target: HWND) {
     if LANG_BUSY.swap(true, Relaxed) {
         return;
     }
-    if LANG_WORK.lock().unwrap().as_ref().is_none_or(|tx| tx.send(lang_target() as isize).is_err()) {
+    if LANG_WORK.lock().unwrap().as_ref().is_none_or(|tx| tx.send(target as isize).is_err()) {
         LANG_BUSY.store(false, Relaxed);
     }
 }
 
+// Foreground / layout signals use the current focus rather than a stale HWND or HKL
+// carried by a shell message. The one-second status tick covers missed signals.
+pub(crate) unsafe fn sync_watch(bar: HWND, force: bool) {
+    let target = lang_target();
+    let layout = GetKeyboardLayout(GetWindowThreadProcessId(target, null_mut()));
+    let watch = InputWatch { ime: has_live_mode(layout), drag: drop_target::needs_poll() };
+    INPUT_WATCH.set(watch);
+    let armed = reconcile_timer(FAST_ARMED.get(), watch.needs_timer(), |on| {
+        if on { SetTimer(bar, LANG_TIMER, 80, None) != 0 } else { KillTimer(bar, LANG_TIMER) != 0 }
+    });
+    FAST_ARMED.set(armed);
+    let same = LANG_SOURCE.get() == Some((target as isize, layout as isize));
+    if force && LANG_BUSY.load(Relaxed) { RECHECK.set(true); }
+    if watch.needs_query(same, force, armed) { queue_language(target); }
+    if watch.drag && !armed { drop_target::poll(); }
+}
+
+pub(crate) unsafe fn fast_tick() {
+    let watch = INPUT_WATCH.get();
+    if watch.ime { refresh_lang(); } // Shift can change mode without a foreground or layout event
+    if watch.drag { drop_target::poll(); }
+}
+
 pub(crate) unsafe fn lang_ready(bar: HWND) {
     LANG_BUSY.store(false, Relaxed);
+    let recheck = RECHECK.replace(false);
     let Some(result) = LANG_RESULT.lock().unwrap().take() else {
         refresh_lang();
         return;
@@ -409,7 +443,7 @@ pub(crate) unsafe fn lang_ready(bar: HWND) {
     let layout = GetKeyboardLayout(GetWindowThreadProcessId(target, null_mut()));
     let source = (result.0, result.1);
     if source != (target as isize, layout as isize) {
-        refresh_lang();
+        sync_watch(bar, true);
         return;
     }
     let changed = profile::update(layout);
@@ -417,11 +451,17 @@ pub(crate) unsafe fn lang_ready(bar: HWND) {
     if update_language_label(&result) || changed {
         InvalidateRect(bar, null(), 0);
     }
+    if recheck || INPUT_WATCH.get().ime != has_live_mode(layout) {
+        sync_watch(bar, recheck);
+    }
 }
 
 thread_local! {
     pub(crate) static LANG_LABEL: RefCell<String> = const { RefCell::new(String::new()) };
     static LANG_SOURCE: Cell<Option<(isize, isize)>> = const { Cell::new(None) };
+    static INPUT_WATCH: Cell<InputWatch> = const { Cell::new(InputWatch { ime: false, drag: false }) };
+    static RECHECK: Cell<bool> = const { Cell::new(false) }; // a layout/settings signal arrived while the worker was busy
+    static FAST_ARMED: Cell<bool> = const { Cell::new(false) };
     pub(crate) static SIG: Cell<(u64, u32)> = const { Cell::new((0, 0)) }; // (hash of the last painted state, ticks since the last repaint)
 }
 
@@ -447,6 +487,13 @@ mod tests {
         assert_eq!(layout_short("00020418", "ROM"), "ROP");
         assert_eq!(layout_short("00010418", "ROM"), "ROS");
         assert_eq!(layout_short("00000410", "ITA"), "ITA");
+    }
+}
+
+#[test]
+fn only_layouts_displaying_a_live_conversion_mode_need_fast_sampling() {
+    for (id, live) in [(0x0409_0409usize, false), (0x0419_0419, false), (0xe001_0804, true), (0xe001_0404, true)] {
+        assert_eq!(has_live_mode(id as HKL), live);
     }
 }
 

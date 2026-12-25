@@ -288,6 +288,8 @@ thread_local! {
     static OWN_PRESS: Cell<bool> = const { Cell::new(false) }; // a held click of our own on a bar is no drag
 }
 
+pub(crate) fn needs_poll() -> bool { !INSTALLED.get() }
+
 /// A held click of our own on a bar (a button drag, a pill press) is no file drag: the poll ignores it.
 pub(crate) fn bar_press(down: bool) {
     OWN_PRESS.set(down);

@@ -924,6 +924,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
     if msg == WM_SETTINGCHANGE {
         clear_clock_date(); // regional formats can change during the day
+        if BAR.load(Relaxed) == hwnd as isize { lang::sync_watch(hwnd, true); }
         // Send the usual style notification once, so open plugins also rebuild their text fonts.
         if wp == SPI_SETNONCLIENTMETRICS as usize && BAR.load(Relaxed) == hwnd as isize {
             i18n::style::broadcast();
@@ -953,6 +954,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
     }
     if msg != 0 && msg == SH_MSG.get() {
+        if wp == HSHELL_LANGUAGE as usize {
+            lang::sync_watch(hwnd, true);
+            return 0;
+        }
         if wp == 5 && lp != 0 {
             return min_rect(lp as usize, hwnd) as isize; // HSHELL_GETMINRECT
         }
@@ -985,6 +990,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         return 0;
     }
     match msg {
+        WM_INPUTLANGCHANGE => {
+            if BAR.load(Relaxed) == hwnd as isize { lang::sync_watch(hwnd, true); }
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
         WM_INPUT => {
             touchpad::input(lp);
             return DefWindowProcW(hwnd, msg, wp, lp);
@@ -1085,10 +1094,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 second::invalidate();
             }
         }
-        WM_TIMER if wp == LANG_TIMER => {
-            refresh_lang();
-            drop_target::poll(); // a drag held over a button of an elevated bar (no drop target there) brings its window forward
-        }
+        WM_TIMER if wp == LANG_TIMER => lang::fast_tick(),
         LANG_READY => lang_ready(hwnd),
         WM_TIMER if wp == 9 => _ = InvalidateRect(hwnd, null(), 0), // the next charging bar
         WM_TIMER if wp == 4 => {
@@ -1162,6 +1168,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_TIMER if wp == search_button::READY_TIMER => search_button::tick(hwnd),
         WM_TIMER => {
+            if wp == 1 { lang::sync_watch(hwnd, false); }
             second::follow_hidden(); // a display taken off or put back on the list in rust-settings
             if bar_sliding() {
                 return 0;
@@ -1604,14 +1611,13 @@ fn main() {
         RegisterShellHookWindow(hwnd);
         hide_taskbar();
         lang::init(hwnd);
-        refresh_lang();
+        lang::sync_watch(hwnd, true);
         place(hwnd);
         refresh();
         update_remote_fg(GetForegroundWindow());
         quick::refresh();
         announce(); // apps already running re-add their icons to us
         SetTimer(hwnd, 1, 1000, None); // status poll; windows come from win_event
-        SetTimer(hwnd, LANG_TIMER, 80, None); // Shift can change IME mode without changing the layout or focus
         BAR.store(hwnd as isize, Relaxed);
         touchpad::listen(hwnd); // three-finger swipe down: Explorer's own does nothing while its taskbar is hidden
         i18n::shortcuts::allow_broadcast(hwnd as _); // the bar may run elevated, rust-shortcuts does not
