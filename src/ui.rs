@@ -1847,8 +1847,8 @@ pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
         WM_TIMER if wp == 1 => {
             InvalidateRect(hwnd, null(), 0); // the progress page's animation
         }
-        // Finish the file transaction or the verified handoff before closing.
-        WM_CLOSE if BUSY.load(Relaxed) || update::AUTO_WRITING.load(Relaxed) || HANDOFF_BUSY.load(Relaxed) => {}
+        // Preserve the transaction during writes; never trap the user behind a Windows launch warning.
+        WM_CLOSE if BUSY.load(Relaxed) || update::AUTO_WRITING.load(Relaxed) => {}
         WM_DESTROY => {
             LANG_OPEN.with(|o| {
                 if let Some(h) = o.take() {

@@ -155,7 +155,7 @@ fn consecutive_launcher_checks_apply_new_stable_releases_then_become_no_ops() {
             let verified = feed.verified(floor, true).unwrap().unwrap();
             let bundle = bundle::parse(verified.bytes(), verified.version(), &expected_names()).unwrap().unwrap();
             let actions = bundle::plan(&bundle, verified.bytes(), verified.version(), marker.clone(), &old,
-                installed.clone(), |_, path| fs::read(f.0.join(path)).map(Some).map_err(|e| e.to_string())).unwrap();
+                installed.to_vec(), |_, path| fs::read(f.0.join(path)).map(Some).map_err(|e| e.to_string())).unwrap();
             assert_eq!(actions.len(), expected_writes);
             transaction::apply(&f.0, &work, &actions, &allowed).unwrap();
             assert_eq!(fs::read(f.0.join(&executable)).unwrap(), fake_pe(byte));
