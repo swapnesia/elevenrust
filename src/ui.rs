@@ -243,6 +243,7 @@ fn restore_desktop_box() -> Box4 {
 }
 
 fn primary_disabled() -> bool {
+    if SETUP_STALE.get() { return true; }
     match INSTALL_MODE.get() {
         ID_DESKTOP => desktop_steps(true).is_empty(),
         ID_RECOMMENDED => safe_steps().1,
@@ -564,13 +565,15 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         ui.text(label, [56.0, y, SIDE_W - 8.0, y + 38.0], 13.5, if cur { 600 } else { 400 }, fg, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
     let downloading = DOWNLOAD_BUSY.load(Relaxed);
-    let ready = RELEASE_READY.with_borrow(|release| release.is_some());
-    let disabled = downloading || BUSY.load(Relaxed);
+    let (ready, installed_ready) = RELEASE_READY.with_borrow(|release|
+        (release.is_some(), matches!(release, Some(ReadyRelease::Installed(_)))));
+    let disabled = downloading || HANDOFF_BUSY.load(Relaxed) || BUSY.load(Relaxed);
     let status = RELEASE_LINE.with_borrow(|s| s.clone());
     ui.text(&status, [20.0, WIN_H - 202.0, SIDE_W - 16.0, WIN_H - 142.0], 12.5, 400, if ready { GOOD } else { DIM },
         DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_EDITCONTROL);
     if ready {
-        button(&ui, open_release_box(w), t!("Открыть обновление", "Open update"), if disabled { 3 } else { 0 }, hot(ID_OPEN_RELEASE) && !disabled);
+        let label = if installed_ready { t!("Открыть новую версию", "Reopen setup") } else { t!("Открыть обновление", "Open update") };
+        button(&ui, open_release_box(w), label, if disabled { 3 } else { 0 }, hot(ID_OPEN_RELEASE) && !disabled);
     }
     let check_text = if downloading { t!("Проверяем…", "Checking…") } else { t!("Перепроверить · F5", "Check again · F5") };
     button(&ui, update_box(w), check_text, if disabled { 3 } else { 1 }, hot(ID_UPDATE) && !disabled);
@@ -939,8 +942,12 @@ thread_local! {
     static DIALOG_REVIEWED: Cell<bool> = const { Cell::new(false) };
 }
 
+fn dismiss_dialog() -> bool {
+    DIALOG.with_borrow(|d| d.as_ref().is_some_and(|d| matches!(d.act, Act::Dismiss)))
+}
+
 fn can_confirm_dialog() -> bool {
-    DIALOG_REVIEWED.get() || DIALOG.with_borrow(|d| d.as_ref().is_some_and(|d| matches!(d.act, Act::Dismiss)))
+    dismiss_dialog() || (!mutations_locked() && DIALOG_REVIEWED.get())
 }
 
 fn scroll_dialog(hwnd: HWND, amount: f32) {
@@ -958,24 +965,19 @@ pub(crate) unsafe fn hit(hwnd: HWND, lp: isize) -> Option<usize> {
     let inside = |b: Box4| x >= b[0] * s && x <= b[2] * s && y >= b[1] * s && y <= b[3] * s;
     if SETTINGS.get().is_some() {
         let (_, _, closeb) = settings_boxes(w);
-        return if inside(switch_box(w)) { Some(ID_SWITCH) } else if inside(closeb) { Some(ID_CANCEL) } else { None };
+        return if inside(switch_box(w)) && !mutations_locked() { Some(ID_SWITCH) } else if inside(closeb) { Some(ID_CANCEL) } else { None };
     }
     if DIALOG.with_borrow(|d| d.is_some()) {
         let (_, cancel, ok) = dialog_boxes(w);
         return if inside(ok) && can_confirm_dialog() { Some(ID_OK) } else if inside(cancel) { Some(ID_CANCEL) } else { None };
     }
-    if BUSY.load(Relaxed) {
-        return None;
-    }
-    if inside(lang_box(w)) {
-        return Some(ID_LANG);
-    }
+    if BUSY.load(Relaxed) || HANDOFF_BUSY.load(Relaxed) { return None; }
     if !DOWNLOAD_BUSY.load(Relaxed) && inside(open_release_box(w)) && RELEASE_READY.with_borrow(|r| r.is_some()) {
         return Some(ID_OPEN_RELEASE);
     }
-    if !DOWNLOAD_BUSY.load(Relaxed) && inside(update_box(w)) {
-        return Some(ID_UPDATE);
-    }
+    if !DOWNLOAD_BUSY.load(Relaxed) && inside(update_box(w)) { return Some(ID_UPDATE); }
+    if SETUP_STALE.get() { return None; }
+    if inside(lang_box(w)) { return Some(ID_LANG); }
     let n_inst = rows().any(|i| INSTALLED[i].load(Relaxed));
     match PAGE.get() {
         0 => {
@@ -1033,7 +1035,7 @@ pub(crate) unsafe fn hit(hwnd: HWND, lp: isize) -> Option<usize> {
 /// Runs `job` off the UI thread; its Ok/Err text becomes the status line and the done page follows. `which` = plugin
 /// index, n = rollback.
 pub(crate) fn start(hwnd: HWND, which: usize, job: impl FnOnce() -> Result<String, String> + Send + 'static) {
-    if DOWNLOAD_BUSY.load(Relaxed) { return; }
+    if mutations_locked() || unsafe { check_setup_stale(hwnd) } { return; }
     JOB.store(which, Relaxed);
     BUSY.store(true, Relaxed);
     REMOVING_ALL.set(which == PLUGINS.len());
@@ -1200,7 +1202,7 @@ pub(crate) unsafe fn ask(hwnd: HWND, d: Dialog) {
 }
 
 pub(crate) unsafe fn close_dialog(hwnd: HWND, run: bool) {
-    if run && !can_confirm_dialog() { return; }
+    if run && (!can_confirm_dialog() || (!dismiss_dialog() && check_setup_stale(hwnd))) { return; }
     let Some(d) = DIALOG.take() else { return };
     HOVER.set(None);
     InvalidateRect(hwnd, null(), 0);
@@ -1226,8 +1228,11 @@ pub(crate) unsafe fn close_dialog(hwnd: HWND, run: bool) {
 }
 
 pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
+    if HANDOFF_BUSY.load(Relaxed) { return; }
+    if SETUP_STALE.get() && !matches!(id, ID_CANCEL | ID_OK | ID_UPDATE | ID_OPEN_RELEASE) { return; }
     if SETTINGS.get().is_some() {
         if id == ID_SWITCH {
+            if mutations_locked() || check_setup_stale(hwnd) { return; }
             if let Err(e) = set_od_hidden(!od_hidden()) {
                 *MSG.lock().unwrap() = (tf!("Ошибка: {e}", "Error: {e}", ja: "エラー: {e}", pt: "Erro: {e}", zh: "错误：{e}", de: "Fehler: {e}", fr: "Erreur : {e}", tr: "Hata: {e}", tw: "錯誤：{e}"), false);
             }
@@ -1278,6 +1283,7 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             repaint();
         }
         (0, ID_TRY) => {
+            if mutations_locked() || check_setup_stale(hwnd) { return; }
             // its own process: the trial outlives this window and always puts the taskbar back
             match env::current_exe().and_then(|e| Command::new(e).arg("try").spawn()) {
                 Ok(_) => { ShowWindow(hwnd, SW_MINIMIZE); }
@@ -1491,7 +1497,7 @@ unsafe extern "system" fn lang_list_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPAR
         WM_LBUTTONUP => {
             let s = lang_scale();
             let y = (lp >> 16) as i16 as i32;
-            if let Some(i) = lang_item_at(y, s) {
+            if let Some(i) = lang_item_at(y, s).filter(|_| !SETUP_STALE.get() && !HANDOFF_BUSY.load(Relaxed)) {
                 let written = i18n::set_lang(LANGS[i]);
                 // the installer repaints itself; the other programs read lang.txt when they start
                 if let Some(parent) = LANG_PARENT.get() {
@@ -1595,13 +1601,51 @@ pub(crate) fn lang_changed(hwnd: HWND, written: bool) {
 const WM_DOWNLOAD_DONE: u32 = WM_APP + 10;
 pub(crate) const WM_CHECK_RELEASE: u32 = WM_APP + 11;
 const WM_UPDATE_VERIFIED: u32 = WM_APP + 12;
+const WM_HANDOFF_DONE: u32 = WM_APP + 13;
 static DOWNLOAD_BUSY: AtomicBool = AtomicBool::new(false);
+static HANDOFF_BUSY: AtomicBool = AtomicBool::new(false);
+static HANDOFF_OUTCOME: Mutex<Option<Result<(), String>>> = Mutex::new(None);
 type DownloadOutcome = Result<update::InteractiveRelease, update::DownloadError>;
 static DOWNLOAD_OUTCOME: Mutex<Option<DownloadOutcome>> = Mutex::new(None);
 static UPDATE_VERIFIED: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+#[derive(Clone)]
+enum ReadyRelease { Cached(update::SavedRelease), Installed(update::SavedRelease) }
+
 thread_local! {
     static RELEASE_LINE: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
-    static RELEASE_READY: std::cell::RefCell<Option<update::SavedRelease>> = const { std::cell::RefCell::new(None) };
+    static RELEASE_READY: std::cell::RefCell<Option<ReadyRelease>> = const { std::cell::RefCell::new(None) };
+    static SETUP_STALE: Cell<bool> = const { Cell::new(false) };
+    static AUTO_HANDOFF_TRIED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn mutations_locked() -> bool {
+    SETUP_STALE.get() || BUSY.load(Relaxed) || DOWNLOAD_BUSY.load(Relaxed) || HANDOFF_BUSY.load(Relaxed)
+}
+
+fn stale_notice() -> String {
+    t!("Это старое окно. Откройте ElevenRust из «Пуска».", "This setup is out of date. Reopen ElevenRust from Start.").into()
+}
+
+unsafe fn check_setup_stale(hwnd: HWND) -> bool {
+    if !SETUP_STALE.get() && update::refuse_older_setup().is_err() {
+        SETUP_STALE.set(true);
+        RELEASE_LINE.replace(stale_notice());
+        HOVER.set(None);
+        InvalidateRect(hwnd, null(), 0);
+    }
+    SETUP_STALE.get()
+}
+
+pub(crate) fn prepare_wizard(resumed: bool) {
+    if resumed {
+        let version = update::current();
+        RELEASE_LINE.replace(tf!("Мастер {version} открыт. Перезапустите открытые компоненты, чтобы применить обновление.",
+            "Setup {version} opened. Restart running components to load the new files."));
+    } else if update::refuse_older_setup().is_err() {
+        SETUP_STALE.set(true);
+        RELEASE_LINE.replace(stale_notice());
+    }
 }
 
 pub(crate) unsafe fn watch_releases(hwnd: HWND) {
@@ -1610,8 +1654,8 @@ pub(crate) unsafe fn watch_releases(hwnd: HWND) {
 }
 
 unsafe fn start_release_download(hwnd: HWND) {
-    if BUSY.load(Relaxed) || DOWNLOAD_BUSY.swap(true, Relaxed) { return; }
-    RELEASE_READY.replace(None);
+    if BUSY.load(Relaxed) || HANDOFF_BUSY.load(Relaxed) || DOWNLOAD_BUSY.swap(true, Relaxed) { return; }
+    RELEASE_READY.with_borrow_mut(|offer| { if matches!(offer, Some(ReadyRelease::Cached(_))) { *offer = None; } });
     RELEASE_LINE.replace(t!("Проверяем и применяем подписанное обновление…", "Checking and applying a signed update…").into());
     HOVER.set(None);
     InvalidateRect(hwnd, null(), 0);
@@ -1636,15 +1680,21 @@ unsafe fn finish_release_download(hwnd: HWND) {
         Ok(update::InteractiveRelease::Available(saved)) => {
             let version = &saved.version;
             let msg = tf!("Версия {version} скачана и проверена.", "Version {version} is verified and ready.");
-            RELEASE_READY.replace(Some(saved));
+            RELEASE_READY.replace(Some(ReadyRelease::Cached(saved)));
             msg
         }
         Ok(update::InteractiveRelease::NoUpdate) => t!("Новых подписанных версий нет.", "No newer signed release found.").into(),
         Ok(update::InteractiveRelease::Unsupported) => t!("Для этой версии нужно ручное обновление.", "This release needs a manual update.").into(),
-        Ok(update::InteractiveRelease::Current(version)) => tf!("Установленные файлы актуальны: {version}.", "Installed files are current: {version}."),
-        Ok(update::InteractiveRelease::Applied(version)) => {
+        Ok(update::InteractiveRelease::Current(saved)) => {
+            let (status, open_now) = received_installed_release(&saved, false);
+            if open_now { return start_installed_handoff(hwnd, saved); }
+            status
+        }
+        Ok(update::InteractiveRelease::Applied(saved)) => {
             refresh();
-            tf!("Установлено {version}. Уже открытые компоненты обновятся при перезапуске.", "{version} installed. Restart open components to use it.")
+            let (status, open_now) = received_installed_release(&saved, true);
+            if open_now { return start_installed_handoff(hwnd, saved); }
+            status
         }
         Err(update::DownloadError::Unconfigured) => t!("В этой сборке не настроена проверка подписи обновлений.", "Update signing is not configured in this build.").into(),
         Err(update::DownloadError::Failure(detail)) => {
@@ -1652,13 +1702,74 @@ unsafe fn finish_release_download(hwnd: HWND) {
             t!("Обновление не завершено. F5: повторить.", "Update did not finish. Press F5 to retry.").into()
         }
     };
-    RELEASE_LINE.replace(status);
+    let stale = check_setup_stale(hwnd);
+    let has_installed_offer = RELEASE_READY.with_borrow(|r| matches!(r, Some(ReadyRelease::Installed(_))));
+    RELEASE_LINE.replace(if stale && !has_installed_offer { stale_notice() } else { status });
     InvalidateRect(hwnd, null(), 0);
+}
+
+fn received_installed_release(saved: &update::SavedRelease, changed: bool) -> (String, bool) {
+    use setup_flow::Handoff;
+    let version = &saved.version;
+    let work_open = PAGE.get() != 0 || INSTALL_MODE.get() != ID_RECOMMENDED
+        || SETTINGS.get().is_some() || LANG_OPEN.get().is_some() || DIALOG.with_borrow(Option::is_some);
+    match setup_flow::handoff(version != update::current(), work_open, AUTO_HANDOFF_TRIED.get()) {
+        Handoff::None => {
+            SETUP_STALE.set(false);
+            RELEASE_READY.replace(None);
+            (if changed {
+                tf!("Установлена {version}. Перезапустите открытые компоненты.", "{version} installed. Restart open components to use it.")
+            } else {
+                tf!("Установленные файлы актуальны: {version}.", "Installed files are current: {version}.")
+            }, false)
+        }
+        step @ (Handoff::Offer | Handoff::Automatic) => {
+            SETUP_STALE.set(true);
+            RELEASE_READY.replace(Some(ReadyRelease::Installed(saved.clone())));
+            let auto = step == Handoff::Automatic;
+            if auto { AUTO_HANDOFF_TRIED.set(true); }
+            (tf!("На диске {version}. Откройте новый мастер.", "{version} is installed. Reopen setup to continue."), auto)
+        }
+    }
+}
+
+unsafe fn start_installed_handoff(hwnd: HWND, saved: update::SavedRelease) {
+    if BUSY.load(Relaxed) || DOWNLOAD_BUSY.load(Relaxed) || HANDOFF_BUSY.swap(true, Relaxed) { return; }
+    HOVER.set(None);
+    let version = &saved.version;
+    RELEASE_LINE.replace(tf!("Открываем установленную версию {version}…", "Opening installed setup {version}…"));
+    InvalidateRect(hwnd, null(), 0);
+    let window = hwnd as isize;
+    if let Err(error) = thread::Builder::new().name("elevenrust-handoff".into()).spawn(move || {
+        let result = update::reopen_installed(&saved, window as HWND);
+        *HANDOFF_OUTCOME.lock().unwrap() = Some(result);
+        unsafe { PostMessageW(window as HWND, WM_HANDOFF_DONE, 0, 0); }
+    }) {
+        *HANDOFF_OUTCOME.lock().unwrap() = Some(Err(error.to_string()));
+        finish_installed_handoff(hwnd);
+    }
+}
+
+unsafe fn finish_installed_handoff(hwnd: HWND) {
+    let Some(result) = HANDOFF_OUTCOME.lock().unwrap().take() else { return };
+    HANDOFF_BUSY.store(false, Relaxed);
+    match result {
+        Ok(()) => { DestroyWindow(hwnd); }
+        Err(detail) => {
+            eprintln!("ElevenRust installed setup handoff: {detail}");
+            RELEASE_LINE.replace(t!("Обновление на диске. Новый мастер не открылся.", "Update installed. The new setup window did not open.").into());
+            InvalidateRect(hwnd, null(), 0);
+        }
+    }
 }
 
 unsafe fn open_ready_release(hwnd: HWND) {
     if BUSY.load(Relaxed) || DOWNLOAD_BUSY.load(Relaxed) { return; }
-    let Some(saved) = RELEASE_READY.with_borrow(|r| r.clone()) else { return };
+    let Some(release) = RELEASE_READY.with_borrow(Clone::clone) else { return };
+    let saved = match release {
+        ReadyRelease::Installed(saved) => return start_installed_handoff(hwnd, saved),
+        ReadyRelease::Cached(saved) => saved,
+    };
     match update::open_release(&saved, hwnd) {
         Ok(()) => { PostMessageW(hwnd, WM_CLOSE, 0, 0); }
         Err(detail) => {
@@ -1729,12 +1840,15 @@ pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: 
             }
         }
         WM_DOWNLOAD_DONE => finish_release_download(hwnd),
+        WM_HANDOFF_DONE => finish_installed_handoff(hwnd),
         WM_LANG_DONE => lang_changed(hwnd, wp != 0),
         WM_DONE => finished(hwnd),
+        WM_TIMER if wp == WIZARD_RESUME_TIMER => finish_wizard_resume(hwnd),
         WM_TIMER if wp == 1 => {
             InvalidateRect(hwnd, null(), 0); // the progress page's animation
         }
-        WM_CLOSE if BUSY.load(Relaxed) || update::AUTO_WRITING.load(Relaxed) => {} // finish a live file transaction first
+        // Finish the file transaction or the verified handoff before closing.
+        WM_CLOSE if BUSY.load(Relaxed) || update::AUTO_WRITING.load(Relaxed) || HANDOFF_BUSY.load(Relaxed) => {}
         WM_DESTROY => {
             LANG_OPEN.with(|o| {
                 if let Some(h) = o.take() {

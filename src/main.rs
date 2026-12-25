@@ -11,6 +11,7 @@ use winrust_common as i18n;
 mod cli;
 mod install;
 mod selection;
+mod setup_flow;
 mod task;
 mod ui;
 mod update;
@@ -250,35 +251,116 @@ static MSG: Mutex<(String, bool)> = Mutex::new((String::new(), true));
 thread_local! { static SETTINGS: Cell<Option<usize>> = const { Cell::new(None) }; } // plugin whose settings panel is open
 thread_local! { static HOVER: Cell<Option<usize>> = const { Cell::new(None) }; }
 
+const WIZARD_CLASS: &str = "WinRust";
+const WIZARD_TITLE: &str = "ElevenRust Desktop";
+pub(crate) const WIZARD_RESUME_TIMER: usize = 2;
+pub(crate) const WIZARD_READY_PROP: &str = "ElevenRust.InstalledUpdate.Ready";
+
+struct WizardLease(HANDLE);
+
+impl WizardLease {
+    fn acquire() -> Option<Self> {
+        use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+        let name = wide(r"Local\ElevenRust-Setup-Wizard");
+        let handle = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
+        if handle.is_null() { return None; }
+        match unsafe { WaitForSingleObject(handle, 0) } {
+            WAIT_OBJECT_0 | WAIT_ABANDONED => Some(Self(handle)),
+            _ => {
+                unsafe { CloseHandle(handle); }
+                None
+            }
+        }
+    }
+}
+
+impl Drop for WizardLease {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::Threading::ReleaseMutex;
+        unsafe { ReleaseMutex(self.0); CloseHandle(self.0); }
+    }
+}
+
+thread_local! {
+    static WIZARD_LEASE: std::cell::RefCell<Option<WizardLease>> = const { std::cell::RefCell::new(None) };
+    static WIZARD_RESUME_BY: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
+}
+
+pub(crate) unsafe fn finish_wizard_resume(hwnd: HWND) {
+    let Some(deadline) = WIZARD_RESUME_BY.get() else { return };
+    if let Some(lease) = WizardLease::acquire() {
+        KillTimer(hwnd, WIZARD_RESUME_TIMER);
+        WIZARD_RESUME_BY.set(None);
+        WIZARD_LEASE.replace(Some(lease));
+        ShowWindow(hwnd, SW_SHOWNORMAL);
+        SetForegroundWindow(hwnd);
+    } else if std::time::Instant::now() >= deadline {
+        KillTimer(hwnd, WIZARD_RESUME_TIMER);
+        WIZARD_RESUME_BY.set(None);
+        DestroyWindow(hwnd);
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
-    if !args.is_empty() {
-        std::process::exit(cli(&args));
+    let resumed = match setup_flow::startup(&args, update::RESUME_INSTALLED_ARG, update::is_resumed_installed_launcher) {
+        setup_flow::Startup::Normal => false,
+        setup_flow::Startup::Resumed => true,
+        setup_flow::Startup::Refused => return,
+        setup_flow::Startup::Cli => std::process::exit(cli(&args)),
+    };
+    if !resumed {
+        let Some(lease) = WizardLease::acquire() else {
+            unsafe {
+                let existing = FindWindowW(wide(WIZARD_CLASS).as_ptr(), wide(WIZARD_TITLE).as_ptr());
+                if !existing.is_null() && IsWindowVisible(existing) != 0 {
+                    if IsIconic(existing) != 0 { ShowWindow(existing, SW_RESTORE); }
+                    SetForegroundWindow(existing);
+                }
+            }
+            return;
+        };
+        WIZARD_LEASE.replace(Some(lease));
     }
     refresh();
     reset_selection();
+    ui::prepare_wizard(resumed);
     unsafe {
         let (mut token, mut input): (usize, GdiplusStartupInput) = (0, zeroed());
         input.GdiplusVersion = 1;
         GdiplusStartup(&mut token, &input, null_mut());
         let hi = GetModuleHandleW(null());
-        let cls = wide("WinRust");
+        let cls = wide(WIZARD_CLASS);
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi, hCursor: LoadCursorW(null_mut(), IDC_ARROW), lpszClassName: cls.as_ptr(), ..zeroed() };
         RegisterClassW(&wc);
         let s = ui::scale();
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         let mut r = RECT { left: 0, top: 0, right: (WIN_W * s) as i32, bottom: (WIN_H * s) as i32 };
         AdjustWindowRect(&mut r, style, 0);
-        let title = wide("ElevenRust Desktop");
-        let hwnd = CreateWindowExW(0, cls.as_ptr(), title.as_ptr(), style | WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, null_mut(), null_mut(), hi, null());
+        let title = wide(WIZARD_TITLE);
+        let style = if resumed { style } else { style | WS_VISIBLE };
+        let hwnd = CreateWindowExW(0, cls.as_ptr(), title.as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, null_mut(), null_mut(), hi, null());
+        if hwnd.is_null() { return; }
         winrust_common::icons::apply(hwnd, 1);
         DwmSetWindowAttribute(hwnd, 20, &1i32 as *const i32 as *const _, 4); // dark title bar
         DwmSetWindowAttribute(hwnd, 35, &ui::HEAD as *const u32 as *const _, 4); // caption colour = the header's (Win11; ignored on Win10)
-        if !hwnd.is_null() { ui::watch_releases(hwnd); }
+        if resumed {
+            // Tell the old wizard that this exact child reached a real window,
+            // but do not show it until the old wizard releases its lease.
+            WIZARD_RESUME_BY.set(Some(std::time::Instant::now() + std::time::Duration::from_secs(5)));
+            if SetTimer(hwnd, WIZARD_RESUME_TIMER, 32, None) == 0
+                || SetPropW(hwnd, wide(WIZARD_READY_PROP).as_ptr(), 1usize as HANDLE) == 0 {
+                DestroyWindow(hwnd);
+                return;
+            }
+        } else {
+            ui::watch_releases(hwnd);
+        }
         let mut m: MSG = zeroed();
         while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
     }
+    WIZARD_LEASE.replace(None);
 }
