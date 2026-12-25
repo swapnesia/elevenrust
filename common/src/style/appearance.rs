@@ -88,6 +88,27 @@ fn dir() -> Option<PathBuf> {
     base.is_absolute().then(|| base.join("WinRust"))
 }
 
+const LAYOUT_FILE: &str = "bar-layout-v1.txt";
+fn layout_code(style: Style) -> Option<&'static str> {
+    match style { Style::Normal => Some("standard"), Style::Dock => Some("floating"), Style::Tiling => Some("top-strip"), _ => None }
+}
+fn read_layout() -> Option<Style> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::fs::File::open(dir()?.join(LAYOUT_FILE)).ok()?.take(32).read_to_string(&mut text).ok()?;
+    [Style::Normal,Style::Dock,Style::Tiling].into_iter().find(|&s| layout_code(s) == Some(text.trim()))
+}
+pub(super) fn layout_override() -> Option<Style> { state().layout }
+/// Store only an explicit per-user rail layout; leave the old preset, mode/accent and side untouched.
+pub fn try_set_layout_style(style: Style) -> io::Result<()> {
+    let code = layout_code(style).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid bar layout"))?;
+    let dir = dir().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA"))?;
+    super::write_atomic(&dir, LAYOUT_FILE, code)?;
+    reload();
+    super::broadcast();
+    Ok(())
+}
+
 fn read_in(dir: PathBuf) -> Option<Appearance> {
     use std::io::Read;
     let mut text = String::new();
@@ -116,6 +137,7 @@ struct State {
     light: bool,
     preview: bool,
     legacy: bool,
+    layout: Option<Style>,
 }
 
 impl State {
@@ -126,6 +148,7 @@ impl State {
             light: super::windows_looks::windows_is_light(),
             preview: std::env::var_os("WINRUST_STYLE").is_some(),
             legacy: legacy_style_recorded(),
+            layout: read_layout(),
         }
     }
     fn active(self) -> Option<Appearance> {
@@ -327,7 +350,7 @@ mod tests {
 
     #[test]
     fn fresh_default_uses_windows_mode_without_moving_explicit_looks() {
-        let mut s = State { selected: None, accent: WINDOWS_BLUE, light: true, preview: false, legacy: false };
+        let mut s = State { selected: None, accent: WINDOWS_BLUE, light: true, preview: false, legacy: false, layout: None };
         assert_eq!(s.fresh_style(), Some(Style::Win11Light));
         s.light = false;
         assert_eq!(s.fresh_style(), Some(Style::Win11Dark));
@@ -356,6 +379,7 @@ mod tests {
                 .env(CHILD, &root).env("ProgramData", root.join("data")).env("LOCALAPPDATA", root.join("user"))
                 .env_remove("WINRUST_STYLE").output().unwrap();
             let _ = fs::remove_file(user.join("appearance.txt"));
+            let _ = fs::remove_file(user.join(LAYOUT_FILE));
             let _ = fs::remove_file(shared.join("style.txt"));
             let _ = fs::remove_file(shared.join("floating.txt"));
             let _ = fs::remove_file(shared.join("themes.txt"));
@@ -415,6 +439,14 @@ mod tests {
             assert!(super::super::floating());
             assert_eq!(fs::read_to_string(shared.join("style.txt")).unwrap(), legacy.name());
         }
+        let existing = fs::read(shared.join("style.txt")).unwrap();
+        let selected_hue = effective_accent();
+        fs::write(root.join("user/WinRust").join(LAYOUT_FILE), layout_code(Style::Normal).unwrap()).unwrap();
+        super::super::reload();
+        assert_eq!(super::super::layout_style(), Style::Normal);
+        assert_eq!(effective_accent(), selected_hue);
+        assert_eq!(fs::read(shared.join("style.txt")).unwrap(), existing);
+        assert!(layout_code(Style::Win98).is_none());
         assert!(is_saved_change(msg(), 0, 0));
         assert!(!is_saved_change(msg(), 1, 0) && !is_saved_change(msg(), 0, 1));
     }

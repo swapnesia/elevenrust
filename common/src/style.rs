@@ -11,7 +11,7 @@ mod appearance;
 mod tonal;
 pub use tonal::tonal_palette;
 mod windows_looks;
-pub use appearance::{refresh_user_appearance, effective_accent, Appearance, AppearanceMode, appearance, editor_appearance, format_accent, parse_accent, preview_appearance, system_accent, try_reset_appearance, try_set_appearance_notifying, try_set_appearance};
+pub use appearance::{try_set_layout_style, refresh_user_appearance, effective_accent, Appearance, AppearanceMode, appearance, editor_appearance, format_accent, parse_accent, preview_appearance, system_accent, try_reset_appearance, try_set_appearance_notifying, try_set_appearance};
 pub use windows_looks::{WindowsLooks, following_windows, refresh_windows_look, set_windows_looks, windows_looks};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -381,7 +381,7 @@ pub fn style() -> Style { appearance::tokens().0 }
 
 /// Legacy structural choices are read separately from paint. Changing light/dark must
 /// not turn an existing floating dock into a fixed bar or move a tiling user's bar.
-pub fn layout_style() -> Style { inherited_style(windows_looks::active()) }
+pub fn layout_style() -> Style { appearance::layout_override().unwrap_or_else(|| inherited_style(windows_looks::active())) }
 
 fn inherited_style(look: Option<windows_looks::Look>) -> Style {
     if let Some(look) = look { return look.style; }
