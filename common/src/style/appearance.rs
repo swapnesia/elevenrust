@@ -98,7 +98,8 @@ fn read_layout() -> Option<Style> {
     std::fs::File::open(dir()?.join(LAYOUT_FILE)).ok()?.take(32).read_to_string(&mut text).ok()?;
     [Style::Normal,Style::Dock,Style::Tiling].into_iter().find(|&s| layout_code(s) == Some(text.trim()))
 }
-pub(super) fn layout_override() -> Option<Style> { state().layout }
+/// Only explicit per-user placement, without reinterpreting a saved preset.
+pub fn layout_override() -> Option<Style> { state().layout }
 /// Store only an explicit per-user rail layout; leave the old preset, mode/accent and side untouched.
 pub fn try_set_layout_style(style: Style) -> io::Result<()> {
     let code = layout_code(style).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid bar layout"))?;
