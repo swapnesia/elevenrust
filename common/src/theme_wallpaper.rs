@@ -1,14 +1,16 @@
-//! Accent-linked built-in wallpapers. The last confirmed path is the consent boundary:
-//! an external wallpaper or an unreadable/managed Windows policy stops our updates.
+//! Accent-linked built-in wallpapers. Only a confirmed themed image or a known
+//! gallery original may follow; never choose a new scene on a theme notification.
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, OpenOptions},
     io::{self, Cursor, Read, Write},
-    os::windows::ffi::OsStrExt,
+    os::windows::{ffi::{OsStrExt, OsStringExt}, fs::MetadataExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering::SeqCst},
 };
 use windows_sys::Win32::{
     Foundation::*,
+    Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT,
     System::{Registry::*, Threading::*},
     UI::WindowsAndMessaging::*,
 };
@@ -30,11 +32,25 @@ macro_rules! assets {
 }
 static ASSETS: &[Asset] = assets!("01", "02", "03", "04", "05", "06");
 
+// Static originals of the six current compositions. Some older galleries
+// reused these numbers for different artwork; those must not be relabeled.
+const ORIGINALS: [(u64, &str); 6] = [
+    (265870, "4ef429581728fb6375a7d97296c349eaf1b753fda111e84c398163315c44a564"),
+    (258432, "55b859c7b2e37fdb3c9aa171341ac9574dec0fe972aa475072d8d361e4039eb8"),
+    (292333, "263c8ee64de17022196da347d8902d7ae8bd7421e84b6d18100881e18c3168b3"),
+    (251046, "28da885e301335073c80218f0367807c191f4350876669d7bcf44e1daf2d3ef5"),
+    (277733, "49664e5ef7267e88e790ffa4058bb099ac258ccc7cbc2ebe555c5cc8d24b500f"),
+    (237941, "61ebb1103c59fca9fc818e2502a53ef6db718785e21322566674e411f11b9435"),
+];
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Palette { accent: u32, bg: u32 }
 impl Palette {
     pub fn new(accent: u32, bg: u32) -> Self { Self { accent: accent & 0xffffff, bg: bg & 0xffffff } }
-    pub fn saved() -> Self { let p = crate::style::pal(); Self::new(crate::style::effective_accent(), p.bg) }
+    pub fn saved() -> Self {
+        let (accent, bg) = crate::style::wallpaper_colors();
+        Self::new(accent, bg)
+    }
     fn light(self) -> bool {
         let [r,g,b] = rgb(self.bg).map(u32::from);
         (r * 2126 + g * 7152 + b * 722) / 10000 > 135
@@ -112,9 +128,14 @@ fn dir() -> io::Result<PathBuf> {
         .map(|p| p.join("ElevenRust").join(DIRECTORY))
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "local profile unavailable"))
 }
+fn plain(m: &fs::Metadata) -> bool { m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0 }
+
 fn marked(dir: &Path) -> Option<Selection> {
     let mut record=String::new();
-    fs::File::open(dir.join(STATE_FILE)).ok()?.take(80).read_to_string(&mut record).ok()?;
+    let path = dir.join(STATE_FILE);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if !plain(&meta) || !meta.is_file() || meta.len() > 79 { return None }
+    fs::File::open(path).ok()?.take(80).read_to_string(&mut record).ok()?;
     Selection::from_key(record.trim_end_matches('\n'))
 }
 fn complete_cache_file(file: &mut fs::File, size:u64) -> io::Result<bool> {
@@ -131,7 +152,7 @@ fn cache(dir: &Path, selected: Selection) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let path=selected.file(dir);
     let partial=match fs::symlink_metadata(&path) {
-        Ok(m) if m.is_file() && m.len()<=LIMIT => {
+        Ok(m) if m.is_file() && plain(&m) && m.len()<=LIMIT => {
             let mut file=fs::File::open(&path)?;
             if complete_cache_file(&mut file,m.len())? { return Ok(path) }
             let mut prefix=Vec::new();
@@ -168,7 +189,7 @@ fn trim_cache(dir: &Path, keep: &Path) {
         let p=e.path();
         if p==keep { return None }
         let m=fs::symlink_metadata(&p).ok()?;
-        if !m.is_file() { return None }
+        if !m.is_file() || !plain(&m) { return None }
         Selection::from_key(p.file_stem()?.to_str()?.strip_prefix("er-")?)?;
         (p.extension()?.to_str()? == "jpg").then_some((m.modified().ok(),p))
     }).collect::<Vec<_>>();
@@ -178,23 +199,24 @@ fn trim_cache(dir: &Path, keep: &Path) {
 
 struct Lock(HANDLE);
 impl Lock {
-    fn take() -> io::Result<Self> {
+    fn take(wait_ms: u32) -> io::Result<Self> {
         let name: Vec<u16>="Local\\ElevenRust.BundledWallpaper.v1".encode_utf16().chain([0]).collect();
         unsafe {
             let h=CreateMutexW(std::ptr::null(),0,name.as_ptr());
             if h.is_null() { return Err(io::Error::last_os_error()) }
-            if matches!(WaitForSingleObject(h,0), WAIT_OBJECT_0 | WAIT_ABANDONED) { Ok(Self(h)) }
+            if matches!(WaitForSingleObject(h,wait_ms), WAIT_OBJECT_0 | WAIT_ABANDONED) { Ok(Self(h)) }
             else { CloseHandle(h); Err(io::Error::new(io::ErrorKind::WouldBlock,"a wallpaper change is already running")) }
         }
     }
 }
 impl Drop for Lock { fn drop(&mut self) { unsafe { ReleaseMutex(self.0); CloseHandle(self.0); } } }
 
-fn current_is(expected: &Path) -> bool {
+fn current_path() -> Option<PathBuf> {
     let mut buf=[u16::MAX; MAX_PATH as usize];
-    if unsafe { SystemParametersInfoW(SPI_GETDESKWALLPAPER,buf.len() as u32,buf.as_mut_ptr().cast(),0) } == 0 { return false }
-    let Some(n)=buf.iter().position(|&v|v==0).filter(|&n| n>0 && n+1<buf.len()) else { return false };
-    expected.as_os_str().encode_wide().eq(buf[..n].iter().copied())
+    if unsafe { SystemParametersInfoW(SPI_GETDESKWALLPAPER,buf.len() as u32,buf.as_mut_ptr().cast(),0) } == 0 { return None }
+    let n=buf.iter().position(|&v|v==0).filter(|&n| n>0 && n+1<buf.len())?;
+    let path = PathBuf::from(std::ffi::OsString::from_wide(&buf[..n]));
+    path.is_absolute().then_some(path)
 }
 
 fn set(path: &Path) -> io::Result<()> {
@@ -204,28 +226,83 @@ fn set(path: &Path) -> io::Result<()> {
     } else { Ok(()) }
 }
 
-fn matches_follow(dir: &Path, is_current: impl FnOnce(&Path) -> bool) -> Option<Selection> {
-    let s=marked(dir)?;
-    is_current(&s.file(dir)).then_some(s)
+#[derive(Debug, PartialEq, Eq)]
+struct Active { index: usize, palette: Option<Palette> }
+
+fn plain_directory(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && plain(&m))
 }
 
-fn apply_inner(dir:&Path, new:Selection, expected:Option<&Path>) -> io::Result<bool> {
-    check_policy()?;
-    let path=cache(dir,new)?;
-    check_policy()?;
-    // Another application or Windows may have changed the picture while the JPEG was being encoded.
-    if expected.is_some_and(|p| !current_is(p)) { return Ok(false) }
-    set(&path)?;
-    if check_policy().is_err() || !current_is(&path) { return Ok(false) }
-    crate::style::write_atomic(dir,STATE_FILE,&new.key())?;
-    if unsafe { GetSystemMetrics(SM_CMONITORS) } == 1 { trim_cache(dir,&path); }
-    Ok(true)
+fn original_index(dir: &Path, path: &Path) -> Option<usize> {
+    let original_dir = dir.parent()?.join("Wallpapers");
+    if path.parent()? != original_dir || !plain_directory(dir.parent()?) || !plain_directory(&original_dir) { return None }
+    let name = path.file_name()?.to_str()?.strip_suffix(".jpg")?;
+    let id = if let Some((id, suffix)) = name.split_once('-') {
+        let n = suffix.parse::<u8>().ok()?;
+        if !(1..=63).contains(&n) || n.to_string() != suffix { return None }
+        id
+    } else { name };
+    let index = ASSETS.iter().position(|a| a.id == id)?;
+    let meta = fs::symlink_metadata(path).ok()?;
+    let (length, digest) = ORIGINALS[index];
+    if !meta.is_file() || !plain(&meta) || meta.len() != length { return None }
+    let mut data = Vec::with_capacity(length as usize);
+    fs::File::open(path).ok()?.take(length+1).read_to_end(&mut data).ok()?;
+    (data.len() as u64 == length && format!("{:x}", Sha256::digest(&data)) == digest).then_some(index)
+}
+
+fn file_stamp(path: &Path) -> Option<(u64,u64,u64)> {
+    let m = fs::symlink_metadata(path).ok()?;
+    (m.is_file() && plain(&m) && (5..=LIMIT).contains(&m.len()))
+        .then_some((m.len(),m.last_write_time(),m.creation_time()))
+}
+
+fn matches_follow(dir: &Path, path: &Path) -> Option<Active> {
+    if dir.parent().is_some_and(plain_directory) && path.parent() == Some(dir) && plain_directory(dir) {
+        let (len,_,_)=file_stamp(path)?;
+        let mut file=fs::File::open(path).ok()?;
+        if !complete_cache_file(&mut file,len).ok()? { return None }
+        if let Some(old) = marked(dir).filter(|s| s.file(dir) == path) {
+            return Some(Active { index: old.index, palette: Some(old.palette) });
+        }
+        // Versions that removed the marker when matching was disabled can
+        // still have the exact themed image active. A name alone isn't proof.
+        let key=path.file_name()?.to_str()?.strip_prefix("er-")?.strip_suffix(".jpg")?;
+        let old=Selection::from_key(key)?;
+        let mut bytes=Vec::with_capacity(len as usize);
+        use std::io::Seek;
+        file.rewind().ok()?;
+        file.take(len+1).read_to_end(&mut bytes).ok()?;
+        if full_jpeg(ASSETS[old.index].full,old.palette).ok()? == bytes {
+            return Some(Active { index: old.index, palette: Some(old.palette) });
+        }
+        return None;
+    }
+    original_index(dir, path).map(|index| Active { index, palette: None })
+}
+
+fn save_current(dir: &Path, selected: Selection, path: &Path) -> io::Result<()> {
+    crate::style::write_atomic(dir, STATE_FILE, &selected.key())?;
+    trim_cache(dir, path);
+    Ok(())
 }
 
 pub fn apply(index:usize) -> io::Result<bool> {
     if index>=ASSETS.len() { return Err(io::Error::new(io::ErrorKind::InvalidInput,"unknown bundled wallpaper")) }
-    let _lock=Lock::take()?;
-    apply_inner(&dir()?,Selection{index,palette:Palette::saved()},None)
+    let _lock=Lock::take(0)?;
+    let dir = dir()?;
+    check_policy()?;
+    let next = Selection { index, palette: Palette::saved() };
+    let path = cache(&dir, next)?;
+    check_policy()?;
+    set(&path)?;
+    if check_policy().is_err() || current_path().as_deref() != Some(&path) { return Ok(false) }
+    if unsafe { GetSystemMetrics(SM_CMONITORS) } == 1 {
+        save_current(&dir,next,&path)?;
+    } else {
+        crate::style::write_atomic(&dir, STATE_FILE, &next.key())?;
+    }
+    Ok(true)
 }
 
 pub fn preference() -> bool {
@@ -233,42 +310,107 @@ pub fn preference() -> bool {
 }
 
 fn pref_at(dir:&Path) -> bool {
-    match fs::read_to_string(dir.join(PREFERENCE)) {
-        Ok(text) => text.trim() == "on",
+    let path=dir.join(PREFERENCE);
+    match fs::symlink_metadata(&path) {
+        Ok(m) if plain(&m) && m.is_file() && m.len() < 16 => fs::read_to_string(path).is_ok_and(|text| text.trim()=="on"),
         Err(e) => e.kind()==io::ErrorKind::NotFound,
+        _ => false,
     }
 }
 
-/// The switch changes only the preference. An explicit gallery Apply opts the current
-/// artwork into future refreshes; enabling it never changes a personal wallpaper.
-pub fn set_preference(on:bool) -> io::Result<()> {
-    let _lock=Lock::take()?;
-    let dir=dir()?;
-    fs::create_dir_all(&dir)?;
-    crate::style::write_atomic(&dir,PREFERENCE,if on { "on" } else { "off" })?;
-    if !on {
-        match fs::remove_file(dir.join(STATE_FILE)) {
-            Err(e) if e.kind()==io::ErrorKind::NotFound => {}
-            other => other?,
-        }
+fn create_owned_dir(path: &Path) -> io::Result<()> {
+    match fs::create_dir(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind()==io::ErrorKind::AlreadyExists && plain_directory(path) => Ok(()),
+        Err(e) => Err(e),
     }
+}
+
+fn save_preference(dir: &Path, on: bool) -> io::Result<()> {
+    let parent = dir.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    create_owned_dir(parent)?;
+    create_owned_dir(dir)?;
+    let path = dir.join(PREFERENCE);
+    match fs::symlink_metadata(&path) {
+        Ok(m) if plain(&m) && m.is_file() => {},
+        Err(e) if e.kind()==io::ErrorKind::NotFound => {},
+        Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+        Err(e) => return Err(e),
+    }
+    // Turning off freezes the current colors. Keep provenance so re-enabling
+    // can resume matching without reselecting the same wallpaper.
+    crate::style::write_atomic(dir,PREFERENCE,if on { "on" } else { "off" })
+}
+
+pub fn set_preference(on:bool) -> io::Result<()> {
+    save_preference(&dir()?, on)?;
+    if on { schedule_refresh(); }
     Ok(())
+}
+
+fn background_can_follow(monitors: i32, video_settings: Option<&Path>) -> bool {
+    // SPI changes the desktop as a whole. A missing video configuration is
+    // normal even though %APPDATA% always provides a path to it.
+    if monitors != 1 { return false }
+    let Some(path) = video_settings else { return false };
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) => return e.kind()==io::ErrorKind::NotFound,
+    };
+    const MAX: u64 = 64 * 1024;
+    if !meta.is_file() || !plain(&meta) || meta.len() > MAX { return false }
+    let mut content = String::new();
+    fs::File::open(path).and_then(|f| f.take(MAX+1).read_to_string(&mut content))
+        .is_ok_and(|n| n as u64 <= MAX && !crate::live_wallpaper::Live::parse(&content).active())
+}
+
+fn follow_current() -> Option<PathBuf> {
+    if !background_can_follow(unsafe { GetSystemMetrics(SM_CMONITORS) }, crate::live_wallpaper::file().as_deref()) { return None }
+    current_path()
+}
+
+fn refresh_in(
+    dir: &Path,
+    palette: Palette,
+    current: impl Fn() -> Option<PathBuf>,
+    check_policy: impl Fn() -> io::Result<()>,
+    set: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<bool> {
+    if !pref_at(dir) { return Ok(false) }
+    let Some(expected) = current() else { return Ok(false) };
+    if marked(dir).is_some_and(|s| s.palette == palette && s.file(dir) == expected) { return Ok(false) }
+    let Some(active) = matches_follow(dir, &expected) else { return Ok(false) };
+    let stamp = file_stamp(&expected);
+    if active.palette == Some(palette) { return Ok(false) }
+    check_policy()?;
+    let next = Selection { index: active.index, palette };
+    // Reject redirected product directories before creating or writing any files.
+    create_owned_dir(dir)?;
+    let path = cache(dir, next)?;
+    check_policy()?;
+    if current().as_deref() != Some(&expected) || !pref_at(dir)
+        || stamp.is_none() || stamp != file_stamp(&expected)
+    {
+        return Ok(false);
+    }
+    set(&path)?;
+    if check_policy().is_err() || current().as_deref() != Some(&path) { return Ok(false) }
+    save_current(dir, next, &path)?;
+    Ok(true)
 }
 
 fn refresh() -> io::Result<()> {
-    // SPI changes the desktop as a whole. Do not touch independent wallpapers on other screens.
-    if unsafe { GetSystemMetrics(SM_CMONITORS) } != 1 || crate::live_wallpaper::file().is_some() { return Ok(()) }
+    // A different process may still be finishing the previous mode/accent.
+    // Wait only on this background worker, then read the newest saved palette.
+    let _lock=Lock::take(3000)?;
     let dir=dir()?;
-    let _lock=Lock::take()?;
-    if !pref_at(&dir) { return Ok(()) }
-    let Some(old)=matches_follow(&dir,current_is) else { return Ok(()) };
-    let palette=Palette::saved();
-    if old.palette!=palette { apply_inner(&dir,Selection{index:old.index,palette},Some(&old.file(&dir)))?; }
+    crate::style::refresh_user_appearance();
+    refresh_in(&dir, Palette::saved(), follow_current, check_policy, set)?;
     Ok(())
 }
 
-/// Coalesce theme broadcasts off the UI thread. Reads policy and renders only for the last
-/// confirmed gallery picture, never after a user chooses a personal Windows wallpaper.
+/// Coalesce theme broadcasts off the UI thread. Render only for a proven active
+/// gallery picture, never after a user chooses a personal Windows wallpaper.
 pub fn schedule_refresh() {
     static RUNNING:AtomicBool=AtomicBool::new(false);
     static PENDING:AtomicBool=AtomicBool::new(false);
@@ -309,6 +451,156 @@ fn check_policy() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new() -> Self {
+            let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+            let path = std::env::temp_dir().join(format!("elevenrust-wallpaper-test-{}-{stamp}", std::process::id()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Fixture { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+    #[test]
+    fn resolving_appdata_does_not_mean_there_is_an_active_video() {
+        let fixture = Fixture::new();
+        let path = fixture.0.join("wallpaper.txt");
+        assert!(background_can_follow(1, Some(&path)), "normal APPDATA resolves a path even if no video was configured");
+        fs::write(&path, "volume=25\nvideo=\n").unwrap();
+        assert!(background_can_follow(1, Some(&path)), "persisted empty video selection is not an active video");
+        for content in ["video=C:\\video.mp4", "monitor=fixture-display\tC:\\video.mp4"] {
+            fs::write(&path, content).unwrap();
+            assert!(!background_can_follow(1, Some(&path)));
+        }
+        fs::remove_file(&path).unwrap();
+        assert!(!background_can_follow(2, Some(&path)));
+        assert!(!background_can_follow(1, None), "unavailable profile cannot rule out a video");
+        fs::create_dir(&path).unwrap();
+        assert!(!background_can_follow(1, Some(&path)), "an unreadable configuration does not allow writes");
+    }
+
+    #[test]
+    fn recognizes_a_verified_static_original_but_not_a_similarly_named_personal_file() {
+        let fixture = Fixture::new();
+        let dir = fixture.0.join(DIRECTORY);
+        let originals = fixture.0.join("Wallpapers");
+        fs::create_dir(&originals).unwrap();
+        let original = originals.join("03-5.jpg");
+        let bytes = include_bytes!("../../assets/elevenrust-wallpapers/03.jpg");
+        fs::write(&original, bytes).unwrap();
+        assert_eq!(matches_follow(&dir, &original).map(|s| s.index), Some(2));
+        fs::write(&original, b"personal photo").unwrap();
+        assert_eq!(matches_follow(&dir, &original), None);
+        let misleading = originals.join("03-65.jpg");
+        fs::write(&misleading, bytes).unwrap();
+        assert_eq!(matches_follow(&dir, &misleading), None);
+        let outside = fixture.0.join("03.jpg");
+        fs::write(&outside, bytes).unwrap();
+        assert_eq!(matches_follow(&dir, &outside), None);
+    }
+
+    #[test]
+    fn an_already_tinted_stillwater_can_recover_its_missing_marker() {
+        let fixture=Fixture::new();
+        let dir=fixture.0.join(DIRECTORY);
+        let pink=Selection {index:4,palette:Palette::new(0x693afa,0x171320)};
+        let current=cache(&dir,pink).unwrap();
+        assert!(marked(&dir).is_none());
+        let old=Active { index:4,palette:Some(pink.palette) };
+        assert_eq!(matches_follow(&dir,&current),Some(old), "earlier editions removed the marker when follow was turned off");
+        let mut changed=fs::read(&current).unwrap();
+        changed[10]^=1;
+        fs::write(&current,changed).unwrap();
+        assert_eq!(matches_follow(&dir,&current),None,"an otherwise valid JPEG with a managed name is not sufficient provenance");
+    }
+
+    #[test]
+    fn mode_and_accent_follow_the_existing_image_without_another_apply() {
+        use std::cell::{Cell, RefCell};
+        let fixture = Fixture::new();
+        let dir = fixture.0.join(DIRECTORY);
+        let originals = fixture.0.join("Wallpapers");
+        fs::create_dir(&originals).unwrap();
+        let original=originals.join("05.jpg");
+        let original_data=include_bytes!("../../assets/elevenrust-wallpapers/05.jpg");
+        fs::write(&original, original_data).unwrap();
+        let current=RefCell::new(Some(original.clone()));
+        let writes=Cell::new(0);
+        let change=|palette| refresh_in(&dir,palette,|| current.borrow().clone(),|| Ok(()),|path| {
+            writes.set(writes.get()+1);
+            current.replace(Some(path.to_owned()));
+            Ok(())
+        });
+        let light=Palette::new(0x7531ec,0xf2eded);
+        let dark=Palette::new(0x7531ec,0x131127);
+        let accent=Palette::new(0x5abe2c,0x151d13);
+        assert!(change(light).unwrap(), "default follows an already selected library image");
+        let light_file=current.borrow().clone().unwrap();
+        let light_pixels=fs::read(light_file).unwrap();
+        assert_eq!(marked(&dir).unwrap().index,4);
+        assert!(!change(light).unwrap(), "a duplicate notification does not rerender");
+        assert!(change(dark).unwrap(), "same accent follows light to dark");
+        let dark_bytes=fs::read(current.borrow().as_ref().unwrap()).unwrap();
+        assert_ne!(light_pixels,dark_bytes);
+        save_preference(&dir,false).unwrap();
+        let saved_dark=current.borrow().clone();
+        assert!(!change(accent).unwrap(), "off freezes the current colors");
+        assert_eq!(*current.borrow(),saved_dark);
+        assert_eq!(marked(&dir).unwrap().palette,dark);
+        save_preference(&dir,true).unwrap();
+        assert!(change(accent).unwrap(), "on catches up without using Apply");
+        let state=marked(&dir).unwrap();
+        assert_eq!(state,Selection { index:4,palette:accent });
+        assert_ne!(fs::read(current.borrow().as_ref().unwrap()).unwrap(),dark_bytes);
+        assert_eq!(fs::read(original).unwrap(),original_data, "migration never rewrites the originally selected file");
+        // Windows changes to a personal picture even though the old marker is retained.
+        current.replace(Some(fixture.0.join("personal.jpg")));
+        assert!(!change(light).unwrap());
+        assert_eq!(writes.get(),3);
+    }
+
+    #[test]
+    fn refresh_rechecks_the_active_source_video_monitor_and_policy_after_rendering() {
+        use std::cell::Cell;
+        let fixture = Fixture::new();
+        let dir = fixture.0.join(DIRECTORY);
+        let originals = fixture.0.join("Wallpapers");
+        fs::create_dir(&originals).unwrap();
+        let original=originals.join("01.jpg");
+        fs::write(&original, include_bytes!("../../assets/elevenrust-wallpapers/01.jpg")).unwrap();
+        let palette=Palette::new(0xfe8612,0x11163a);
+        let video=fixture.0.join("wallpaper.txt");
+        for guard in ["personal", "video", "monitor", "off", "policy"] {
+            save_preference(&dir,true).unwrap();
+            let count=Cell::new(0);
+            let policy=Cell::new(0);
+            let result=refresh_in(&dir,palette,|| {
+                let previous=count.get();
+                count.set(previous+1);
+                if previous!=0 {
+                    match guard {
+                        "personal" => return Some(fixture.0.join("personal.jpg")),
+                        "video" => fs::write(&video, "video=fixture.mp4").unwrap(),
+                        "off" => save_preference(&dir,false).unwrap(),
+                        _ => {},
+                    }
+                }
+                let monitors=if previous>0 && guard=="monitor" {2} else {1};
+                // The production eligibility check also runs on final readback.
+                background_can_follow(monitors,Some(&video)).then(|| original.clone())
+            },|| {
+                let previous=policy.get();
+                policy.set(previous+1);
+                if previous>0 && guard=="policy" { Err(io::ErrorKind::PermissionDenied.into()) } else { Ok(()) }
+            },|_| panic!("must not replace a changed or protected desktop"));
+            if guard=="policy" { assert_eq!(result.unwrap_err().kind(),io::ErrorKind::PermissionDenied); }
+            else { assert!(!result.unwrap(),"{guard}"); }
+            assert!(marked(&dir).is_none());
+            let _=fs::remove_file(&video);
+        }
+    }
+
     #[test]
     fn accent_and_mode_change_the_same_tone_map() {
         let blue=Palette::new(0xf08030,0x161616);
@@ -363,14 +655,16 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let s=Selection{index:2,palette:Palette::new(0xff732b,0x1a1a1a)};
         fs::write(dir.join(STATE_FILE),s.key()).unwrap();
-        assert_eq!(matches_follow(&dir,|p|p==s.file(&dir)),Some(s));
-        assert_eq!(matches_follow(&dir,|p|p==Path::new(r"C:\Pictures\personal.jpg")),None);
+        fs::write(s.file(&dir), b"\xff\xd8\xff\xff\xd9").unwrap();
+        assert_eq!(matches_follow(&dir,&s.file(&dir)),Some(Active { index:s.index,palette:Some(s.palette) }));
+        assert_eq!(matches_follow(&dir,Path::new(r"C:\Pictures\personal.jpg")),None);
         assert!(Selection::from_key("../01-000000-ffffff").is_none());
         assert!(pref_at(&dir));
         fs::write(dir.join(PREFERENCE),"off").unwrap();
         assert!(!pref_at(&dir));
         fs::remove_file(dir.join(PREFERENCE)).unwrap();
         fs::remove_file(dir.join(STATE_FILE)).unwrap();
+        fs::remove_file(s.file(&dir)).unwrap();
         fs::remove_dir(dir).unwrap();
     }
 }

@@ -645,6 +645,12 @@ fn palette_for(style: Style) -> &'static Pal {
 /// A copy from a bounded, per-thread cache, independent of the number of custom colors tried.
 pub fn pal() -> Pal { appearance::tokens().2 }
 
+#[cfg(feature = "theme-wallpaper")]
+pub(crate) fn wallpaper_colors() -> (u32, u32) {
+    let (_, accent, palette) = appearance::tokens();
+    (accent, palette.bg)
+}
+
 /// Names of the colours the user can set, in the order of `Pal`'s fields (bg, line, hover, active, accent, text, dim).
 /// The macOS style's own settings, from %ProgramData%\WinRust\glass.txt (`name=value` lines, written by the Glass
 /// settings app). Re-read once a second, like colors.txt.

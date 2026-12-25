@@ -3,8 +3,8 @@
 
 // Display-only metadata. Existing resource IDs, installation keys and manifest are unchanged.
 1 VERSIONINFO
-FILEVERSION 0,8,18,0
-PRODUCTVERSION 0,8,18,0
+FILEVERSION 0,8,19,0
+PRODUCTVERSION 0,8,19,0
 FILEOS 0x4
 FILETYPE 0x1
 BEGIN
@@ -14,8 +14,8 @@ BEGIN
         BEGIN
             VALUE "FileDescription", "ElevenRust Desktop"
             VALUE "ProductName", "ElevenRust Desktop"
-            VALUE "FileVersion", "0.8.18"
-            VALUE "ProductVersion", "0.8.18"
+            VALUE "FileVersion", "0.8.19"
+            VALUE "ProductVersion", "0.8.19"
             VALUE "Comments", "Based on HuhDept/WinRust"
         END
     END

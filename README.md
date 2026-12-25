@@ -44,7 +44,7 @@ Open **Settings > Personalization**. Choose **Light** or **Dark**, then select a
 
 [![Six original wallpaper designs in their original colors](docs/showcase/wallpapers-4k.jpg)](docs/showcase/wallpapers-4k.jpg)
 
-Built-in wallpapers can follow the theme or keep their original colors. Theme-linked refresh does not replace personal pictures, videos or independent multi-monitor wallpaper arrangements. Windows-owned dialogs and notifications keep their own appearance.
+**Match built-in wallpaper to theme** is on by default. Choose a built-in wallpaper and apply it once. After that, changing the mode or accent updates that same image automatically. Turn the switch off to keep the current colors. A personal picture, a video background or a multi-monitor arrangement is left alone. Windows-owned dialogs and notifications keep their own appearance.
 
 ## Help and source
 
