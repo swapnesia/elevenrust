@@ -34,7 +34,6 @@ use std::{
 use windows_sys::Win32::{
     Foundation::*,
     Graphics::{
-        Dwm::DwmSetWindowAttribute,
         Gdi::*,
         GdiPlus::{
             FillModeAlternate, GdipAddPathArc, GdipClosePathFigure, GdipCreateFromHDC, GdipCreatePath, GdipCreateSolidFill, GdipDeleteBrush, GdipDeleteGraphics, GdipDeletePath, GdipFillPath,
@@ -45,12 +44,6 @@ use windows_sys::Win32::{
     UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
-const BG: u32 = rgb(32, 32, 32); // a dark setup wizard: charcoal page, near-black header, one lime accent
-const PANEL: u32 = rgb(40, 40, 40);
-const BORDER: u32 = rgb(62, 62, 62);
-const TEXT: u32 = rgb(240, 240, 240);
-const DIM: u32 = rgb(160, 160, 160);
-const ACCENT: u32 = rgb(118, 185, 0);
 const GOOD: u32 = winrust_common::style::GOOD;
 const BAD: u32 = winrust_common::style::BAD;
 const WM_DONE: u32 = WM_APP + 1;
@@ -342,8 +335,10 @@ fn main() {
         let hwnd = CreateWindowExW(0, cls.as_ptr(), title.as_ptr(), style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, null_mut(), null_mut(), hi, null());
         if hwnd.is_null() { return; }
         winrust_common::icons::apply(hwnd, 1);
-        DwmSetWindowAttribute(hwnd, 20, &1i32 as *const i32 as *const _, 4); // dark title bar
-        DwmSetWindowAttribute(hwnd, 35, &ui::HEAD as *const u32 as *const _, 4); // caption colour = the header's (Win11; ignored on Win10)
+        winrust_common::style::apply_frame(hwnd);
+        // The setup window may run elevated; poll only this user's color preference.
+        // Do not relax message filters or schedule an installation to refresh paint.
+        SetTimer(hwnd, ui::APPEARANCE_TIMER, 450, None);
         if resumed {
             // Tell the old wizard that this exact child reached a real window,
             // but do not show it until the old wizard releases its lease.

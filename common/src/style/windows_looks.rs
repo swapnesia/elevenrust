@@ -107,9 +107,10 @@ pub fn refresh_windows_look() -> bool {
     let appearance_changed = super::appearance::refresh_windows(light);
     let mut state = STATE.lock().unwrap();
     let before = state.active();
-    if before.is_none() { return appearance_changed; }
     state.light = light;
-    appearance_changed || state.active() != before
+    let changed = appearance_changed || state.active() != before;
+    if changed { super::appearance::invalidate() }
+    changed
 }
 
 fn save(names: &WindowsLooks) -> io::Result<()> {

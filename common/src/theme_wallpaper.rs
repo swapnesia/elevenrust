@@ -34,7 +34,7 @@ static ASSETS: &[Asset] = assets!("01", "02", "03", "04", "05", "06");
 pub struct Palette { accent: u32, bg: u32 }
 impl Palette {
     pub fn new(accent: u32, bg: u32) -> Self { Self { accent: accent & 0xffffff, bg: bg & 0xffffff } }
-    pub fn saved() -> Self { let p = crate::style::pal(); Self::new(p.accent, p.bg) }
+    pub fn saved() -> Self { let p = crate::style::pal(); Self::new(crate::style::effective_accent(), p.bg) }
     fn light(self) -> bool {
         let [r,g,b] = rgb(self.bg).map(u32::from);
         (r * 2126 + g * 7152 + b * 722) / 10000 > 135

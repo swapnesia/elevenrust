@@ -331,7 +331,7 @@ unsafe extern "system" fn header_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM,
 }
 
 unsafe extern "system" fn window_proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
-    if msg == style::msg() {
+    if style::is_saved_change(msg, wp, lp) || style::is_windows_appearance_change(msg, wp) {
         restyle(h);
         return 0;
     }

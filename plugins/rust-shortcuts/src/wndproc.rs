@@ -162,7 +162,7 @@ unsafe fn reload_state(hwnd: HWND) {
 }
 
 pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if msg == winrust_common::style::msg() {
+    if winrust_common::style::is_saved_change(msg, wp, lp) || winrust_common::style::is_windows_appearance_change(msg, wp) {
         winrust_common::style::reload();
         frame(hwnd);
         InvalidateRect(hwnd, null(), 0);

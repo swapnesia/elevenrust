@@ -8,7 +8,6 @@ use winrust_common::mft::*;
 use std::{cell::RefCell, collections::HashMap, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::*,
-    Graphics::Dwm::*,
     Graphics::Gdi::*,
     Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives},
     System::LibraryLoader::GetModuleHandleW,
@@ -214,8 +213,7 @@ fn rescan(hwnd: HWND, drive: char) {
 
 /// A dark caption on the dark styles (#301).
 unsafe fn title_bar(hwnd: HWND) {
-    let dark = !winrust_common::style::style().light() as i32;
-    unsafe { DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, &dark as *const _ as _, 4) };
+    unsafe { winrust_common::style::apply_frame(hwnd) };
 }
 
 struct DiskLayout { header: RECT, map: RECT, legend: Option<RECT>, footer: RECT }
@@ -445,7 +443,8 @@ fn activate_cell(hwnd: HWND, id: u32, ctrl: bool) {
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
-        if msg == winrust_common::style::msg() {
+        if winrust_common::style::is_saved_change(msg, wp, lp) || winrust_common::style::is_windows_appearance_change(msg, wp)
+            || (msg == WM_TIMER && wp == 0x4150 && winrust_common::style::refresh_user_appearance()) {
             winrust_common::style::reload(); // the style changed in the bar's menu
             title_bar(hwnd);
             winrust_common::icons::apply(hwnd, 1);
@@ -454,6 +453,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         match msg {
             WM_CREATE => {
+                SetTimer(hwnd, 0x4150, 450, None); // read-only color fallback for an elevated scan window
                 let dpi = GetDpiForSystem() as i32;
                 let f = CreateFontW(-(15 * dpi / 96), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, wide(winrust_common::style::sans_face()).as_ptr());
                 let header = CreateFontW(-(23 * dpi / 96), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, wide(winrust_common::style::sans_face()).as_ptr());

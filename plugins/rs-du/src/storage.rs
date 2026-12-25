@@ -3,7 +3,7 @@ use super::*;
 use std::{io, ptr::{null, null_mut}};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
-    Graphics::Gdi::{DEFAULT_GUI_FONT, GetStockObject},
+    Graphics::Gdi::{DEFAULT_GUI_FONT, DC_BRUSH, GetStockObject, SetDCBrushColor, SetBkColor, SetTextColor, RedrawWindow, RDW_INVALIDATE, RDW_ALLCHILDREN, RDW_FRAME},
     Storage::FileSystem::GetDiskFreeSpaceExW,
     System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetSystemWindowsDirectoryW},
     UI::{Input::KeyboardAndMouse::SetFocus, WindowsAndMessaging::*},
@@ -87,6 +87,14 @@ fn title() -> &'static str { t!("Хранилище · Анализ диска",
 
 unsafe extern "system" fn window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
+        use winrust_common::style as theme;
+        if theme::is_saved_change(msg, w, l) || theme::is_windows_appearance_change(msg, w)
+            || (msg == WM_TIMER && w == 0x4150 && theme::refresh_user_appearance()) {
+            theme::reload();
+            theme::apply_frame(h);
+            RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_FRAME);
+            return 0;
+        }
         match msg {
             WM_SIZE => {
                 let edit = GetDlgItem(h, 1);
@@ -95,6 +103,13 @@ unsafe extern "system" fn window(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRE
                     if GetClientRect(h, &mut r) != 0 { MoveWindow(edit, 0, 0, r.right, r.bottom, 1); }
                 }
                 0
+            }
+            WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT => {
+                let (dc, p) = (w as _, theme::pal());
+                SetTextColor(dc, p.text);
+                SetBkColor(dc, p.bg);
+                SetDCBrushColor(dc, p.bg);
+                GetStockObject(DC_BRUSH) as LRESULT
             }
             WM_SETFOCUS => {
                 let edit = GetDlgItem(h, 1);
@@ -117,6 +132,8 @@ fn show(drive: char) -> io::Result<()> {
         let hwnd = CreateWindowExW(0, class.as_ptr(), wide(title()).as_ptr(), WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT, CW_USEDEFAULT, 780, 640, null_mut(), null_mut(), hinst, null());
         if hwnd.is_null() { return Err(io::Error::last_os_error()); }
+        winrust_common::style::apply_frame(hwnd);
+        SetTimer(hwnd, 0x4150, 450, None); // read-only color fallback when elevated
         let waiting = wide(t!("Собираем оценки доступных категорий…", "Estimating readable categories…"));
         let edit = CreateWindowExW(0, wide("EDIT").as_ptr(), waiting.as_ptr(),
             WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE as u32 | ES_READONLY as u32 | ES_AUTOVSCROLL as u32,

@@ -8,8 +8,10 @@ use std::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{HWND_BROADCAST, PostMessageW, RegisterWindowMessageW};
 
 mod appearance;
+mod tonal;
+pub use tonal::tonal_palette;
 mod windows_looks;
-pub use appearance::{Appearance, AppearanceMode, appearance, editor_appearance, format_accent, parse_accent, preview_appearance, system_accent, try_reset_appearance, try_set_appearance};
+pub use appearance::{refresh_user_appearance, effective_accent, Appearance, AppearanceMode, appearance, editor_appearance, format_accent, parse_accent, preview_appearance, system_accent, try_reset_appearance, try_set_appearance_notifying, try_set_appearance};
 pub use windows_looks::{WindowsLooks, following_windows, refresh_windows_look, set_windows_looks, windows_looks};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -364,6 +366,7 @@ pub fn reload() {
         COLORS.invalidate();
         OPACITY.invalidate();
     }
+    appearance::invalidate();
 }
 
 fn reload_manual_style() {
@@ -374,10 +377,11 @@ fn reload_manual_style() {
 }
 
 /// The current style. The file is read again at most once a second, so a program that missed the broadcast still follows.
-pub fn style() -> Style {
-    if let Some(s) = appearance::style_override() { return s }
-    inherited_style(windows_looks::active())
-}
+pub fn style() -> Style { appearance::tokens().0 }
+
+/// Legacy structural choices are read separately from paint. Changing light/dark must
+/// not turn an existing floating dock into a fixed bar or move a tiling user's bar.
+pub fn layout_style() -> Style { inherited_style(windows_looks::active()) }
 
 fn inherited_style(look: Option<windows_looks::Look>) -> Style {
     if let Some(look) = look { return look.style; }
@@ -404,6 +408,7 @@ pub fn set_style(s: Style) {
 
 /// Notify windows after the effective look changes.
 pub fn broadcast() {
+    appearance::invalidate();
     unsafe { PostMessageW(HWND_BROADCAST, msg(), 0, 0) };
 }
 
@@ -637,41 +642,8 @@ fn palette_for(style: Style) -> &'static Pal {
     if style == Style::Mac && mac_light() { &MAC_LIGHT } else { &PALS[ALL.iter().position(|&s| s == style).unwrap_or(0)] }
 }
 
-pub fn pal() -> &'static Pal {
-    let s = style();
-    let base = palette_for(s);
-    let mut o = custom_colors().unwrap_or([u32::MAX; 7]);
-    o[4] = appearance::palette_accent(s, o[4]);
-    if o == [u32::MAX; 7] { return base }
-    // one leaked copy per (style, overrides): a handful at most, and pal() has to hand out a reference
-    static CACHE: std::sync::Mutex<Vec<(usize, [u32; 7], &'static Pal)>> = std::sync::Mutex::new(Vec::new());
-    let key = base as *const Pal as usize;
-    let mut v = CACHE.lock().unwrap();
-    if let Some(e) = v.iter().find(|e| e.0 == key && e.1 == o) {
-        return e.2;
-    }
-    let p: &'static Pal = Box::leak(Box::new(custom_pal(base, o)));
-    v.push((key, o, p));
-    p
-}
-
-/// The style's palette with the user's colours on top. Lines, hover and pressed colours that were not set follow the
-/// background and text colours, so changing just the background still gives a consistent bar.
-fn custom_pal(base: &Pal, o: [u32; 7]) -> Pal {
-    let get = |i: usize, d: u32| if o[i] == u32::MAX { d } else { o[i] };
-    let bg = get(0, base.bg);
-    let text = get(5, base.text);
-    let derive = o[0] != u32::MAX || o[5] != u32::MAX;
-    Pal {
-        bg,
-        line: get(1, if derive { mix(bg, text, 0.12) } else { base.line }),
-        hover: get(2, if derive { mix(bg, text, 0.07) } else { base.hover }),
-        active: get(3, if derive { mix(bg, text, 0.12) } else { base.active }),
-        accent: get(4, base.accent),
-        text,
-        dim: get(6, if derive { mix(bg, text, 0.55) } else { base.dim }),
-    }
-}
+/// A copy from a bounded, per-thread cache, independent of the number of custom colors tried.
+pub fn pal() -> Pal { appearance::tokens().2 }
 
 /// Names of the colours the user can set, in the order of `Pal`'s fields (bg, line, hover, active, accent, text, dim).
 /// The macOS style's own settings, from %ProgramData%\WinRust\glass.txt (`name=value` lines, written by the Glass
@@ -1040,7 +1012,7 @@ impl Theme {
     pub fn current(name: &str) -> Theme {
         let mut colors = custom_colors().unwrap_or([u32::MAX; 7]);
         if appearance().is_some() {
-            colors[4] = pal().accent;
+            colors[4] = effective_accent();
         }
         Theme { name: name.into(), style: style(), colors, opacity: bar_opacity() }
     }
@@ -1152,19 +1124,29 @@ pub fn reset_all() {
     Theme { name: String::new(), style: Style::Normal, colors: [u32::MAX; 7], opacity: 100 }.apply();
 }
 
-/// A raised surface (a card, a tile): pure white on the light style, a step up from the background on the dark ones.
-pub fn card() -> u32 {
-    if style().light() { rgb(255, 255, 255) } else { mix(pal().bg, pal().text, 0.06) }
+/// Apply palette colors to an owned caption. Native high-contrast themes keep their frame.
+///
+/// # Safety
+/// `hwnd` must be an initialized window handle owned by the caller.
+pub unsafe fn apply_frame(hwnd: windows_sys::Win32::Foundation::HWND) {
+    use windows_sys::Win32::{Graphics::Dwm::*, UI::{Accessibility::{HIGHCONTRASTW,HCF_HIGHCONTRASTON}, WindowsAndMessaging::{SystemParametersInfoW,SPI_GETHIGHCONTRAST}}};
+    let mut hc = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+    let high = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, hc.cbSize, (&raw mut hc).cast(), 0) } != 0 && hc.dwFlags & HCF_HIGHCONTRASTON != 0;
+    let p = pal();
+    for (attr, value) in [(DWMWA_USE_IMMERSIVE_DARK_MODE, u32::from(!high && !style().light())),
+                          (DWMWA_CAPTION_COLOR, if high { DWMWA_COLOR_DEFAULT } else { p.bg }),
+                          (DWMWA_TEXT_COLOR, if high { DWMWA_COLOR_DEFAULT } else { p.text })] {
+        unsafe { DwmSetWindowAttribute(hwnd, attr as u32, (&raw const value).cast(), size_of::<u32>() as u32) };
+    }
 }
 
-/// Text and glyphs drawn on an accent fill.
-pub fn on_accent() -> u32 {
-    let s = style();
-    let old = custom_colors().map_or(u32::MAX, |o| o[4]);
-    let accent = appearance::palette_accent(s, old);
-    if accent != old { return appearance::ink_on(accent) }
-    if s.light() || matches!(s, Style::Ruby | Style::Mac) { rgb(255, 255, 255) } else { pal().bg }
-}
+/// Common layers used for every first-party panel and recessed field.
+pub fn card() -> u32 { pal().card() }
+pub fn input() -> u32 { pal().input() }
+/// Text and glyphs drawn directly on the adjusted accent fill.
+pub fn on_accent() -> u32 { ink_on(pal().accent) }
+/// Black or white with the better contrast for a solid, arbitrary fill.
+pub fn ink_on(color: u32) -> u32 { appearance::ink_on(color) }
 
 /// `a` moved toward `b` by `t` (0..1), per channel.
 pub fn mix(a: u32, b: u32, t: f32) -> u32 {

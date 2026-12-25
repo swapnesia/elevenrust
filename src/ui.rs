@@ -148,9 +148,9 @@ const MODE_CARDS: [usize; 3] = [ID_RECOMMENDED, ID_DESKTOP, ID_CUSTOM];
 pub(crate) const ID_CHECK: usize = 100; // + plugin index: the whole row toggles it
 pub(crate) const STARTING: usize = usize::MAX - 1; // JOB before apply() picks its first step
 
-pub(crate) const HEAD: u32 = rgb(16, 16, 16); // header and title bar
-const SIDE: u32 = rgb(24, 24, 24); // the step list
-const ON_ACCENT: u32 = rgb(12, 12, 12); // text and ticks on the accent colour
+pub(crate) const APPEARANCE_TIMER: usize = 0x4150;
+use winrust_common::style as theme;
+
 
 thread_local! {
     static PAGE: Cell<u8> = const { Cell::new(0) }; // 0 options, 1 components, 2 working, 3 done
@@ -409,45 +409,47 @@ pub(crate) fn scale() -> f32 {
 
 /// A button: `kind` 0 = primary (accent), 1 = secondary (outlined), 2 = danger (red), 3 = disabled.
 pub(crate) unsafe fn button(ui: &Ui, b: Box4, label: &str, kind: u8, hot: bool) {
-    let (fill, line, fg, wt) = match kind {
-        0 => (ACCENT, ACCENT, ON_ACCENT, 700),
-        1 => (BG, rgb(120, 120, 120), TEXT, 600),
-        2 => (BAD, BAD, rgb(255, 255, 255), 700),
-        _ => (rgb(52, 52, 52), rgb(52, 52, 52), lerp(DIM, BG, 0.3), 600),
+    let p = theme::pal();
+    let (fill, line, wt) = match kind {
+        0 => (p.accent, p.accent, 700),
+        1 => (p.bg, p.dim, 600),
+        2 => { let c = p.readable(BAD); (c, c, 700) },
+        _ => (p.active, p.active, 600),
     };
-    let (fill, line) = if hot && kind != 3 { (lerp(fill, rgb(255, 255, 255), 0.12), lerp(line, rgb(255, 255, 255), 0.2)) } else { (fill, line) };
+    let (fill, line) = if hot && kind != 3 { (lerp(fill, p.text, 0.10), lerp(line, p.text, 0.16)) } else { (fill, line) };
+    let fg = if matches!(kind, 0 | 2) { theme::ink_on(fill) } else if kind == 3 { p.dim } else { p.text };
     ui.round(b, 3.0, fill, line);
     ui.text(&label.to_uppercase(), b, 12.5, wt, fg, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 }
 
 /// The on/off switch of the settings panel.
 unsafe fn switch(ui: &Ui, b: Box4, on: bool, dim: bool) {
-    let track = if on { ACCENT } else { rgb(72, 72, 74) };
-    let track = if dim { lerp(track, PANEL, 0.5) } else { track };
+    let track = if on { theme::pal().accent } else { theme::pal().dim };
+    let track = if dim { lerp(track, theme::card(), 0.5) } else { track };
     let h = b[3] - b[1];
     ui.round(b, h / 2.0, track, track);
     let k = h - 4.0;
     let x = if on { b[2] - 2.0 - k } else { b[0] + 2.0 };
-    ui.round([x, b[1] + 2.0, x + k, b[3] - 2.0], k / 2.0, rgb(255, 255, 255), rgb(255, 255, 255));
+    ui.round([x, b[1] + 2.0, x + k, b[3] - 2.0], k / 2.0, theme::ink_on(track), theme::ink_on(track));
 }
 
 /// A square check box: accent with a tick when on.
 unsafe fn check(ui: &Ui, b: Box4, on: bool, dim: bool) {
-    let c = if dim { lerp(ACCENT, BG, 0.5) } else { ACCENT };
+    let c = if dim { lerp(theme::pal().accent, theme::pal().bg, 0.5) } else { theme::pal().accent };
     if on {
         ui.round(b, 2.0, c, c);
-        ui.text_in("\u{E73E}", b, 11.0, 700, ON_ACCENT, DT_CENTER | DT_VCENTER | DT_SINGLELINE, winrust_common::style::icon_face());
+        ui.text_in("\u{E73E}", b, 11.0, 700, theme::ink_on(c), DT_CENTER | DT_VCENTER | DT_SINGLELINE, winrust_common::style::icon_face());
     } else {
-        ui.round(b, 2.0, BG, if dim { BORDER } else { rgb(120, 120, 120) });
+        ui.round(b, 2.0, theme::pal().bg, if dim { theme::pal().line } else { theme::pal().dim });
     }
 }
 
 /// A round option button centred on (x, y).
 unsafe fn radio(ui: &Ui, x: f32, y: f32, on: bool) {
     let r = 9.0;
-    ui.round([x - r, y - r, x + r, y + r], r, BG, if on { ACCENT } else { rgb(120, 120, 120) });
+    ui.round([x - r, y - r, x + r, y + r], r, theme::pal().bg, if on { theme::pal().accent } else { theme::pal().dim });
     if on {
-        ui.round([x - 5.0, y - 5.0, x + 5.0, y + 5.0], 5.0, ACCENT, ACCENT);
+        ui.round([x - 5.0, y - 5.0, x + 5.0, y + 5.0], 5.0, theme::pal().accent, theme::pal().accent);
     }
 }
 
@@ -470,8 +472,8 @@ fn tile_color(name: &str) -> u32 {
 
 /// The page's title and the line under it.
 unsafe fn title(ui: &Ui, t: &str, sub: &str) {
-    ui.text(t, [X0, 90.0, X1, 122.0], 22.0, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-    ui.text(sub, [X0, 122.0, X1, 144.0], 13.0, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    ui.text(t, [X0, 90.0, X1, 122.0], 22.0, 600, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    ui.text(sub, [X0, 122.0, X1, 144.0], 13.0, 400, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 }
 
 /// A section's caption on the custom page.
@@ -487,7 +489,7 @@ fn group_name(g: u8) -> &'static str {
 /// The status line (the last job's message, a language switch) or `fallback`, wrapped over two lines above the footer.
 unsafe fn note(ui: &Ui, fallback: &str) {
     let (m, ok) = MSG.lock().unwrap().clone();
-    let (m, fg) = if m.is_empty() { (fallback.to_string(), DIM) } else if ok { (m, GOOD) } else { (m, BAD) };
+    let (m, fg) = if m.is_empty() { (fallback.to_string(), theme::pal().dim) } else if ok { (m, theme::pal().readable(GOOD)) } else { (m, theme::pal().readable(BAD)) };
     ui.text(&m, [X0, NOTE_Y, X1, FOOT_Y - 8.0], 12.0, 400, fg, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
 }
 
@@ -505,7 +507,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     let bmp = CreateCompatibleBitmap(hdc, cw, ch);
     let ob = SelectObject(mem, bmp);
     let s = scale();
-    let bgb = CreateSolidBrush(BG);
+    let bgb = CreateSolidBrush(theme::pal().bg);
     FillRect(mem, &rc, bgb);
     DeleteObject(bgb);
     let mut g = null_mut::<GpGraphics>();
@@ -521,22 +523,22 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     let mode = INSTALL_MODE.get();
 
     // header: the name on the left, the language on the right, the accent line under it
-    ui.shape([0.0, 0.0, w, HEAD_H], 0.0, argb(HEAD, 255));
-    ui.shape([0.0, HEAD_H, w, HEAD_H + 3.0], 0.0, argb(ACCENT, 255));
+    ui.shape([0.0, 0.0, w, HEAD_H], 0.0, argb(theme::pal().bg, 255));
+    ui.shape([0.0, HEAD_H, w, HEAD_H + 3.0], 0.0, argb(theme::pal().accent, 255));
     let mark = [PAD - 6.0, 19.0, PAD + 20.0, 45.0];
-    ui.round(mark, 3.0, ACCENT, ACCENT);
-    ui.text("11", mark, 14.0, 800, ON_ACCENT, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    ui.text("ElevenRust", [PAD + 32.0, 0.0, X1, HEAD_H], 20.0, 700, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    ui.round(mark, 3.0, theme::pal().accent, theme::pal().accent);
+    ui.text("11", mark, 14.0, 800, theme::on_accent(), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    ui.text("ElevenRust", [PAD + 32.0, 0.0, X1, HEAD_H], 20.0, 700, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     let tw = ui.width("ElevenRust", 20.0, 700);
-    ui.text(t!("Установка", "Setup", ja: "セットアップ", pt: "Instalação", zh: "安装程序", es: "Instalación", fr: "Installation", tr: "Kurulum", tw: "安裝程式", ko: "설치"), [PAD + 40.0 + tw, 0.0, X1 - 140.0, HEAD_H], 16.0, 300, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    ui.text(t!("Установка", "Setup", ja: "セットアップ", pt: "Instalação", zh: "安装程序", es: "Instalación", fr: "Installation", tr: "Kurulum", tw: "安裝程式", ko: "설치"), [PAD + 40.0 + tw, 0.0, X1 - 140.0, HEAD_H], 16.0, 300, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
     let lb = lang_box(w);
     let open = LANG_OPEN.get().is_some();
-    ui.round(lb, 3.0, if hot(ID_LANG) || open { rgb(40, 40, 40) } else { HEAD }, if open { ACCENT } else { rgb(70, 70, 70) });
-    ui.text(i18n::lang().name(), [lb[0] + 10.0, lb[1], lb[2] - 26.0, lb[3]], 13.0, 400, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-    ui.text_in(if open { "\u{E70E}" } else { "\u{E70D}" }, [lb[2] - 22.0, lb[1], lb[2] - 8.0, lb[3]], 9.0, 400, DIM, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, icons);
+    ui.round(lb, 3.0, if hot(ID_LANG) || open { theme::pal().hover } else { theme::pal().bg }, if open { theme::pal().accent } else { theme::pal().line });
+    ui.text(i18n::lang().name(), [lb[0] + 10.0, lb[1], lb[2] - 26.0, lb[3]], 13.0, 400, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+    ui.text_in(if open { "\u{E70E}" } else { "\u{E70D}" }, [lb[2] - 22.0, lb[1], lb[2] - 8.0, lb[3]], 9.0, 400, theme::pal().dim, DT_RIGHT | DT_SINGLELINE | DT_VCENTER, icons);
 
     // the steps on the left: the current one lit, the done ones ticked
-    ui.shape([0.0, HEAD_H + 3.0, SIDE_W, WIN_H + 1.0], 0.0, argb(SIDE, 255));
+    ui.shape([0.0, HEAD_H + 3.0, SIDE_W, WIN_H + 1.0], 0.0, argb(theme::input(), 255));
     let steps_names = [
         t!("Параметры", "Options", ja: "オプション", pt: "Opções", zh: "选项", es: "Opciones", de: "Optionen", tr: "Seçenekler", tw: "選項", ko: "옵션"),
         t!("Компоненты", "Components", ja: "コンポーネント", pt: "Componentes", zh: "组件", es: "Componentes", de: "Komponenten", fr: "Composants", tr: "Bileşenler", tw: "元件", ko: "구성 요소"),
@@ -549,19 +551,19 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         // Express picks the components itself: that step counts as done once it is past
         let done = (k as u8) < page;
         if cur {
-            ui.shape([0.0, y, 4.0, y + 38.0], 0.0, argb(ACCENT, 255));
-            ui.shape([4.0, y, SIDE_W, y + 38.0], 0.0, argb(rgb(34, 34, 34), 255));
+            ui.shape([0.0, y, 4.0, y + 38.0], 0.0, argb(theme::pal().accent, 255));
+            ui.shape([4.0, y, SIDE_W, y + 38.0], 0.0, argb(theme::pal().active, 255));
         }
         let c = [22.0, y + 8.0, 44.0, y + 30.0];
         if done {
-            ui.round(c, 11.0, ACCENT, ACCENT);
-            ui.text_in("\u{E73E}", c, 10.0, 700, ON_ACCENT, DT_CENTER | DT_VCENTER | DT_SINGLELINE, icons);
+            ui.round(c, 11.0, theme::pal().accent, theme::pal().accent);
+            ui.text_in("\u{E73E}", c, 10.0, 700, theme::on_accent(), DT_CENTER | DT_VCENTER | DT_SINGLELINE, icons);
         } else {
-            let line = if cur { ACCENT } else { rgb(80, 80, 80) };
-            ui.round(c, 11.0, SIDE, line);
-            ui.text(&(k + 1).to_string(), c, 11.0, 600, if cur { TEXT } else { DIM }, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            let line = if cur { theme::pal().accent } else { theme::pal().dim };
+            ui.round(c, 11.0, theme::input(), line);
+            ui.text(&(k + 1).to_string(), c, 11.0, 600, if cur { theme::pal().text } else { theme::pal().dim }, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
-        let fg = if cur { TEXT } else if done { lerp(TEXT, DIM, 0.3) } else { DIM };
+        let fg = if cur { theme::pal().text } else if done { lerp(theme::pal().text, theme::pal().dim, 0.3) } else { theme::pal().dim };
         ui.text(label, [56.0, y, SIDE_W - 8.0, y + 38.0], 13.5, if cur { 600 } else { 400 }, fg, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
     }
     let downloading = DOWNLOAD_BUSY.load(Relaxed);
@@ -569,7 +571,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         (release.is_some(), matches!(release, Some(ReadyRelease::Installed(_)))));
     let disabled = downloading || HANDOFF_BUSY.load(Relaxed) || BUSY.load(Relaxed);
     let status = RELEASE_LINE.with_borrow(|s| s.clone());
-    ui.text(&status, [20.0, WIN_H - 202.0, SIDE_W - 16.0, WIN_H - 142.0], 12.5, 400, if ready { GOOD } else { DIM },
+    ui.text(&status, [20.0, WIN_H - 202.0, SIDE_W - 16.0, WIN_H - 142.0], 12.5, 400, if ready { theme::pal().readable(GOOD) } else { theme::pal().dim },
         DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_EDITCONTROL);
     if ready {
         let label = if installed_ready { t!("Открыть новую версию", "Reopen setup") } else { t!("Открыть обновление", "Open update") };
@@ -578,8 +580,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     let check_text = if downloading { t!("Проверяем…", "Checking…") } else { t!("Перепроверить · F5", "Check again · F5") };
     button(&ui, update_box(w), check_text, if disabled { 3 } else { 1 }, hot(ID_UPDATE) && !disabled);
 
-    ui.text(update::current(), [20.0, WIN_H - 48.0, SIDE_W - 12.0, WIN_H - 24.0], 12.0, 400, lerp(DIM, SIDE, 0.25), DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-    ui.shape([SIDE_W, FOOT_Y, w, FOOT_Y + hair], 0.0, argb(BORDER, 255));
+    ui.text(update::current(), [20.0, WIN_H - 48.0, SIDE_W - 12.0, WIN_H - 24.0], 12.0, 400, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+    ui.shape([SIDE_W, FOOT_Y, w, FOOT_Y + hair], 0.0, argb(theme::pal().line, 255));
 
     let n = PLUGINS.len();
     let n_inst = rows().filter(|&i| INSTALLED[i].load(Relaxed)).count();
@@ -599,8 +601,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             ];
             for (k, (ok, text)) in checks.iter().enumerate() {
                 let y = 156.0 + k as f32 * 22.0;
-                ui.text_in(if *ok { "\u{E73E}" } else { "\u{E711}" }, [X0, y, X0 + 16.0, y + 20.0], 11.0, 700, if *ok { ACCENT } else { BAD }, DT_LEFT | DT_SINGLELINE | DT_VCENTER, icons);
-                ui.text(text, [X0 + 22.0, y, X1, y + 20.0], 12.5, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+                ui.text_in(if *ok { "\u{E73E}" } else { "\u{E711}" }, [X0, y, X0 + 16.0, y + 20.0], 11.0, 700, if *ok { theme::pal().accent } else { theme::pal().readable(BAD) }, DT_LEFT | DT_SINGLELINE | DT_VCENTER, icons);
+                ui.text(text, [X0 + 22.0, y, X1, y + 20.0], 12.5, 400, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             }
             let cards = [
                 (
@@ -626,10 +628,10 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             ];
             let panel = setup_preview_box();
             ui.text(t!("Компоненты", "Components"), [X0, panel[1] - 31.0, MODE_RIGHT, panel[1] - 3.0],
-                14.0, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-            ui.round(panel, 6.0, PANEL, BORDER);
+                14.0, 600, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            ui.round(panel, 6.0, theme::card(), theme::pal().line);
             ui.text(t!("Что изменится", "What changes"), [panel[0] + 14.0, panel[1] + 9.0, panel[2] - 14.0, panel[1] + 38.0],
-                14.0, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+                14.0, 600, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             let (plan, plan_hint) = match mode {
                 ID_DESKTOP => (step_names(&desktop_steps(true)),
                     t!("Добавится запуск оболочки ElevenRust. Сохраните работу. Для возврата используйте отдельную команду ниже.", "ElevenRust shell startup is added. Save your work. Use the separate restore command to switch back.")),
@@ -642,31 +644,31 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 }
             };
             ui.text(&plan, [panel[0] + 14.0, panel[1] + 45.0, panel[2] - 14.0, panel[1] + 131.0],
-                13.0, 600, TEXT, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
-            ui.shape([panel[0] + 14.0, panel[1] + 140.0, panel[2] - 14.0, panel[1] + 140.0 + hair], 0.0, argb(BORDER, 255));
+                13.0, 600, theme::pal().text, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
+            ui.shape([panel[0] + 14.0, panel[1] + 140.0, panel[2] - 14.0, panel[1] + 140.0 + hair], 0.0, argb(theme::pal().line, 255));
             ui.text(plan_hint, [panel[0] + 14.0, panel[1] + 153.0, panel[2] - 14.0, panel[3] - 11.0],
-                12.5, 400, DIM, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
+                12.5, 400, theme::pal().dim, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
             for (k, (&id, (head, text))) in MODE_CARDS.iter().zip(&cards).enumerate() {
                 let b = card_box(k);
                 let sel = mode == id;
                 let h = hot(id);
-                ui.round(b, 3.0, if sel { lerp(BG, ACCENT, 0.07) } else if h { rgb(44, 44, 44) } else { PANEL }, if sel { ACCENT } else { BORDER });
+                ui.round(b, 3.0, if sel { lerp(theme::pal().bg, theme::pal().accent, 0.07) } else if h { theme::pal().hover } else { theme::card() }, if sel { theme::pal().accent } else { theme::pal().line });
                 radio(&ui, b[0] + 24.0, b[1] + 26.0, sel);
-                ui.text(head, [b[0] + 46.0, b[1] + 14.0, b[2] - 16.0, b[1] + 38.0], 15.0, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
-                ui.text(text, [b[0] + 46.0, b[1] + 40.0, b[2] - 16.0, b[3] - 8.0], 12.5, 400, DIM, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
+                ui.text(head, [b[0] + 46.0, b[1] + 14.0, b[2] - 16.0, b[1] + 38.0], 15.0, 600, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+                ui.text(text, [b[0] + 46.0, b[1] + 40.0, b[2] - 16.0, b[3] - 8.0], 12.5, 400, theme::pal().dim, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
             }
             if !desktop_steps(false).is_empty() {
                 button(&ui, restore_desktop_box(), t!("Восстановить рабочий стол Windows", "Restore Windows Desktop", ja: "Windows デスクトップを復元", pt: "Restaurar a área de trabalho do Windows", zh: "恢复 Windows 桌面", cs: "Obnovit plochu Windows", es: "Restaurar el escritorio de Windows", de: "Windows-Desktop wiederherstellen", fr: "Restaurer le bureau Windows", tr: "Windows Masaüstünü Geri Yükle", tw: "還原 Windows 桌面", ko: "Windows 바탕 화면 복원"), 1, hot(ID_RESTORE_DESKTOP));
             }
             note(&ui, "");
             if n_inst == 0 {
-                ui.text(t!("Попробовать 15 минут без установки", "Try for 15 minutes without installing", ja: "インストールせずに 15 分間試す", pt: "Testar por 15 minutos sem instalar", zh: "免安装试用 15 分钟", es: "Probar 15 minutos sin instalar", de: "15 Minuten ohne Installation testen", fr: "Essayer pendant 15 minutes sans installer", tr: "Yüklemeden 15 dakika dene", tw: "免安裝試用 15 分鐘", ko: "설치 없이 15분 동안 사용해 보기"), try_box(), 13.0, 600, if hot(ID_TRY) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                ui.text(t!("Попробовать 15 минут без установки", "Try for 15 minutes without installing", ja: "インストールせずに 15 分間試す", pt: "Testar por 15 minutos sem instalar", zh: "免安装试用 15 分钟", es: "Probar 15 minutos sin instalar", de: "15 Minuten ohne Installation testen", fr: "Essayer pendant 15 minutes sans installer", tr: "Yüklemeden 15 dakika dene", tw: "免安裝試用 15 分鐘", ko: "설치 없이 15분 동안 사용해 보기"), try_box(), 13.0, 600, if hot(ID_TRY) { theme::pal().text } else { theme::pal().accent }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
             }
             if n_inst > 0 {
                 let rb = rollback_box(w);
-                ui.text(t!("Удалить ElevenRust", "Remove ElevenRust", ja: "ElevenRust を削除", pt: "Remover a ElevenRust", zh: "移除 ElevenRust", es: "Quitar ElevenRust", de: "ElevenRust entfernen", fr: "Désinstaller ElevenRust", tr: "ElevenRust'u kaldır", tw: "移除 ElevenRust", ko: "ElevenRust 제거"), rb, 13.0, 400, if hot(ID_ROLLBACK) { lerp(BAD, TEXT, 0.3) } else { BAD }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                ui.text(t!("Удалить ElevenRust", "Remove ElevenRust", ja: "ElevenRust を削除", pt: "Remover a ElevenRust", zh: "移除 ElevenRust", es: "Quitar ElevenRust", de: "ElevenRust entfernen", fr: "Désinstaller ElevenRust", tr: "ElevenRust'u kaldır", tw: "移除 ElevenRust", ko: "ElevenRust 제거"), rb, 13.0, 400, if hot(ID_ROLLBACK) { lerp(theme::pal().readable(BAD), theme::pal().text, 0.3) } else { theme::pal().readable(BAD) }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
                 if winrust_common::shortcuts::tool_exe().is_some() {
-                    ui.text(t!("Горячие клавиши…", "Shortcuts…", ja: "ショートカット…", pt: "Atalhos…", zh: "快捷键设置…", tw: "快速鍵…"), shortcuts_box(), 13.0, 600, if hot(ID_SHORTCUTS) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                    ui.text(t!("Горячие клавиши…", "Shortcuts…", ja: "ショートカット…", pt: "Atalhos…", zh: "快捷键设置…", tw: "快速鍵…"), shortcuts_box(), 13.0, 600, if hot(ID_SHORTCUTS) { theme::pal().text } else { theme::pal().accent }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
                 }
             }
             if updatable().next().is_some() {
@@ -688,35 +690,35 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             let gear = gear_box();
             for (g, row, r) in lines() {
                 let Some(i) = row else {
-                    ui.text(group_name(g), [X0, r[1] + 6.0, X1, r[3]], 12.0, 700, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+                    ui.text(group_name(g), [X0, r[1] + 6.0, X1, r[3]], 12.0, 700, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
                     continue;
                 };
                 let p = &PLUGINS[i];
                 let mid = (r[1] + r[3]) / 2.0;
                 if hot(ID_CHECK + i) {
-                    ui.shape(r, 0.0, argb(rgb(44, 44, 44), 255));
+                    ui.shape(r, 0.0, argb(theme::pal().hover, 255));
                 }
-                ui.shape([r[0], r[3] - hair, r[2], r[3]], 0.0, argb(rgb(48, 48, 48), 255));
+                ui.shape([r[0], r[3] - hair, r[2], r[3]], 0.0, argb(theme::pal().line, 255));
                 let on = if upd { PICK[i].load(Relaxed) } else { SELECTED[i].load(Relaxed) };
                 check(&ui, [X0 + 8.0, mid - 9.0, X0 + 26.0, mid + 9.0], on, !upd && locked(i));
                 ui.text_in(p.glyph, [X0 + 32.0, mid - 10.0, X0 + 50.0, mid + 10.0], 14.0, 400, tile_color(p.name), DT_CENTER | DT_VCENTER | DT_SINGLELINE, icons);
                 let gb = gear.filter(|&(gi, _)| gi == i).map(|(_, gb)| gb);
                 let sb = shortcuts_row_box().filter(|&(si, _)| si == i).map(|(_, sb)| sb);
-                ui.text(p.title.get(), [NAME_X, r[1], gb.or(sb).map_or(DESC_X - 8.0, |b| b[0] - 4.0), r[3]], 13.5, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+                ui.text(p.title.get(), [NAME_X, r[1], gb.or(sb).map_or(DESC_X - 8.0, |b| b[0] - 4.0), r[3]], 13.5, 600, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
                 if let Some(gb) = gb {
-                    ui.text_in("\u{E713}", gb, 14.0, 400, if hot(ID_GEAR) { TEXT } else { DIM }, DT_CENTER | DT_VCENTER | DT_SINGLELINE, icons);
+                    ui.text_in("\u{E713}", gb, 14.0, 400, if hot(ID_GEAR) { theme::pal().text } else { theme::pal().dim }, DT_CENTER | DT_VCENTER | DT_SINGLELINE, icons);
                 } else if let Some(sb) = sb {
-                    ui.text_in("\u{E8A7}", sb, 13.0, 400, if hot(ID_SHORTCUTS) { TEXT } else { ACCENT }, DT_CENTER | DT_VCENTER | DT_SINGLELINE, icons);
+                    ui.text_in("\u{E8A7}", sb, 13.0, 400, if hot(ID_SHORTCUTS) { theme::pal().text } else { theme::pal().accent }, DT_CENTER | DT_VCENTER | DT_SINGLELINE, icons);
                 }
                 let installed = INSTALLED[i].load(Relaxed);
                 let status = if upd {
-                    Some(if on { (t!("Будет обновлён", "Will be updated", ja: "更新されます", pt: "Será atualizado", zh: "将被更新", tw: "將會更新"), ACCENT) } else { (t!("Не меняется", "Left as it is", ja: "変更なし", pt: "Fica como está", zh: "保持不变", tw: "保持不變"), DIM) })
+                    Some(if on { (t!("Будет обновлён", "Will be updated", ja: "更新されます", pt: "Será atualizado", zh: "将被更新", tw: "將會更新"), theme::pal().accent) } else { (t!("Не меняется", "Left as it is", ja: "変更なし", pt: "Fica como está", zh: "保持不变", tw: "保持不變"), theme::pal().dim) })
                 } else if to_rm.contains(&i) {
-                    Some((t!("Будет удалён", "Will be removed", ja: "削除されます", pt: "Será removido", zh: "将被移除", es: "Se quitará", de: "Wird entfernt", fr: "Sera supprimé", tr: "Kaldırılacak", tw: "將會移除"), BAD))
+                    Some((t!("Будет удалён", "Will be removed", ja: "削除されます", pt: "Será removido", zh: "将被移除", es: "Se quitará", de: "Wird entfernt", fr: "Sera supprimé", tr: "Kaldırılacak", tw: "將會移除"), theme::pal().readable(BAD)))
                 } else if to_add.contains(&i) {
-                    Some((t!("Будет установлен", "Will be installed", ja: "インストールされます", pt: "Será instalado", zh: "将被安装", es: "Se instalará", de: "Wird installiert", fr: "Sera installé", tr: "Yüklenecek", tw: "將會安裝"), ACCENT))
+                    Some((t!("Будет установлен", "Will be installed", ja: "インストールされます", pt: "Será instalado", zh: "将被安装", es: "Se instalará", de: "Wird installiert", fr: "Sera installé", tr: "Yüklenecek", tw: "將會安裝"), theme::pal().accent))
                 } else if installed {
-                    Some((if p.group != CLEANUP { t!("Установлен", "Installed", ja: "インストール済み", pt: "Instalado", zh: "已安装", es: "Instalado", de: "Installiert", fr: "Installé", tr: "Yüklü", tw: "已安裝") } else { t!("Применён", "Applied", ja: "適用済み", pt: "Aplicado", zh: "已应用", es: "Aplicado", de: "Angewendet", fr: "Appliqué", tr: "Uygulandı", tw: "已套用") }, DIM))
+                    Some((if p.group != CLEANUP { t!("Установлен", "Installed", ja: "インストール済み", pt: "Instalado", zh: "已安装", es: "Instalado", de: "Installiert", fr: "Installé", tr: "Yüklü", tw: "已安裝") } else { t!("Применён", "Applied", ja: "適用済み", pt: "Aplicado", zh: "已应用", es: "Aplicado", de: "Angewendet", fr: "Appliqué", tr: "Uygulandı", tw: "已套用") }, theme::pal().dim))
                 } else {
                     None
                 };
@@ -728,11 +730,11 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 }
                 let desc = p.desc.get();
                 let short = desc.split(". ").next().unwrap_or(desc).trim_end_matches('.');
-                ui.text(short, [DESC_X, r[1], right, r[3]], 12.0, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+                ui.text(short, [DESC_X, r[1], right, r[3]], 12.0, 400, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             }
             // the hovered component's full description, else the status line
             match hover.filter(|&h| h >= ID_CHECK).map(|h| h - ID_CHECK) {
-                Some(i) => ui.text(PLUGINS[i].desc.get(), [X0, NOTE_Y, X1, FOOT_Y - 8.0], 12.0, 400, DIM, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS),
+                Some(i) => ui.text(PLUGINS[i].desc.get(), [X0, NOTE_Y, X1, FOOT_Y - 8.0], 12.0, 400, theme::pal().dim, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS),
                 None => note(&ui, t!("Наведите на компонент, чтобы прочитать, что он меняет.", "Point at a component to read what it changes.", ja: "コンポーネントにポインターを合わせると、何が変わるかが表示されます。", pt: "Aponte para um componente para ler o que ele altera.", zh: "将指针移到组件上，即可查看它会更改什么。", es: "Pasa el puntero por un componente para leer qué cambia.", de: "Zeigen Sie auf eine Komponente, um zu lesen, was sie ändert.", fr: "Survolez un composant pour voir les modifications qu’il apporte.", tr: "Neyi değiştirdiğini görmek için bileşenin üzerine gel.", tw: "將游標移至元件上方，即可檢視其變更內容。")),
             }
             button(&ui, back_box(), t!("Назад", "Back", ja: "戻る", pt: "Voltar", zh: "上一步", es: "Atrás", de: "Zurück", fr: "Retour", tr: "Geri", tw: "上一步", ko: "뒤로"), 1, hot(ID_BACK));
@@ -761,36 +763,36 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             let pos = steps.iter().position(|&(i, _)| i == job);
             let total = steps.len().max(1);
             let bar = [X0, 186.0, X1, 194.0];
-            ui.round(bar, 1.0, rgb(58, 58, 58), rgb(58, 58, 58));
+            ui.round(bar, 1.0, theme::pal().line, theme::pal().line);
             let (now_text, frac) = if all || pos.is_none() {
                 // no steps to count: a segment sweeps along the track
                 let t = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis()) % 1400) as f32 / 1400.0;
                 let (a, b) = ((-0.3 + 1.3 * t).max(0.0), (1.3 * t).min(1.0));
                 let bw = bar[2] - bar[0];
-                ui.round([bar[0] + bw * a, bar[1], bar[0] + bw * b, bar[3]], 1.0, ACCENT, ACCENT);
+                ui.round([bar[0] + bw * a, bar[1], bar[0] + bw * b, bar[3]], 1.0, theme::pal().accent, theme::pal().accent);
                 (if all { t!("Возвращаются стандартные части Windows…", "Bringing the stock Windows parts back…", ja: "Windows 標準の部品を戻しています…", pt: "Trazendo de volta as partes originais do Windows…", zh: "正在恢复系统自带的 Windows 部件…", es: "Devolviendo las partes originales de Windows…", de: "Die Standardteile von Windows werden wiederhergestellt …", fr: "Restauration des composants Windows d’origine…", tr: "Windows'un kendi bileşenleri geri getiriliyor…", tw: "正在還原 Windows 原廠元件…").to_string() } else { t!("Подготовка и точка восстановления…", "Preparing and making a restore point…", ja: "準備と復元ポイントの作成中…", pt: "Preparando e criando um ponto de restauração…", zh: "正在准备并创建还原点…", es: "Preparando y creando un punto de restauración…", de: "Vorbereitung und Erstellen eines Wiederherstellungspunkts …", fr: "Préparation et création d’un point de restauration…", tr: "Hazırlanıyor ve geri yükleme noktası oluşturuluyor…", tw: "正在準備並建立還原點…").to_string() }, None)
             } else {
                 let q = pos.unwrap_or(0);
                 let f = (q as f32 + 0.5) / total as f32;
-                ui.round([bar[0], bar[1], bar[0] + (bar[2] - bar[0]) * f, bar[3]], 1.0, ACCENT, ACCENT);
+                ui.round([bar[0], bar[1], bar[0] + (bar[2] - bar[0]) * f, bar[3]], 1.0, theme::pal().accent, theme::pal().accent);
                 let (i, install) = steps[q];
                 let verb = if install { t!("Устанавливается", "Installing", ja: "インストール中", pt: "Instalando", zh: "正在安装", es: "Instalando", de: "Wird installiert", fr: "Installation en cours", tr: "Yükleniyor", tw: "正在安裝") } else { t!("Удаляется", "Removing", ja: "削除中", pt: "Removendo", zh: "正在移除", es: "Quitando", de: "Wird entfernt", fr: "Suppression", tr: "Kaldırılıyor", tw: "正在移除") };
                 (format!("{verb}: {}  ({} / {total})", PLUGINS[i].title.get(), q + 1), Some(f))
             };
-            ui.text(&now_text, [X0, 160.0, X1 - 60.0, 182.0], 13.0, 400, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            ui.text(&now_text, [X0, 160.0, X1 - 60.0, 182.0], 13.0, 400, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             if let Some(f) = frac {
-                ui.text(&format!("{}%", (f * 100.0) as u32), [X1 - 60.0, 160.0, X1, 182.0], 13.0, 600, ACCENT, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+                ui.text(&format!("{}%", (f * 100.0) as u32), [X1 - 60.0, 160.0, X1, 182.0], 13.0, 600, theme::pal().accent, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
             }
             for (k, &(i, install)) in steps.iter().enumerate() {
                 let y = 216.0 + k as f32 * 30.0;
                 let (glyph, gc, word) = match pos {
-                    Some(q) if k < q => ("\u{E73E}", ACCENT, if install { t!("Готово", "Done", ja: "完了", pt: "Pronto", zh: "完成", es: "Listo", de: "Fertig", fr: "Terminé", tr: "Tamamlandı", tw: "完成") } else { t!("Удалён", "Removed", ja: "削除済み", pt: "Removido", zh: "已移除", es: "Quitado", de: "Entfernt", fr: "Supprimé", tr: "Kaldırıldı", tw: "已移除") }),
-                    Some(q) if k == q => ("\u{E768}", ACCENT, if install { t!("Установка…", "Installing…", ja: "インストール中…", pt: "Instalando…", zh: "正在安装…", es: "Instalando…", de: "Installation läuft …", fr: "Installation…", tr: "Yükleniyor…", tw: "正在安裝…") } else { t!("Удаление…", "Removing…", ja: "削除中…", pt: "Removendo…", zh: "正在移除…", es: "Quitando…", de: "Wird entfernt …", fr: "Suppression…", tr: "Kaldırılıyor…", tw: "正在移除…") }),
-                    _ => ("\u{E915}", rgb(90, 90, 90), t!("В очереди", "Queued", ja: "待機中", pt: "Na fila", zh: "已排队", es: "En cola", de: "In der Warteschlange", fr: "En attente", tr: "Sırada", tw: "已排入佇列")),
+                    Some(q) if k < q => ("\u{E73E}", theme::pal().accent, if install { t!("Готово", "Done", ja: "完了", pt: "Pronto", zh: "完成", es: "Listo", de: "Fertig", fr: "Terminé", tr: "Tamamlandı", tw: "完成") } else { t!("Удалён", "Removed", ja: "削除済み", pt: "Removido", zh: "已移除", es: "Quitado", de: "Entfernt", fr: "Supprimé", tr: "Kaldırıldı", tw: "已移除") }),
+                    Some(q) if k == q => ("\u{E768}", theme::pal().accent, if install { t!("Установка…", "Installing…", ja: "インストール中…", pt: "Instalando…", zh: "正在安装…", es: "Instalando…", de: "Installation läuft …", fr: "Installation…", tr: "Yükleniyor…", tw: "正在安裝…") } else { t!("Удаление…", "Removing…", ja: "削除中…", pt: "Removendo…", zh: "正在移除…", es: "Quitando…", de: "Wird entfernt …", fr: "Suppression…", tr: "Kaldırılıyor…", tw: "正在移除…") }),
+                    _ => ("\u{E915}", theme::pal().dim, t!("В очереди", "Queued", ja: "待機中", pt: "Na fila", zh: "已排队", es: "En cola", de: "In der Warteschlange", fr: "En attente", tr: "Sırada", tw: "已排入佇列")),
                 };
                 ui.text_in(glyph, [X0, y, X0 + 18.0, y + 24.0], 11.0, 700, gc, DT_LEFT | DT_SINGLELINE | DT_VCENTER, icons);
-                ui.text(PLUGINS[i].title.get(), [X0 + 26.0, y, X0 + 260.0, y + 24.0], 13.0, 400, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-                ui.text(word, [X0 + 260.0, y, X1, y + 24.0], 12.5, 400, DIM, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+                ui.text(PLUGINS[i].title.get(), [X0 + 26.0, y, X0 + 260.0, y + 24.0], 13.0, 400, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                ui.text(word, [X0 + 260.0, y, X1, y + 24.0], 12.5, 400, theme::pal().dim, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
             }
             let _ = n;
         }
@@ -800,9 +802,9 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             let restore = RESTORING_DESKTOP.get();
             let results = RESULTS.lock().unwrap().clone();
             let c = [X0, 92.0, X0 + 44.0, 136.0];
-            let col = if ok { ACCENT } else { BAD };
+            let col = if ok { theme::pal().accent } else { theme::pal().readable(BAD) };
             ui.round(c, 22.0, col, col);
-            ui.text_in(if ok { "\u{E73E}" } else { "\u{E711}" }, c, 18.0, 700, ON_ACCENT, DT_CENTER | DT_VCENTER | DT_SINGLELINE, icons);
+            ui.text_in(if ok { "\u{E73E}" } else { "\u{E711}" }, c, 18.0, 700, theme::ink_on(col), DT_CENTER | DT_VCENTER | DT_SINGLELINE, icons);
             let head = if restore {
                 if ok { t!("Шаги возврата выполнены", "Restore steps finished") }
                 else { t!("Возврат не подтверждён", "Restore not confirmed") }
@@ -811,7 +813,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 (true, false) => t!("Установка ElevenRust завершена", "ElevenRust setup has finished", ja: "ElevenRust のセットアップが完了しました", pt: "A instalação da ElevenRust terminou", zh: "ElevenRust 安装已完成", es: "La instalación de ElevenRust ha terminado", de: "Das ElevenRust-Setup ist abgeschlossen", fr: "L’installation de ElevenRust est terminée", tr: "ElevenRust kurulumu tamamlandı", tw: "ElevenRust 安裝已完成"),
                 (false, _) => t!("Готово, но не всё получилось", "Finished, but not everything worked", ja: "完了しましたが、一部失敗しました", pt: "Concluído, mas nem tudo funcionou", zh: "已完成，但有部分失败", es: "Terminó, pero no todo funcionó", de: "Abgeschlossen, aber nicht alles hat funktioniert", fr: "Terminé, mais certaines opérations ont échoué", tr: "Bitti ama bazı şeyler yolunda gitmedi", tw: "已完成，但部分項目發生問題"),
             }};
-            ui.text(head, [c[2] + 16.0, 92.0, X1, 118.0], 21.0, 600, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            ui.text(head, [c[2] + 16.0, 92.0, X1, 118.0], 21.0, 600, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             let sub = if restore && ok {
                 t!("Проверьте «Пуск», панель и Проводник Windows, затем войдите снова.", "Check Windows Start, the taskbar and Explorer, then sign in again.")
             } else if restore {
@@ -823,28 +825,28 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             } else {
                 t!("Подробности по компонентам см. ниже.", "See the per-component status below.")
             };
-            ui.text(sub, [c[2] + 16.0, 118.0, X1, 138.0], 12.5, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            ui.text(sub, [c[2] + 16.0, 118.0, X1, 138.0], 12.5, 400, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             if !results.is_empty() {
-                ui.text(t!("Компонент", "Component", ja: "コンポーネント", pt: "Componente", zh: "组件", es: "Componente", de: "Komponente", fr: "Composant", tr: "Bileşen", tw: "元件"), [X0, 166.0, X0 + 260.0, 188.0], 12.0, 700, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-                ui.text(t!("Состояние", "Status", ja: "状態", pt: "Status", zh: "状态", es: "Estado", fr: "État", tr: "Durum", tw: "狀態"), [X0 + 260.0, 166.0, X1, 188.0], 12.0, 700, DIM, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
-                ui.shape([X0, 190.0, X1, 190.0 + hair], 0.0, argb(BORDER, 255));
+                ui.text(t!("Компонент", "Component", ja: "コンポーネント", pt: "Componente", zh: "组件", es: "Componente", de: "Komponente", fr: "Composant", tr: "Bileşen", tw: "元件"), [X0, 166.0, X0 + 260.0, 188.0], 12.0, 700, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                ui.text(t!("Состояние", "Status", ja: "状態", pt: "Status", zh: "状态", es: "Estado", fr: "État", tr: "Durum", tw: "狀態"), [X0 + 260.0, 166.0, X1, 188.0], 12.0, 700, theme::pal().dim, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+                ui.shape([X0, 190.0, X1, 190.0 + hair], 0.0, argb(theme::pal().line, 255));
             }
             for (k, (i, install, err)) in results.iter().enumerate() {
                 let y = 196.0 + k as f32 * 28.0;
                 if y + 26.0 > NOTE_Y {
                     break;
                 }
-                ui.text(PLUGINS[*i].title.get(), [X0, y, X0 + 260.0, y + 26.0], 13.0, 400, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                ui.text(PLUGINS[*i].title.get(), [X0, y, X0 + 260.0, y + 26.0], 13.0, 400, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
                 let (word, c) = match err {
-                    Some(_) => (t!("Ошибка", "Failed", ja: "失敗", pt: "Falhou", zh: "失败", es: "Falló", de: "Fehlgeschlagen", fr: "Échec", tr: "Başarısız", tw: "失敗"), BAD),
-                    None if *install => (t!("Установлен", "Installed", ja: "インストール済み", pt: "Instalado", zh: "已安装", es: "Instalado", de: "Installiert", fr: "Installé", tr: "Yüklü", tw: "已安裝"), ACCENT),
-                    None => (t!("Удалён", "Removed", ja: "削除済み", pt: "Removido", zh: "已移除", es: "Quitado", de: "Entfernt", fr: "Supprimé", tr: "Kaldırıldı", tw: "已移除"), DIM),
+                    Some(_) => (t!("Ошибка", "Failed", ja: "失敗", pt: "Falhou", zh: "失败", es: "Falló", de: "Fehlgeschlagen", fr: "Échec", tr: "Başarısız", tw: "失敗"), theme::pal().readable(BAD)),
+                    None if *install => (t!("Установлен", "Installed", ja: "インストール済み", pt: "Instalado", zh: "已安装", es: "Instalado", de: "Installiert", fr: "Installé", tr: "Yüklü", tw: "已安裝"), theme::pal().accent),
+                    None => (t!("Удалён", "Removed", ja: "削除済み", pt: "Removido", zh: "已移除", es: "Quitado", de: "Entfernt", fr: "Supprimé", tr: "Kaldırıldı", tw: "已移除"), theme::pal().dim),
                 };
                 ui.text(word, [X0 + 260.0, y, X1, y + 26.0], 13.0, 600, c, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
             }
-            ui.text(&msg, [X0, NOTE_Y, X1, FOOT_Y - 8.0], 12.0, 400, if ok { DIM } else { BAD }, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
+            ui.text(&msg, [X0, NOTE_Y, X1, FOOT_Y - 8.0], 12.0, 400, if ok { theme::pal().dim } else { theme::pal().readable(BAD) }, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS);
             if show_default_link() {
-                ui.text(t!("Сделать Блокнот ElevenRust программой по умолчанию…", "Make ElevenRust Notepad the default app…", ja: "ElevenRust メモ帳を既定のアプリにする…", pt: "Definir o Bloco de Notas ElevenRust como padrão…", zh: "将 ElevenRust 记事本设为默认应用…", es: "Hacer de ElevenRust Bloc de notas la app predeterminada…", de: "ElevenRust Editor als Standard-App festlegen…", fr: "Faire de ElevenRust Bloc-notes l’app par défaut…", tr: "ElevenRust Not Defteri'ni varsayılan uygulama yap…", tw: "將 ElevenRust 記事本設為預設應用程式…"), default_apps_box(), 13.0, 600, if hot(ID_DEFAULT_APPS) { TEXT } else { ACCENT }, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+                ui.text(t!("Сделать Блокнот ElevenRust программой по умолчанию…", "Make ElevenRust Notepad the default app…", ja: "ElevenRust メモ帳を既定のアプリにする…", pt: "Definir o Bloco de Notas ElevenRust como padrão…", zh: "将 ElevenRust 记事本设为默认应用…", es: "Hacer de ElevenRust Bloc de notas la app predeterminada…", de: "ElevenRust Editor als Standard-App festlegen…", fr: "Faire de ElevenRust Bloc-notes l’app par défaut…", tr: "ElevenRust Not Defteri'ni varsayılan uygulama yap…", tw: "將 ElevenRust 記事本設為預設應用程式…"), default_apps_box(), 13.0, 600, if hot(ID_DEFAULT_APPS) { theme::pal().text } else { theme::pal().accent }, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             }
             button(&ui, back_box(), t!("К параметрам", "Options", ja: "オプション", pt: "Opções", zh: "选项", es: "Opciones", de: "Zu den Optionen", tr: "Seçenekler", tw: "選項"), 1, hot(ID_BACK));
             button(&ui, primary_box(), t!("Закрыть", "Close", ja: "閉じる", pt: "Fechar", zh: "关闭", es: "Cerrar", de: "Schließen", fr: "Fermer", tr: "Kapat", tw: "關閉"), 0, hot(ID_MAIN));
@@ -856,9 +858,9 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     if let Some((title, text, ok_label, danger)) = dialog {
         ui.shape([0.0, 0.0, w, WIN_H + 1.0], 0.0, argb(0, 160));
         let (d, cancel, okb) = dialog_boxes(w);
-        ui.round(d, 4.0, PANEL, BORDER);
-        ui.shape([d[0], d[1], d[2], d[1] + 3.0], 0.0, argb(if danger { BAD } else { ACCENT }, 255));
-        ui.text(&title, [d[0] + 24.0, d[1] + 22.0, d[2] - 24.0, d[1] + 50.0], 16.0, 600, TEXT, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        ui.round(d, 4.0, theme::card(), theme::pal().line);
+        ui.shape([d[0], d[1], d[2], d[1] + 3.0], 0.0, argb(if danger { theme::pal().readable(BAD) } else { theme::pal().accent }, 255));
+        ui.text(&title, [d[0] + 24.0, d[1] + 22.0, d[2] - 24.0, d[1] + 50.0], 16.0, 600, theme::pal().text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         let [l, t, rt, b] = [d[0] + 24.0, d[1] + 60.0, d[2] - 24.0, cancel[1] - 36.0];
         let height = ui.wrapped_height(&text, rt - l);
         let limit = (height - (b - t)).max(0.0);
@@ -868,23 +870,23 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         if offset >= limit { DIALOG_REVIEWED.set(true); }
         let clip = SaveDC(ui.dc);
         IntersectClipRect(ui.dc, ui.px(l), ui.px(t), ui.px(rt), ui.px(b));
-        ui.text(&text, [l, t - offset, rt, t - offset + height], 12.5, 400, DIM, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL);
+        ui.text(&text, [l, t - offset, rt, t - offset + height], 12.5, 400, theme::pal().dim, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL);
         RestoreDC(ui.dc, clip);
         if limit > 0.0 {
             let rail = [rt + 7.0, t, rt + 10.0, b];
             let thumb_h = ((b - t) * (b - t) / height).max(16.0);
             let thumb_t = t + (b - t - thumb_h).max(0.0) * offset / limit;
-            ui.shape(rail, 0.0, argb(BORDER, 255));
-            ui.shape([rail[0], thumb_t, rail[2], thumb_t + thumb_h], 0.0, argb(DIM, 255));
+            ui.shape(rail, 0.0, argb(theme::pal().line, 255));
+            ui.shape([rail[0], thumb_t, rail[2], thumb_t + thumb_h], 0.0, argb(theme::pal().dim, 255));
             let cue = if can_confirm_dialog() { t!("Прокрутка: ↑ ↓ · Page Up / Down", "Scroll: ↑ ↓ · Page Up / Down") }
                 else { t!("До конца плана: Page Down или колесо мыши", "Review to the end: Page Down or mouse wheel") };
-            ui.text(cue, [l, b + 4.0, rt, cancel[1] - 5.0], 11.0, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            ui.text(cue, [l, b + 4.0, rt, cancel[1] - 5.0], 11.0, 400, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         }
         button(&ui, cancel, t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消", es: "Cancelar", de: "Abbrechen", fr: "Annuler", tr: "İptal", tw: "取消"), 1, hot(ID_CANCEL));
         let confirm_ready = can_confirm_dialog();
         button(&ui, okb, &ok_label, if !confirm_ready { 3 } else if danger { 2 } else { 0 }, confirm_ready && hot(ID_OK));
         let [l, t, rt, b] = if DIALOG_FOCUS.get() == ID_OK { okb } else { cancel };
-        let color = argb(ACCENT, 255);
+        let color = argb(theme::pal().accent, 255);
         for edge in [[l - 2.0, t - 2.0, rt + 2.0, t], [l - 2.0, b, rt + 2.0, b + 2.0],
             [l - 2.0, t, l, b], [rt, t, rt + 2.0, b]] {
             ui.shape(edge, 0.0, color);
@@ -895,15 +897,15 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     if let Some(i) = SETTINGS.get() {
         ui.shape([0.0, 0.0, w, WIN_H + 1.0], 0.0, argb(0, 160));
         let (d, _, closeb) = settings_boxes(w);
-        ui.round(d, 4.0, PANEL, BORDER);
-        ui.shape([d[0], d[1], d[2], d[1] + 3.0], 0.0, argb(ACCENT, 255));
-        ui.text(&tf!("Настройки: {}", "{} settings", ja: "{} の設定", pt: "Configurações de {}", zh: "{} 设置", es: "Configuración de {}", de: "{}-Einstellungen", fr: "Paramètres de {}", tr: "{} ayarları", tw: "{} 設定", PLUGINS[i].title.get()), [d[0] + 24.0, d[1] + 22.0, d[2] - 24.0, d[1] + 50.0], 16.0, 600, TEXT, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        ui.round(d, 4.0, theme::card(), theme::pal().line);
+        ui.shape([d[0], d[1], d[2], d[1] + 3.0], 0.0, argb(theme::pal().accent, 255));
+        ui.text(&tf!("Настройки: {}", "{} settings", ja: "{} の設定", pt: "Configurações de {}", zh: "{} 设置", es: "Configuración de {}", de: "{}-Einstellungen", fr: "Paramètres de {}", tr: "{} ayarları", tw: "{} 設定", PLUGINS[i].title.get()), [d[0] + 24.0, d[1] + 22.0, d[2] - 24.0, d[1] + 50.0], 16.0, 600, theme::pal().text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         let group = [d[0] + 24.0, d[1] + 72.0, d[2] - 24.0, d[1] + 72.0 + 64.0];
-        let inner = rgb(56, 56, 56);
+        let inner = theme::input();
         ui.round(group, 3.0, inner, inner);
         let (sw, t) = (switch_box(w), group[1]);
-        ui.text(t!("Скрыть значок OneDrive", "Hide the OneDrive icon", ja: "OneDrive アイコンを隠す", pt: "Ocultar o ícone do OneDrive", zh: "隐藏 OneDrive 图标", es: "Ocultar el ícono de OneDrive", de: "OneDrive-Symbol ausblenden", fr: "Masquer l’icône OneDrive", tr: "OneDrive simgesini gizle", tw: "隱藏 OneDrive 圖示"), [group[0] + 16.0, t + 12.0, sw[0] - 12.0, t + 32.0], 14.0, 500, TEXT, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-        ui.text(t!("Синхронизация продолжает работать", "Sync keeps working", ja: "同期は引き続き動作します", pt: "A sincronização continua funcionando", zh: "同步功能仍可正常使用", es: "La sincronización sigue funcionando", de: "Die Synchronisierung läuft weiter", fr: "La synchronisation continue de fonctionner", tr: "Eşitleme çalışmaya devam eder", tw: "同步處理功能仍可正常運作"), [group[0] + 16.0, t + 32.0, sw[0] - 12.0, t + 52.0], 12.0, 400, DIM, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+        ui.text(t!("Скрыть значок OneDrive", "Hide the OneDrive icon", ja: "OneDrive アイコンを隠す", pt: "Ocultar o ícone do OneDrive", zh: "隐藏 OneDrive 图标", es: "Ocultar el ícono de OneDrive", de: "OneDrive-Symbol ausblenden", fr: "Masquer l’icône OneDrive", tr: "OneDrive simgesini gizle", tw: "隱藏 OneDrive 圖示"), [group[0] + 16.0, t + 12.0, sw[0] - 12.0, t + 32.0], 14.0, 500, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        ui.text(t!("Синхронизация продолжает работать", "Sync keeps working", ja: "同期は引き続き動作します", pt: "A sincronização continua funcionando", zh: "同步功能仍可正常使用", es: "La sincronización sigue funcionando", de: "Die Synchronisierung läuft weiter", fr: "La synchronisation continue de fonctionner", tr: "Eşitleme çalışmaya devam eder", tw: "同步處理功能仍可正常運作"), [group[0] + 16.0, t + 32.0, sw[0] - 12.0, t + 52.0], 12.0, 400, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         switch(&ui, sw, od_hidden(), false);
         button(&ui, closeb, t!("Готово", "Done", ja: "完了", pt: "Concluído", zh: "完成", es: "Listo", de: "Fertig", fr: "Terminé", tr: "Tamamlandı", tw: "完成"), 0, hot(ID_CANCEL));
     }
@@ -1431,10 +1433,10 @@ unsafe fn paint_lang_list(h: HWND) {
     let mut rc: RECT = zeroed();
     GetClientRect(h, &mut rc);
     let s = lang_scale();
-    let bg = CreateSolidBrush(PANEL);
+    let bg = CreateSolidBrush(theme::card());
     FillRect(dc, &rc, bg);
     DeleteObject(bg);
-    let border = CreateSolidBrush(BORDER);
+    let border = CreateSolidBrush(theme::pal().line);
     FillRect(dc, &RECT { right: rc.right, bottom: (s as i32).max(1), ..rc }, border);
     FillRect(dc, &RECT { left: rc.left, top: rc.bottom - (s as i32).max(1), right: rc.right, bottom: rc.bottom }, border);
     FillRect(dc, &RECT { left: rc.left, top: rc.top, right: (s as i32).max(1), bottom: rc.bottom }, border);
@@ -1447,14 +1449,14 @@ unsafe fn paint_lang_list(h: HWND) {
     for (i, l) in LANGS.iter().enumerate() {
         let r = RECT { left: (4.0 * s) as i32, top: pad + ih * i as i32, right: rc.right - (4.0 * s) as i32, bottom: pad + ih * (i as i32 + 1) };
         if i == hover {
-            let b = CreateSolidBrush(lerp(PANEL, TEXT, 0.1));
+            let b = CreateSolidBrush(lerp(theme::card(), theme::pal().text, 0.1));
             FillRect(dc, &r, b);
             DeleteObject(b);
         }
         let cur = *l == i18n::lang();
         let f = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as i32);
-        SetTextColor(dc, if cur { ACCENT } else { TEXT });
+        SetTextColor(dc, if cur { theme::pal().accent } else { theme::pal().text });
         let mut tr = r;
         DrawTextW(dc, wide(l.name()).as_ptr(), -1, &mut tr, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
         if cur {
@@ -1783,6 +1785,17 @@ unsafe fn open_ready_release(hwnd: HWND) {
 
 
 pub(crate) unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let style_change = theme::is_saved_change(msg, wp, lp)
+        || theme::is_windows_appearance_change(msg, wp);
+    if style_change || (msg == WM_TIMER && wp == APPEARANCE_TIMER) {
+        if style_change || theme::refresh_user_appearance() {
+            if style_change { theme::reload(); }
+            theme::apply_frame(hwnd);
+            InvalidateRect(hwnd, null(), 0);
+            if let Some(list) = LANG_OPEN.get() { InvalidateRect(list, null(), 0); }
+        }
+        return 0;
+    }
     match msg {
         WM_PAINT => paint(hwnd),
         WM_ERASEBKGND => return 1,

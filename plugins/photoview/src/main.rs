@@ -384,7 +384,7 @@ fn delete_current(hwnd: HWND) {
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
-        if msg == winrust_common::style::msg() {
+        if winrust_common::style::is_saved_change(msg, wp, lp) {
             frame::refresh(hwnd);
             toolbar::redraw(hwnd);
             winrust_common::icons::apply(hwnd, 1);
@@ -404,7 +404,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 DragAcceptFiles(hwnd, 1);
                 0
             }
-            WM_THEMECHANGED | WM_SETTINGCHANGE => {
+            WM_THEMECHANGED | WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => {
                 let result = DefWindowProcW(hwnd, msg, wp, lp);
                 frame::refresh(hwnd);
                 toolbar::redraw(hwnd);

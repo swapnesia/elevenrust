@@ -26,20 +26,19 @@ pub(crate) struct Theme {
 
 pub(crate) fn theme() -> Theme {
     let p = winrust_common::style::pal();
-    let up = |t: f32| mix(p.bg, p.text, t);
     let card = winrust_common::style::card();
     Theme {
         bg: p.bg,
-        side: up(0.03),
+        side: p.input(),
         card,
-        sep: up(0.10),
-        hover: mix(card, p.text, 0.05),
-        sel: up(0.10),
+        sep: p.line,
+        hover: p.hover,
+        sel: p.active,
         accent: p.accent,
         fg: p.text,
         dim: p.dim,
-        warn: winrust_common::style::WARN,
-        bad: winrust_common::style::BAD,
+        warn: p.readable(winrust_common::style::WARN),
+        bad: p.readable(winrust_common::style::BAD),
         square: winrust_common::style::style().square(),
     }
 }

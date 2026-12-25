@@ -146,35 +146,83 @@ pub fn appearance() -> Option<Appearance> { state().selected }
 /// The observed Windows accent, or Windows blue if DWM cannot supply one. Does not query DWM as a window repaints.
 pub fn system_accent() -> u32 { state().accent }
 
-/// The editor starts from the live preset; editing just the accent must not replace its surfaces.
-pub fn editor_appearance() -> Appearance {
-    let observed = state();
-    observed.selected.unwrap_or(Appearance {
-        mode: if observed.legacy { AppearanceMode::Theme } else { AppearanceMode::System },
+/// Old presets supply only polarity and the chosen hue. Their files stay untouched;
+/// layout, wallpaper, opacity and unrelated settings are not part of the conversion.
+fn resolve(value: Option<Appearance>, observed: State) -> (Style, u32) {
+    let value = value.unwrap_or(Appearance {
+        mode: if observed.legacy || observed.preview { AppearanceMode::Theme } else { AppearanceMode::System },
         accent: None,
+    });
+    if let Some(style) = style_for(value.mode, observed.light) {
+        return (style, value.accent.unwrap_or(observed.accent));
+    }
+    let look = super::windows_looks::active();
+    let legacy = super::inherited_style(look);
+    let raw = value.accent.or_else(|| legacy_accent(legacy, look)).unwrap_or(observed.accent);
+    let style = if legacy.light() { Style::Win11Light } else { Style::Win11Dark };
+    (style, raw)
+}
+
+fn legacy_accent(legacy: Style, look: Option<super::windows_looks::Look>) -> Option<u32> {
+    let old = look.map_or_else(|| super::legacy_colors()[4], |t| t.colors[4]);
+    if old != u32::MAX { Some(old) } else if matches!(legacy, Style::Normal | Style::Win11Light | Style::Win11Dark) {
+        None
+    } else { Some(super::palette_for(legacy).accent) }
+}
+
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+pub(super) fn invalidate() { GENERATION.fetch_add(1, std::sync::atomic::Ordering::Release); }
+
+pub(super) fn tokens() -> (Style, u32, Pal) {
+    type Entry = (u64, std::time::Instant, (Style, u32, Pal));
+    thread_local! { static CACHE: std::cell::Cell<Option<Entry>> = const { std::cell::Cell::new(None) }; }
+    let generation = GENERATION.load(std::sync::atomic::Ordering::Acquire);
+    CACHE.with(|cache| {
+        if let Some((g, t, entry)) = cache.get() {
+            if g == generation && t.elapsed().as_millis() < 1000 { return entry }
+        }
+        let observed = state();
+        let (style, raw) = resolve(observed.active(), observed);
+        let entry = (style, raw, super::tonal_palette(style.light(), raw));
+        cache.set(Some((generation, std::time::Instant::now(), entry)));
+        entry
     })
 }
 
-/// Compute the editor's proposed colors without writing anything or changing other WinRust windows.
-pub fn preview_appearance(value: Appearance) -> Pal {
+/// Exact unadjusted COLORREF for swatches, editing and theme-aware artwork.
+pub fn effective_accent() -> u32 { tokens().1 }
+
+/// Selecting a new mode preserves a legacy hue. No files change merely by reading this.
+pub fn editor_appearance() -> Appearance {
     let observed = state();
-    let forced = style_for(value.mode, observed.light);
+    if let Some(value) = observed.selected {
+        if value.mode != AppearanceMode::Theme { return value }
+    } else if !observed.legacy { return Appearance::default() }
+    let (style, _) = resolve(observed.selected, observed);
     let look = super::windows_looks::active();
-    let style = forced.unwrap_or_else(|| super::inherited_style(look));
-    let mut colors = if forced.is_some() { [u32::MAX; 7] }
-        else { look.map_or_else(super::legacy_colors, |look| look.colors) };
-    // Match the applied resolver exactly, but do not replace the process's applied state.
-    let accent = value.accent.filter(|&c| c <= 0xFFFFFF);
-    colors[4] = resolved_accent(style, colors[4], State { selected: Some(Appearance { accent, ..value }), preview: false, ..observed });
-    super::custom_pal(super::palette_for(style), colors)
+    Appearance {
+        mode: if style.light() { AppearanceMode::Light } else { AppearanceMode::Dark },
+        accent: observed.selected.and_then(|v| v.accent).or_else(|| legacy_accent(super::inherited_style(look), look)),
+    }
+}
+
+pub fn preview_appearance(value: Appearance) -> Pal {
+    let (style, raw) = resolve(Some(value), state());
+    super::tonal_palette(style.light(), raw)
 }
 
 pub fn try_set_appearance(value: Appearance) -> io::Result<()> {
+    try_set_appearance_notifying(value, super::broadcast)
+}
+
+/// Persist the same per-user choice with a caller-owned paint notification. This
+/// lets an isolated native fixture address only its test HWNDs, never the desktop.
+pub fn try_set_appearance_notifying(value: Appearance, notify: impl FnOnce()) -> io::Result<()> {
     let text = value.text()?;
     let dir = dir().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA"))?;
     super::write_atomic(&dir, FILE, &text)?;
     reload();
-    super::broadcast();
+    notify();
     Ok(())
 }
 
@@ -197,8 +245,20 @@ pub(super) fn clear() -> io::Result<()> {
     Ok(())
 }
 
+/// For a host toolkit or higher-integrity window that cannot receive the normal
+/// broadcast. Only reads the current user's preference; never changes Windows.
+pub fn refresh_user_appearance() -> bool {
+    let next = dir().and_then(read_in);
+    let mut state = STATE.lock().unwrap();
+    if state.selected == next { return false }
+    state.selected = next;
+    invalidate();
+    true
+}
+
 pub(super) fn reload() {
     *STATE.lock().unwrap() = State::read();
+    invalidate();
 }
 
 /// Call only from the existing Windows appearance notification path; no new timer or polling.
@@ -222,30 +282,8 @@ pub(super) fn style_override() -> Option<Style> {
     observed.active().and_then(|p| style_for(p.mode, observed.light))
 }
 
-fn resolved_accent(style: Style, palette_accent: u32, observed: State) -> u32 {
-    if observed.preview { return palette_accent }
-    if let Some(a) = observed.active() {
-        if let Some(acc) = a.accent { return acc }
-        if a.mode != AppearanceMode::Theme { return observed.accent }
-    }
-    if palette_accent == u32::MAX && matches!(style, Style::Normal | Style::Win11Light | Style::Win11Dark) {
-        observed.accent
-    } else {
-        palette_accent
-    }
-}
-
-pub(super) fn palette_accent(style: Style, existing_override: u32) -> u32 {
-    resolved_accent(style, existing_override, state())
-}
-
 pub(super) fn ink_on(color: u32) -> u32 {
-    let linear = |n: u32| {
-        let n = n as f32 / 255.0;
-        if n <= 0.04045 { n / 12.92 } else { ((n + 0.055) / 1.055).powf(2.4) }
-    };
-    let lum = 0.2126 * linear(color & 255) + 0.7152 * linear((color >> 8) & 255) + 0.0722 * linear((color >> 16) & 255);
-    if lum > 0.179 { rgb(0, 0, 0) } else { rgb(255, 255, 255) }
+    super::tonal::opposite_ink(color)
 }
 
 #[cfg(test)]
@@ -288,22 +326,6 @@ mod tests {
     }
 
     #[test]
-    fn windows_accents_apply_to_both_base_palettes_and_allow_custom_and_legacy_presets() {
-        let mut s = State { selected: None, accent: rgb(20, 140, 50), light: true, preview: false, legacy: false };
-        for style in [Style::Normal, Style::Win11Light, Style::Win11Dark] {
-            assert_eq!(resolved_accent(style, u32::MAX, s), s.accent);
-            assert_eq!(resolved_accent(style, 1, s), 1); // old theme's explicit accent
-        }
-        assert_eq!(resolved_accent(Style::Ruby, u32::MAX, s), u32::MAX);
-        s.selected = Some(Appearance { mode: AppearanceMode::Dark, accent: None });
-        assert_eq!(resolved_accent(Style::Win11Dark, 1, s), s.accent);
-        s.selected.as_mut().unwrap().accent = Some(0);
-        assert_eq!(resolved_accent(Style::Win11Dark, 1, s), 0); // black is not absence
-        s.preview = true;
-        assert_eq!(resolved_accent(Style::Normal, 1, s), 1);
-    }
-
-    #[test]
     fn fresh_default_uses_windows_mode_without_moving_explicit_looks() {
         let mut s = State { selected: None, accent: WINDOWS_BLUE, light: true, preview: false, legacy: false };
         assert_eq!(s.fresh_style(), Some(Style::Win11Light));
@@ -334,6 +356,8 @@ mod tests {
                 .env(CHILD, &root).env("ProgramData", root.join("data")).env("LOCALAPPDATA", root.join("user"))
                 .env_remove("WINRUST_STYLE").output().unwrap();
             let _ = fs::remove_file(user.join("appearance.txt"));
+            let _ = fs::remove_file(shared.join("style.txt"));
+            let _ = fs::remove_file(shared.join("floating.txt"));
             let _ = fs::remove_file(shared.join("themes.txt"));
             let _ = fs::remove_file(shared.join("windows-looks.txt"));
             for p in [user, shared, root.join("user"), root.join("data"), root] { let _ = fs::remove_dir(p); }
@@ -349,34 +373,48 @@ mod tests {
             super::super::reload();
         };
         let initial = editor_appearance();
-        assert_eq!(initial.mode, AppearanceMode::Theme, "opening the editor must not silently select a different base");
-        assert_eq!(style(), Style::Ruby);
-        let named = (rgb(20, 40, 60), rgb(239, 231, 220), rgb(0, 125, 102));
-        let colors = |p: &Pal| (p.bg, p.text, p.accent);
-        assert_eq!(colors(pal()), named);
-        assert_eq!(colors(&preview_appearance(initial)), named);
-
+        let raw = rgb(0, 125, 102);
+        assert_eq!(initial, Appearance { mode: AppearanceMode::Dark, accent: Some(raw) });
+        assert_eq!(style(), Style::Win11Dark);
+        assert_eq!(super::super::layout_style(), Style::Ruby);
+        let colors = |p: Pal| (p.bg, p.text, p.accent);
+        assert_eq!(colors(pal()), colors(super::super::tonal_palette(false, raw)));
+        assert_eq!(effective_accent(), raw);
+        assert_eq!(colors(pal()), colors(preview_appearance(initial)));
+        assert!(!file.exists(), "read-only migration must not overwrite the previous profile");
         let red = rgb(199, 46, 64);
         let draft = Appearance { accent: Some(red), ..initial };
-        let overlay = (named.0, named.1, red);
-        assert_eq!(colors(&preview_appearance(draft)), overlay);
-        assert_eq!(colors(pal()), named, "preview must not publish the draft");
+        let overlay = colors(preview_appearance(draft));
+        assert_ne!(colors(pal()), overlay, "preview cannot modify live paint");
         load(draft);
-        assert_eq!(colors(pal()), overlay, "applying only an accent must keep named surfaces");
-        let captured = Theme::current("Saved with accent");
-        assert_eq!(captured.colors[0], named.0);
-        assert_eq!(captured.colors[4], red);
-        assert_eq!(captured.colors[5], named.1);
-
+        assert_eq!(colors(pal()), overlay);
+        assert_eq!(effective_accent(), red);
+        assert_eq!(Theme::current("Saved with accent").colors[4], red);
         let light = Appearance { mode: AppearanceMode::Light, accent: None };
-        let peek = colors(&preview_appearance(light));
-        assert_ne!(peek.0, named.0, "explicit mode switches surfaces");
-        assert_eq!(peek.2, system_accent());
+        let peek = colors(preview_appearance(light));
         load(light);
         assert_eq!(colors(pal()), peek);
-        assert_eq!(colors(&preview_appearance(initial)), named, "can return from a forced mode to the selected preset");
+        assert_eq!(effective_accent(), system_accent());
+        assert_eq!(super::super::layout_style(), Style::Ruby);
         load(initial);
-        assert_eq!(colors(pal()), named);
+        assert_eq!(effective_accent(), raw);
+        // Existing gallery selections are modernized in memory, never overwriting the
+        // old choice or its independent geometry. Exercise every prior preset.
+        let shared = root.join("data/WinRust");
+        fs::remove_file(&file).unwrap();
+        fs::remove_file(shared.join("windows-looks.txt")).unwrap();
+        fs::write(shared.join("floating.txt"), "1").unwrap();
+        for legacy in super::super::ALL {
+            fs::write(shared.join("style.txt"), legacy.name()).unwrap();
+            super::super::reload();
+            assert_eq!(super::super::layout_style(), legacy);
+            let next = if legacy.light() { Style::Win11Light } else { Style::Win11Dark };
+            assert_eq!(style(), next);
+            assert_eq!(colors(pal()), colors(preview_appearance(editor_appearance())));
+            assert!(!file.exists());
+            assert!(super::super::floating());
+            assert_eq!(fs::read_to_string(shared.join("style.txt")).unwrap(), legacy.name());
+        }
         assert!(is_saved_change(msg(), 0, 0));
         assert!(!is_saved_change(msg(), 1, 0) && !is_saved_change(msg(), 0, 1));
     }

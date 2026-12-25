@@ -39,6 +39,7 @@ struct Glass {
     apps: Vec<String>,
     seen: Vec<(String, String)>,
     frame: u32,
+    next_palette_read: std::time::Instant,
     round: f32,
     font: usize,
     icon: usize,
@@ -58,19 +59,11 @@ fn hex(c: u32) -> Color {
     Color::hex(c)
 }
 
-fn colors_path() -> Option<std::path::PathBuf> {
-    std::env::var_os("ProgramData").map(|p| std::path::PathBuf::from(p).join("WinRust").join("colors.txt"))
-}
+fn as_hex(bgr: u32) -> u32 { ((bgr & 255) << 16) | (bgr & 0xff00) | ((bgr >> 16) & 255) }
 
-/// The accent now in colors.txt, as an index into ACCENTS (blue when unset or another colour).
 fn read_accent() -> usize {
-    let t = colors_path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-    t.split(['\n', ';'])
-        .filter_map(|l| l.split_once('='))
-        .find(|(k, _)| k.trim() == "accent")
-        .and_then(|(_, v)| u32::from_str_radix(v.trim(), 16).ok())
-        .and_then(|v| ACCENTS.iter().position(|a| a.2 == v))
-        .unwrap_or(0)
+    let rgb = as_hex(st::effective_accent());
+    ACCENTS.iter().position(|a| a.2 == rgb).unwrap_or(usize::MAX)
 }
 
 /// Converts an `ACCENTS` index into a Win32 COLORREF (`None` for default Blue or out-of-range).
@@ -80,7 +73,7 @@ fn accent_colorref(i: usize) -> Option<u32> {
 
 /// Sets the accent colour (slot 4) through winrust_common::style, preserving other colours and broadcasting a repaint.
 fn write_accent(i: usize) {
-    let _ = st::try_set_custom_color(4, accent_colorref(i));
+    let _ = st::try_set_appearance(st::Appearance { accent: accent_colorref(i), ..st::editor_appearance() });
 }
 
 /// The accents as a row of round swatches; a click picks one.
@@ -145,6 +138,7 @@ impl Glass {
             apps: st::dock_apps(),
             seen: st::dock_seen(),
             frame: 0,
+            next_palette_read: std::time::Instant::now(),
             round: cfg.round as f32 / 100.0,
             font: if st::custom_ui_font().is_some() { 3 } else { (cfg.font as usize).min(3) },
             icon,
@@ -228,7 +222,7 @@ impl Glass {
         let dark = self.dark();
         ctx.theme.dark = dark;
         let ink = if dark { Color::WHITE } else { Color::gray(0.1) };
-        let accent = hex(ACCENTS[self.accent].2);
+        let accent = hex(as_hex(st::pal().accent));
         let colors = [accent, Color::ORANGE, Color::GREEN, Color::PINK, Color::INDIGO, Color::TEAL];
         let icons = [Icon::Folder, Icon::Mail, Icon::Music, Icon::Photo, Icon::Calendar, Icon::Gear];
         let dots = self.cfg.dots;
@@ -266,7 +260,7 @@ impl Glass {
                 }
             }
         });
-        ctx.theme.dark = true;
+        ctx.theme.dark = !st::style().light();
     }
 }
 
@@ -275,8 +269,8 @@ impl App for Glass {
         if self.welcome && !self.shot {
             st::welcome_seen();
         }
-        ctx.theme.dark = true;
-        ctx.theme.accent = hex(ACCENTS[self.accent].2);
+        ctx.theme.dark = !st::style().light();
+        ctx.theme.accent = hex(as_hex(st::pal().accent));
         ctx.theme.reduce_motion = !winrust_common::motion::enabled(); // Windows' animation effects (see rust-glass)
         if let Some((w, h, px)) = self.wall.take() {
             self.wall_size = (w as f32, h as f32);
@@ -289,8 +283,19 @@ impl App for Glass {
 
     fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
         let screen = ctx.screen;
-        ctx.theme.dark = true;
-        ctx.theme.accent = hex(ACCENTS[self.accent].2);
+        // This GPU toolkit has no Win32 message handler of its own.
+        if !self.shot {
+            let now = std::time::Instant::now();
+            let interval = std::time::Duration::from_millis(450);
+            if now >= self.next_palette_read {
+                st::refresh_user_appearance();
+                self.accent = read_accent();
+                self.next_palette_read = now + interval;
+            }
+            ctx.request_repaint_after(self.next_palette_read.saturating_duration_since(now));
+        }
+        ctx.theme.dark = !st::style().light();
+        ctx.theme.accent = hex(as_hex(st::pal().accent));
         ctx.theme.reduce_motion = !winrust_common::motion::enabled(); // Windows' animation effects (reread while open)
         // the wallpaper, cropped to fill the window
         match self.wall_id {
@@ -301,8 +306,9 @@ impl App for Glass {
                 let (u, v) = if iw / ih > sw / sh { ((sw / sh) * ih / iw, 1.0) } else { (1.0, (sh / sw) * iw / ih) };
                 let uv = rect((1.0 - u) / 2.0, (1.0 - v) / 2.0, u, v);
                 ctx.background().image(s, 0.0, id, uv, Color::WHITE);
+                ctx.background().fill(s, 0.0, hex(as_hex(st::pal().bg)).alpha(0.32));
             }
-            None => ctx.background().gradient(screen.expand(64.0), 0.0, hex(0x2A7F8C), hex(0xD07A2C), vec2(0.5, 0.5)), // the ring's own teal and amber
+            None => ctx.background().gradient(screen.expand(64.0), 0.0, hex(as_hex(st::pal().bg)), hex(as_hex(st::card())), vec2(0.5, 0.5)),
         }
 
         let before = (self.cfg, self.tint, self.clarity, self.appearance, self.round, self.font, self.icon, self.accent, self.search, self.fill, self.float);
