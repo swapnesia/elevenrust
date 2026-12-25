@@ -530,3 +530,7 @@ mod tests {
         assert_eq!(fs::read(f.path("a.exe")).unwrap(), b"old");
     }
 }
+
+#[cfg(all(test, windows))]
+#[path = "transaction_native_tests.rs"]
+mod native_tests;
