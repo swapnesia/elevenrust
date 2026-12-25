@@ -17,7 +17,8 @@ const DIRECTORY: &str = "ThemeWallpapers";
 const STATE_FILE: &str = "applied-v1.txt";
 const PREFERENCE: &str = "match-theme-v1.txt";
 const LIMIT: u64 = 8 * 1024 * 1024;
-const WIDTHS: [(u32, u32); 2] = [(3840, 2160), (320, 180)];
+const WIDTHS: [(u32, u32); 2] = [(3840, 2160), PREVIEW_SIZE];
+pub const PREVIEW_SIZE:(u32,u32)=(320,180);
 const LEVELS: [u8; 7] = [0, 34, 72, 118, 166, 213, 255];
 
 struct Asset { id: &'static str, full: &'static [u8], thumbnail: &'static [u8] }
@@ -66,22 +67,30 @@ fn mix(a: [u8; 3], b: [u8; 3], weight: u16) -> [u8; 3] {
     std::array::from_fn(|i| ((u16::from(a[i]) * (100-weight) + u16::from(b[i]) * weight + 50)/100) as u8)
 }
 
-fn render(bytes: &[u8], palette: Palette, thumb: bool) -> io::Result<Vec<u8>> {
-    let err = |e: image::ImageError| io::Error::new(io::ErrorKind::InvalidData, e);
-    let mask = image::load_from_memory_with_format(bytes, image::ImageFormat::Png).map_err(err)?.into_luma8();
-    let (w,h) = mask.dimensions();
-    if (w,h) != WIDTHS[thumb as usize] { return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid wallpaper tone dimensions")); }
-    let ramp = palette.ramp();
-    let mut pixels = Vec::with_capacity(w as usize * h as usize * 3);
+fn tone_mask(bytes:&[u8], size:(u32,u32)) -> io::Result<image::GrayImage> {
+    let mask=image::load_from_memory_with_format(bytes,image::ImageFormat::Png)
+        .map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?.into_luma8();
+    if mask.dimensions()!=size { return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid wallpaper tone dimensions")) }
+    Ok(mask)
+}
+
+fn full_jpeg(bytes:&[u8], palette:Palette) -> io::Result<Vec<u8>> {
+    let mask=tone_mask(bytes,WIDTHS[0])?;
+    let (w,h)=mask.dimensions();
+    let ramp=palette.ramp();
+    let mut pixels=Vec::with_capacity(w as usize * h as usize * 3);
     for level in mask.into_raw() { pixels.extend_from_slice(&ramp[level as usize]); }
-    let mut out = Cursor::new(Vec::new());
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, if thumb { 88 } else { 93 })
-        .encode(&pixels, w, h, image::ExtendedColorType::Rgb8).map_err(err)?;
+    let mut out=Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out,93)
+        .encode(&pixels,w,h,image::ExtendedColorType::Rgb8).map_err(|e|io::Error::new(io::ErrorKind::InvalidData,e))?;
     Ok(out.into_inner())
 }
 
-pub fn thumbnail(index: usize, palette: Palette) -> Option<Vec<u8>> {
-    render(ASSETS.get(index)?.thumbnail, palette, true).ok()
+/// Top-down native Windows DIB pixels. Never compress a thumbnail only to decode it again on paint.
+pub fn thumbnail_bgrx(index:usize,palette:Palette) -> Option<Vec<u32>> {
+    let mask=tone_mask(ASSETS.get(index)?.thumbnail,PREVIEW_SIZE).ok()?;
+    let ramp=palette.ramp().map(|[r,g,b]|u32::from_le_bytes([b,g,r,0]));
+    Some(mask.iter().map(|&v|ramp[v as usize]).collect())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -108,18 +117,49 @@ fn marked(dir: &Path) -> Option<Selection> {
     fs::File::open(dir.join(STATE_FILE)).ok()?.take(80).read_to_string(&mut record).ok()?;
     Selection::from_key(record.trim_end_matches('\n'))
 }
+fn complete_cache_file(file: &mut fs::File, size:u64) -> io::Result<bool> {
+    use std::io::{Seek, SeekFrom};
+    if size < 5 { return Ok(false) }
+    let mut head=[0;3]; let mut tail=[0;2];
+    file.read_exact(&mut head)?;
+    file.seek(SeekFrom::End(-2))?;
+    file.read_exact(&mut tail)?;
+    Ok(head==[0xff,0xd8,0xff] && tail==[0xff,0xd9])
+}
+
 fn cache(dir: &Path, selected: Selection) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let path=selected.file(dir);
-    if let Ok(metadata)=fs::symlink_metadata(&path) {
-        if metadata.is_file() && metadata.len() <= LIMIT && metadata.len() > 0 { return Ok(path); }
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "unsafe managed wallpaper cache entry"));
+    let partial=match fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() && m.len()<=LIMIT => {
+            let mut file=fs::File::open(&path)?;
+            if complete_cache_file(&mut file,m.len())? { return Ok(path) }
+            let mut prefix=Vec::new();
+            use std::io::Seek;
+            file.rewind()?;
+            file.take(LIMIT+1).read_to_end(&mut prefix)?;
+            Some(prefix)
+        }
+        Ok(_) => return Err(io::Error::new(io::ErrorKind::InvalidData,"unsafe managed wallpaper cache entry")),
+        Err(e) if e.kind()==io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let magic=b"\xff\xd8\xff";
+    if partial.as_ref().is_some_and(|p| !p.starts_with(magic) && !magic.starts_with(p)) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData,"unrecognized wallpaper cache entry"));
     }
-    let bytes=render(ASSETS[selected.index].full, selected.palette, false)?;
-    let mut file=OpenOptions::new().write(true).create_new(true).open(&path)?;
-    if let Err(e)=file.write_all(&bytes).and_then(|_|file.sync_all()) {
-        drop(file); let _=fs::remove_file(&path); return Err(e)
+    let bytes=full_jpeg(ASSETS[selected.index].full, selected.palette)?;
+    // Recover partial output left by the old direct writer, but never replace unrelated content.
+    if partial.as_ref().is_some_and(|p| !bytes.starts_with(p)) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData,"unrecognized wallpaper cache entry"));
     }
+    let stamp=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let tmp=dir.join(format!(".er-{}-{}-{stamp}.tmp",selected.key(),std::process::id()));
+    let mut file=OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let result=file.write_all(&bytes).and_then(|_|file.sync_all());
+    drop(file);
+    let result=result.and_then(|_|fs::rename(&tmp,&path));
+    if let Err(e)=result { let _=fs::remove_file(&tmp); return Err(e) }
     Ok(path)
 }
 fn trim_cache(dir: &Path, keep: &Path) {
@@ -278,21 +318,42 @@ mod tests {
         assert_ne!(blue.ramp()[166],rose.ramp()[166]);
         assert!(light.ramp()[0].iter().all(|&x|x>210));
         assert!(blue.ramp()[0].iter().all(|&x|x<50));
-        let a=thumbnail(0,blue).unwrap();
-        let b=thumbnail(0,rose).unwrap();
+        let a=thumbnail_bgrx(0,blue).unwrap();
+        let b=thumbnail_bgrx(0,rose).unwrap();
         assert_ne!(a,b);
-        assert!(a.starts_with(b"\xff\xd8\xff"));
+        assert_eq!(a.len(),(PREVIEW_SIZE.0*PREVIEW_SIZE.1) as usize);
     }
 
     #[test]
     fn all_six_previews_are_valid_and_recolor() {
         for i in 0..ASSETS.len() {
-            let a=thumbnail(i,Palette::new(0xf08030,0x141414)).unwrap();
-            let b=thumbnail(i,Palette::new(0x205bcc,0xf3f3f3)).unwrap();
+            let a=thumbnail_bgrx(i,Palette::new(0xf08030,0x141414)).unwrap();
+            let b=thumbnail_bgrx(i,Palette::new(0x205bcc,0xf3f3f3)).unwrap();
             assert_ne!(a,b);
-            let img=image::load_from_memory_with_format(&b,image::ImageFormat::Jpeg).unwrap();
-            assert_eq!((img.width(),img.height()),(320,180));
+            assert_eq!(b.len(),320*180);
+            assert!(b.iter().all(|v|v >> 24 == 0));
+            assert!(b.windows(2).any(|w|w[0]!=w[1]));
         }
+    }
+
+    #[test]
+    fn a_partial_owned_jpeg_is_repaired_but_other_contents_are_not_replaced() {
+        let nanos=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir=std::env::temp_dir().join(format!("elevenrust-cache-test-{}-{nanos}",std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let selection=Selection{index:0,palette:Palette::new(0xf08030,0x141414)};
+        let file=selection.file(&dir);
+        fs::write(&file,b"\xff\xd8\xff").unwrap();
+        let repaired=cache(&dir,selection).and_then(fs::read);
+        fs::write(&file,b"unrelated file").unwrap();
+        let refused=cache(&dir,selection).is_err();
+        let preserved=fs::read(&file).unwrap();
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(dir).unwrap();
+        let img=image::load_from_memory_with_format(&repaired.unwrap(),image::ImageFormat::Jpeg).unwrap();
+        assert_eq!((img.width(),img.height()),(3840,2160));
+        assert!(refused);
+        assert_eq!(&preserved,b"unrelated file");
     }
 
     #[test]

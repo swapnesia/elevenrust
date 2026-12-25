@@ -480,6 +480,19 @@ pub(super) fn apply_selected() -> io::Result<ApplyOutcome> {
 
 struct Thumbnail { bitmap: HBITMAP, width: i32, height: i32 }
 impl Thumbnail {
+    fn tinted(dc:HDC, index:usize, palette:Palette) -> Option<Self> {
+        let pixels=theme_wallpaper::thumbnail_bgrx(index,palette)?;
+        let (w,h)=theme_wallpaper::PREVIEW_SIZE;
+        if pixels.len()!=(w*h) as usize { return None }
+        unsafe {
+            let info=BITMAPINFO{bmiHeader:BITMAPINFOHEADER{biSize:std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth:w as i32,biHeight:-(h as i32),biPlanes:1,biBitCount:32,biCompression:BI_RGB,
+                ..std::mem::zeroed()},..std::mem::zeroed()};
+            let bitmap=CreateDIBitmap(dc,&info.bmiHeader,CBM_INIT as u32,pixels.as_ptr().cast(),&info,DIB_RGB_COLORS);
+            (!bitmap.is_null()).then_some(Self{bitmap,width:w as i32,height:h as i32})
+        }
+    }
+
     fn decode(jpg: &[u8]) -> Self {
         use windows::core::Interface;
         use windows::Win32::UI::Shell::SHCreateMemStream;
@@ -513,8 +526,8 @@ pub(super) unsafe fn draw_thumbnail(dc: HDC, area: RECT, corners: i32, index: us
     PREVIEWS.with_borrow_mut(|cache| {
         let entry=&mut cache[index];
         if entry.as_ref().is_none_or(|(cached,_)| *cached!=palette) {
-            let tinted=palette.and_then(|p| theme_wallpaper::thumbnail(index,p));
-            *entry=Some((palette,Thumbnail::decode(tinted.as_deref().unwrap_or(asset.thumbnail))));
+            let thumb=palette.and_then(|p|Thumbnail::tinted(dc,index,p)).unwrap_or_else(||Thumbnail::decode(asset.thumbnail));
+            *entry=Some((palette,thumb));
         }
         let Some((_,thumb))=entry.as_ref() else { return; };
         if thumb.bitmap.is_null() { return; }
@@ -644,6 +657,41 @@ mod tests {
             assert!(asset.thumbnail.starts_with(b"\xff\xd8\xff") && asset.thumbnail.ends_with(b"\xff\xd9"), "thumbnail {}", asset.id);
         }
     }
+    // Manual performance probe: same GDI painting path as the gallery, without opening a window.
+    #[test]
+    #[ignore = "local cold-paint timing; no fixed CI threshold"]
+    fn benchmark_cold_six_gallery_tiles() {
+        use windows_sys::Win32::Graphics::GdiPlus::*;
+        unsafe {
+            let mut token=0;
+            let startup=GdiplusStartupInput{GdiplusVersion:1,..std::mem::zeroed()};
+            assert_eq!(GdiplusStartup(&mut token,&startup,null_mut()),Ok);
+            let dc=CreateCompatibleDC(null_mut());
+            let info=BITMAPINFO{bmiHeader:BITMAPINFOHEADER{biSize:40,biWidth:320,biHeight:-180,
+                biPlanes:1,biBitCount:32,biCompression:BI_RGB,..std::mem::zeroed()},..std::mem::zeroed()};
+            let mut bits=null_mut();
+            let target=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&mut bits,null_mut(),0);
+            assert!(!dc.is_null()&&!target.is_null());
+            let prev=SelectObject(dc,target as _);
+            let mut times=Vec::new();
+            for _ in 0..21 {
+                PREVIEWS.with_borrow_mut(|c| c.fill_with(||None));
+                let start=std::time::Instant::now();
+                for index in 0..ASSETS.len() {
+                    draw_thumbnail(dc, RECT{left:0,top:0,right:320,bottom:180},8,index,
+                        Some(Palette::new(0xf08030,0x141414)));
+                }
+                GdiFlush();
+                times.push(start.elapsed().as_micros());
+            }
+            assert_ne!(GetPixel(dc,160,90),0);
+            PREVIEWS.with_borrow_mut(|c| c.fill_with(||None));
+            SelectObject(dc,prev); DeleteObject(target as _); DeleteDC(dc); GdiplusShutdown(token);
+            times.sort_unstable();
+            println!("cold-six-gallery-us median={} p95={} samples={}",times[10],times[19],times.len());
+        }
+    }
+
     #[test]
     fn windows_decodes_every_bundled_thumbnail_in_memory() {
         use windows_sys::Win32::Graphics::GdiPlus::*;
