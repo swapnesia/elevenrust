@@ -1,55 +1,81 @@
 # ElevenRust Desktop
 
-![ElevenRust four-pane mark on a blue fold](docs/showcase/masthead.svg)
+**A native Rust desktop for Windows 11.** Start with a single app or replace the taskbar, Start menu and desktop together. Keep your existing Windows installation.
 
-ElevenRust is a set of native Rust apps for Windows 11. Use the tools you want alongside the regular Windows desktop, or try the optional shell for an ElevenRust taskbar, Start menu and Search.
+**[Download ElevenRust.exe · Windows x64](https://github.com/swapnesia/elevenrust/releases/latest/download/ElevenRust.exe)**　 [Release notes](https://github.com/swapnesia/elevenrust/releases/latest)　 [What changes](#what-changes-in-windows)　 [Benchmarks](#search-performance)　 [Setup and recovery](#setup-and-recovery)
 
-**[Download ElevenRust.exe for Windows x64](https://github.com/swapnesia/elevenrust/releases/latest/download/ElevenRust.exe)** · [Latest release notes and checksums](https://github.com/swapnesia/elevenrust/releases/latest) · [Build from source](docs/agents/build-and-test.md)
+[![Task Manager and File Explorer in the dark teal theme over Stillwater](docs/showcase/desktop.png)](docs/showcase/desktop.png)
 
-## Install or update
+*ElevenRust 0.8.24 · Stillwater in teal. The desktop composition combines fresh English window captures with sample processes and folders. The taskbar is illustrated.*
 
-- **First install:** Download the launcher above and compare its SHA-256 with the release notes. Open it, choose **Standalone apps**, then review the selected components. You do not need to replace the Windows shell to use the apps.
-- **Already installed:** Open **ElevenRust** from Start, not an old installer in Downloads. The installed launcher checks for a signed stable update each time it opens; **F5** checks again. Updates replace the managed components you already have and preserve your settings. Reopen an app that was running to load its new version. If upgrading from 0.8.15 or 0.8.16, reopen the installed launcher once after the first update.
-- **Trying the shell:** Full shell replacement and recovery are experimental. Keep a recoverable snapshot before testing. **Restore Windows Desktop** and uninstalling the apps are separate actions. [Native desktop compatibility](docs/native-desktop.md) explains how to keep Explorer in charge of desktop icons and menus.
+## From Start to your files
 
-The updater verifies a project-signed package manifest. That is **not** a Windows Authenticode signature: the executable is not Authenticode-signed. Do not disable SmartScreen or Defender. [Package verification](docs/showcase/validation.md) · [Release process](docs/release-process.md)
+Press **Ctrl+Esc** to open Start. Pin apps together, right-click a group and choose **Launch missing apps** to open just the ones you still need. [See which shortcuts qualify](docs/launch-profiles.md).
 
-## Inside the desktop
+![Dark teal Start, search results for Settings and the Settings home page](docs/showcase/dark.png)
 
-| Component | What you can do |
-| --- | --- |
-| Start, taskbar and Search | Press **Ctrl+Esc** to open ElevenRust Start when its taskbar is running. Find apps, files or commands from Search. **Ctrl+Shift+Esc** stays separate. |
-| File Explorer | Browse folders in tabs, preview a local PDF with **Space**, or ask **Who is using this file?** from its context menu. |
-| Command Prompt | With Accessories installed, enter `cmd` in ElevenRust Search or Run. The ElevenRust entry opens the genuine Windows command interpreter in your configured console host; scripts and explicit `cmd.exe` still work normally. |
-| Calculator | Start with the standard keypad, or switch to scientific, programmer or unit conversion mode. Recall a previous result from history; it sits below the keypad in a narrow window and beside it in a wide one. |
-| Event Viewer | Filter Windows events, find a source or event ID, then select a row to read its message or inspect its XML. In narrow windows the details move below the event list. |
-| Other tools | Inspect processes in Task Manager, see which folders use the most space with Disk Analysis, or open pictures in Photo Viewer. |
-| Launch profiles | Right-click a group of Start pins to open eligible apps not already running. [Supported apps and how to set up a group](docs/launch-profiles.md). |
-| Notifications | Open the notification center to preview the ElevenRust banner. [Windows permission and delivery limits](docs/notification-delivery.md). |
+Press **Alt+Space** to find apps, commands and files. Open **File Explorer** with **Win+E** in shell mode. Select a local PDF and press **Space** to preview it, use the arrow keys to turn pages and press **Esc** to return. If a file is busy, choose **Who is using this file?** to identify the app holding it open.
 
-## Make it yours
+### The same desktop in daylight
 
-In **Settings > Personalization**, pick Light or Dark and an accent. ElevenRust updates its surfaces and controls as you choose; Windows-owned dialogs and notifications keep their own appearance.
+![Light violet Start, Search and Settings with the same layout](docs/showcase/light.png)
 
-[![Light and dark Personalization windows showing two accents](docs/showcase/appearance-native.png)](docs/showcase/appearance-native.png)
+In **Settings → Personalization**, choose Light or Dark and an accent. Apply a [built-in wallpaper](docs/showcase/wallpapers-4k.jpg) once and leave **Match built-in wallpaper to theme** on to recolor it with the desktop. Personal photos and video backgrounds keep their colors.
 
-**Match built-in wallpaper to theme** is on by default. Apply a [gallery wallpaper](docs/showcase/wallpapers-4k.jpg) once, then change the mode or accent: the same artwork is recolored without another Apply click. Turn the switch off to keep its colors. Personal photos, video backgrounds and multi-monitor arrangements are left alone.
+## Everyday apps
 
-<details>
-<summary>See Start, Search and Settings in light and dark modes</summary>
+**Event Viewer** keeps the selected event beside the activity feed. Filter by source, severity or event ID, then switch between the message and XML. **Calculator** keeps a history of expressions and results. Click an answer to reuse it.
 
-![Start menu in light and dark modes](docs/showcase/start-native.png)
+![Event Viewer inspecting a sample event next to Calculator with three calculations in history](docs/showcase/utilities.png)
 
-![Search in light and dark modes](docs/showcase/search-native.png)
+**Notepad** opens documents in tabs. **Media Player** opens audio and video files and supports subtitles and playback speed controls.
 
-![Settings in light and dark modes](docs/showcase/settings-native.png)
+![Tabbed Notepad with sample project notes and the dark Media Player window](docs/showcase/tools.png)
 
-</details>
+[How the English gallery was captured](docs/showcase/validation.md)
 
-The interface screenshots are English native renders from 0.8.18 with sample data, not a capture of a live shell installation. See [what was verified](docs/showcase/validation.md).
+## What changes in Windows
+
+Choose components in the installer. The desktop replacement is experimental. Some individual components also change Windows defaults.
+
+| Windows surface | What ElevenRust provides | What changes when selected |
+| --- | --- | --- |
+| Desktop and folder windows | Desktop icons, tabs, previews, file operations and saved icon layouts | **File manager** runs alongside Explorer. **Explorer replacement** takes over the desktop and folder launches. |
+| Taskbar and Start | Pinned groups, tray, clock, quick controls and window switching | The ElevenRust taskbar hides the stock bar. **Ctrl+Esc** opens Start. |
+| Clipboard, Run and capture | Clipboard history, a Run panel and region capture | The replacement shell handles supported shortcuts such as **Win+V** and **Win+R**. |
+| Windows Search | NTFS filename index and app launcher | Installing **File search** disables WSearch and blocks SearchHost. Windows features that depend on indexing can be affected. |
+| Task Manager | Processes, performance, startup apps and services | **Ctrl+Shift+Esc** and **taskmgr.exe** open the Rust app. |
+| Settings and shortcuts | Display, audio, network, appearance and shortcut preferences | **Win+I** opens ElevenRust Settings with the taskbar installed. Some operations still use Windows dialogs. |
+| Notepad and Calculator | Tabbed editor, standard, scientific, programmer and conversion modes | Accessories redirect the supported Windows launches. |
+| Administrative tools | Registry Editor, Event Viewer, Device Manager and Disk Management | Accessories redirect supported tools and consoles. Registry and disk operations affect the real system. |
+| Photos and media | Photo Viewer with folder navigation, plus Media Player | Photo Viewer appears in **Open with**. Choose your default separately. Accessories redirect supported Media Player launches. |
+| Command Prompt | A themed entry point from Search, Run and Explorer | Windows still runs the command interpreter and scripts. |
+| Notifications | Notification center, themed preview and messages from ElevenRust tools | The portable build does not mirror third-party banners. [Permissions and delivery](docs/notification-delivery.md) |
+| Disk usage | A treemap of file and folder sizes | Disk Analysis adds a standalone shortcut and needs administrator access. |
+
+**Optional cleanup tools** are separate from the desktop. **Turn off the junk** changes policies and services. **Remove apps** can permanently remove bundled apps for all users and from the Windows image. Restoring the desktop does not reverse that removal.
+
+## Search performance
+
+How long does it take to find the same 64 PDFs again? ElevenRust 0.8.24 can reuse a ranked filename page when the client, query and index are unchanged.
+
+![Repeated query median time on Windows 11. Win32 directory enumeration took 3334.3 microseconds, WinRust 677.8 and ElevenRust 11.7.](docs/showcase/search/latency.svg)
+
+**Scope matters.** Windows enumerated a local NTFS folder with the Win32 API. Both Rust engines used prebuilt in-memory indexes. Windows Search was disabled. These figures measure a repeated filename query only, excluding index construction, IPC and drawing the window.
+
+With a **new client** on each query, the median was **449.5 µs** for ElevenRust and **1,115.4 µs** for WinRust. The cache benefit depends on repeating a query before the index changes. [Method, raw samples and reproduction steps](docs/showcase/search/README.md)
+
+## Setup and recovery
+
+1. **First install** — Download the [latest launcher](https://github.com/swapnesia/elevenrust/releases/latest) and compare its SHA-256 with the matching manifest. Choose **Standalone apps** to start small. Review each component before installing.
+2. **Update** — Open the installed ElevenRust launcher or press **F5**. Updates preserve settings and refresh managed components. Restart running apps and the taskbar to load new files. From 0.8.15 or 0.8.16, reopen the installed launcher after the first update.
+3. **Try the shell** — Keep a recoverable snapshot before testing. [Native desktop compatibility](docs/native-desktop.md) keeps Windows Explorer in charge of desktop icons and menus.
+4. **Switch back** — Choose **Restore Windows Desktop** in the launcher. Uninstall individual apps separately.
+
+The updater verifies a project-signed manifest. The executable has no Windows Authenticode signature. Keep SmartScreen and Defender enabled. [Release process](docs/release-process.md)
 
 ## Development and support
 
-[Build and test](docs/agents/build-and-test.md) · [Report an issue](https://github.com/swapnesia/elevenrust/issues/new/choose). When reporting a slowdown, include the component, your Windows build and whether it happens on first launch or every time. Native implementation alone is not a benchmark.
+[Build and test](docs/agents/build-and-test.md) · [Report an issue](https://github.com/swapnesia/elevenrust/issues/new/choose) · [Contributors](CONTRIBUTORS.md)
 
-ElevenRust is an independent project based on [HuhDept/WinRust](https://github.com/HuhDept/WinRust). It is not an official WinRust or Microsoft release. [Contributors](CONTRIBUTORS.md) · [MIT](LICENSE-MIT) / [Apache-2.0](LICENSE-APACHE)
+ElevenRust is an independent project based on [HuhDept/WinRust](https://github.com/HuhDept/WinRust). Neither Microsoft nor upstream WinRust publishes this build. [MIT](LICENSE-MIT) / [Apache-2.0](LICENSE-APACHE)
