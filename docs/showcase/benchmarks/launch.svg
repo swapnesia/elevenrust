@@ -1,70 +1,75 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="884" viewBox="0 0 1040 884" font-family="Segoe UI,Arial,sans-serif"><title>Time to a responsive window in ms</title><rect width="1040" height="884" rx="18" fill="#10252c"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="833" viewBox="0 0 1040 833" font-family="Segoe UI,Arial,sans-serif"><title>Time to a responsive window in ms</title><rect width="1040" height="833" rx="18" fill="#10252c"/>
 <text x="32" y="46" font-size="30" fill="#f4ffff" font-weight="650" text-anchor="start">Time to a responsive window</text>
 <text x="1006" y="45" font-size="20" fill="#c8dadf" font-weight="400" text-anchor="end">Median · ms · Lower is better</text>
 <circle cx="39" cy="85" r="6" fill="#60e2ce"/>
-<text x="55" y="92" font-size="19" fill="#60e2ce" font-weight="600" text-anchor="start">ElevenRust</text>
-<circle cx="221" cy="85" r="6" fill="#b6a6ff"/>
-<text x="237" y="92" font-size="19" fill="#b6a6ff" font-weight="600" text-anchor="start">WinRust</text>
-<circle cx="403" cy="85" r="6" fill="#85c5ff"/>
-<text x="419" y="92" font-size="19" fill="#85c5ff" font-weight="600" text-anchor="start">Windows</text>
-<text x="1006" y="92" font-size="18" fill="#c8dadf" font-weight="400" text-anchor="end">ElevenRust vs WinRust</text>
+<text x="55" y="92" font-size="19" fill="#60e2ce" font-weight="600" text-anchor="start">Preview</text>
+<circle cx="185" cy="85" r="6" fill="#b6a6ff"/>
+<text x="201" y="92" font-size="19" fill="#b6a6ff" font-weight="600" text-anchor="start">WinRust 0.8.9</text>
+<circle cx="381" cy="85" r="6" fill="#9fb5c2"/>
+<text x="397" y="92" font-size="19" fill="#9fb5c2" font-weight="600" text-anchor="start">ElevenRust 0.8.24</text>
+<circle cx="627" cy="85" r="6" fill="#76bdff"/>
+<text x="643" y="92" font-size="19" fill="#76bdff" font-weight="600" text-anchor="start">Windows 11</text>
+<text x="1006" y="92" font-size="18" fill="#c8dadf" font-weight="400" text-anchor="end">Preview vs WinRust</text>
 <path d="M32 113H1008" stroke="#32515a"/>
-<text x="32" y="164" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Start menu *</text>
-<rect x="224" y="138.5" width="425.00" height="12" rx="6" fill="#60e2ce"/>
-<text x="813" y="150.5" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">2034.58 ms</text>
-<rect x="224" y="163.5" width="422.60" height="12" rx="6" fill="#b6a6ff"/>
-<text x="813" y="175.5" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">2023.08 ms</text>
-<text x="1006" y="165" font-size="25" fill="#ffbf95" font-weight="600" text-anchor="end">+0.6%</text>
-<path d="M32 203H1008" stroke="#32515a"/>
-<text x="32" y="254" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">File Explorer</text>
-<rect x="224" y="228.5" width="404.92" height="12" rx="6" fill="#60e2ce"/>
-<text x="813" y="240.5" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">129.68 ms</text>
-<rect x="224" y="253.5" width="425.00" height="12" rx="6" fill="#b6a6ff"/>
-<text x="813" y="265.5" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">136.12 ms</text>
-<text x="1006" y="255" font-size="25" fill="#60e2ce" font-weight="600" text-anchor="end">-4.7%</text>
-<path d="M32 293H1008" stroke="#32515a"/>
-<text x="32" y="344" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Calculator</text>
-<rect x="224" y="318.5" width="336.46" height="12" rx="6" fill="#60e2ce"/>
-<text x="813" y="330.5" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">114.29 ms</text>
-<rect x="224" y="343.5" width="425.00" height="12" rx="6" fill="#b6a6ff"/>
-<text x="813" y="355.5" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">144.37 ms</text>
-<text x="1006" y="345" font-size="25" fill="#60e2ce" font-weight="600" text-anchor="end">-20.8%</text>
-<path d="M32 383H1008" stroke="#32515a"/>
-<text x="32" y="434" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Notepad</text>
-<rect x="224" y="408.5" width="425.00" height="12" rx="6" fill="#60e2ce"/>
-<text x="813" y="420.5" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">204.44 ms</text>
-<rect x="224" y="433.5" width="142.86" height="12" rx="6" fill="#b6a6ff"/>
-<text x="813" y="445.5" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">68.72 ms</text>
-<text x="1006" y="435" font-size="25" fill="#ffbf95" font-weight="600" text-anchor="end">+197.5%</text>
-<path d="M32 473H1008" stroke="#32515a"/>
-<text x="32" y="524" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Media Player</text>
-<rect x="224" y="498.5" width="425.00" height="12" rx="6" fill="#60e2ce"/>
-<text x="813" y="510.5" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">178.81 ms</text>
-<rect x="224" y="523.5" width="92.98" height="12" rx="6" fill="#b6a6ff"/>
-<text x="813" y="535.5" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">39.12 ms</text>
-<text x="1006" y="525" font-size="25" fill="#ffbf95" font-weight="600" text-anchor="end">+357.1%</text>
-<path d="M32 563H1008" stroke="#32515a"/>
-<text x="32" y="614" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Photo Viewer</text>
-<rect x="224" y="588.5" width="425.00" height="12" rx="6" fill="#60e2ce"/>
-<text x="813" y="600.5" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">29.05 ms</text>
-<rect x="224" y="613.5" width="373.93" height="12" rx="6" fill="#b6a6ff"/>
-<text x="813" y="625.5" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">25.56 ms</text>
-<text x="1006" y="615" font-size="25" fill="#ffbf95" font-weight="600" text-anchor="end">+13.7%</text>
-<path d="M32 653H1008" stroke="#32515a"/>
-<text x="32" y="704" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Shortcuts</text>
-<rect x="224" y="678.5" width="385.63" height="12" rx="6" fill="#60e2ce"/>
-<text x="813" y="690.5" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">22.43 ms</text>
-<rect x="224" y="703.5" width="425.00" height="12" rx="6" fill="#b6a6ff"/>
-<text x="813" y="715.5" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">24.72 ms</text>
-<text x="1006" y="705" font-size="25" fill="#60e2ce" font-weight="600" text-anchor="end">-9.3%</text>
-<path d="M32 743H1008" stroke="#32515a"/>
-<text x="32" y="794" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Open file</text>
-<rect x="224" y="756.0" width="42.61" height="12" rx="6" fill="#60e2ce"/>
-<text x="813" y="768.0" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">34.78 ms</text>
-<rect x="224" y="781.0" width="39.30" height="12" rx="6" fill="#b6a6ff"/>
-<text x="813" y="793.0" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">32.07 ms</text>
-<rect x="224" y="806.0" width="425.00" height="12" rx="6" fill="#85c5ff"/>
-<text x="813" y="818.0" font-size="18" fill="#85c5ff" font-weight="600" text-anchor="end">346.82 ms</text>
-<text x="1006" y="795" font-size="25" fill="#ffbf95" font-weight="600" text-anchor="end">+8.4%</text>
-<text x="32" y="867" font-size="17" fill="#bfd5d9" font-weight="400" text-anchor="start">Each row has its own scale. Negative values mean less time.   * Start opens in process.</text>
+<text x="32" y="168" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">File Explorer</text>
+<rect x="224" y="129.0" width="295.70" height="12" rx="6" fill="#60e2ce"/>
+<text x="813" y="141.0" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">122.70 ms</text>
+<rect x="224" y="155.0" width="425.00" height="12" rx="6" fill="#b6a6ff"/>
+<text x="813" y="167.0" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">176.36 ms</text>
+<rect x="224" y="181.0" width="413.00" height="12" rx="6" fill="#9fb5c2"/>
+<text x="813" y="193.0" font-size="18" fill="#9fb5c2" font-weight="600" text-anchor="end">171.38 ms</text>
+<text x="1006" y="169" font-size="25" fill="#60e2ce" font-weight="600" text-anchor="end">-30.4%</text>
+<path d="M32 209H1008" stroke="#32515a"/>
+<text x="32" y="264" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Calculator</text>
+<rect x="224" y="225.0" width="328.21" height="12" rx="6" fill="#60e2ce"/>
+<text x="813" y="237.0" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">112.03 ms</text>
+<rect x="224" y="251.0" width="425.00" height="12" rx="6" fill="#b6a6ff"/>
+<text x="813" y="263.0" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">145.07 ms</text>
+<rect x="224" y="277.0" width="356.70" height="12" rx="6" fill="#9fb5c2"/>
+<text x="813" y="289.0" font-size="18" fill="#9fb5c2" font-weight="600" text-anchor="end">121.76 ms</text>
+<text x="1006" y="265" font-size="25" fill="#60e2ce" font-weight="600" text-anchor="end">-22.8%</text>
+<path d="M32 305H1008" stroke="#32515a"/>
+<text x="32" y="360" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Notepad</text>
+<rect x="224" y="321.0" width="132.22" height="12" rx="6" fill="#60e2ce"/>
+<text x="813" y="333.0" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">81.45 ms</text>
+<rect x="224" y="347.0" width="139.34" height="12" rx="6" fill="#b6a6ff"/>
+<text x="813" y="359.0" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">85.84 ms</text>
+<rect x="224" y="373.0" width="425.00" height="12" rx="6" fill="#9fb5c2"/>
+<text x="813" y="385.0" font-size="18" fill="#9fb5c2" font-weight="600" text-anchor="end">261.81 ms</text>
+<text x="1006" y="361" font-size="25" fill="#60e2ce" font-weight="600" text-anchor="end">-5.1%</text>
+<path d="M32 401H1008" stroke="#32515a"/>
+<text x="32" y="456" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Media Player</text>
+<rect x="224" y="417.0" width="96.20" height="12" rx="6" fill="#60e2ce"/>
+<text x="813" y="429.0" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">51.50 ms</text>
+<rect x="224" y="443.0" width="91.35" height="12" rx="6" fill="#b6a6ff"/>
+<text x="813" y="455.0" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">48.91 ms</text>
+<rect x="224" y="469.0" width="425.00" height="12" rx="6" fill="#9fb5c2"/>
+<text x="813" y="481.0" font-size="18" fill="#9fb5c2" font-weight="600" text-anchor="end">227.55 ms</text>
+<text x="1006" y="457" font-size="25" fill="#ffbf95" font-weight="600" text-anchor="end">+5.3%</text>
+<path d="M32 497H1008" stroke="#32515a"/>
+<text x="32" y="552" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Photo Viewer</text>
+<rect x="224" y="513.0" width="425.00" height="12" rx="6" fill="#60e2ce"/>
+<text x="813" y="525.0" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">34.87 ms</text>
+<rect x="224" y="539.0" width="348.88" height="12" rx="6" fill="#b6a6ff"/>
+<text x="813" y="551.0" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">28.62 ms</text>
+<rect x="224" y="565.0" width="424.71" height="12" rx="6" fill="#9fb5c2"/>
+<text x="813" y="577.0" font-size="18" fill="#9fb5c2" font-weight="600" text-anchor="end">34.84 ms</text>
+<text x="1006" y="553" font-size="25" fill="#ffbf95" font-weight="600" text-anchor="end">+21.8%</text>
+<path d="M32 593H1008" stroke="#32515a"/>
+<text x="32" y="648" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Shortcuts</text>
+<rect x="224" y="622.0" width="374.53" height="12" rx="6" fill="#60e2ce"/>
+<text x="813" y="634.0" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">25.93 ms</text>
+<rect x="224" y="648.0" width="425.00" height="12" rx="6" fill="#b6a6ff"/>
+<text x="813" y="660.0" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">29.42 ms</text>
+<text x="1006" y="649" font-size="25" fill="#60e2ce" font-weight="600" text-anchor="end">-11.9%</text>
+<path d="M32 689H1008" stroke="#32515a"/>
+<text x="32" y="744" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Open file</text>
+<rect x="224" y="705.0" width="46.15" height="12" rx="6" fill="#60e2ce"/>
+<text x="813" y="717.0" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">43.44 ms</text>
+<rect x="224" y="731.0" width="48.47" height="12" rx="6" fill="#b6a6ff"/>
+<text x="813" y="743.0" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">45.62 ms</text>
+<rect x="224" y="757.0" width="425.00" height="12" rx="6" fill="#76bdff"/>
+<text x="813" y="769.0" font-size="18" fill="#76bdff" font-weight="600" text-anchor="end">400.06 ms</text>
+<text x="1006" y="745" font-size="25" fill="#60e2ce" font-weight="600" text-anchor="end">-4.8%</text>
+<text x="32" y="816" font-size="17" fill="#bfd5d9" font-weight="400" text-anchor="start">Each row has its own scale. Negative values mean less time.</text>
 </svg>

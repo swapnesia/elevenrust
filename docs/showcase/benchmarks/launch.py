@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix='er-qa-') as tmp:
     for i in range(rounds+1):
         for j,(title,(file,*args)) in enumerate(apps.items()):
             if len(sys.argv)>4 and title not in sys.argv[4:]:continue
-            versions=['WinRust','ElevenRust']+(['Windows'] if title=='Open file' else [])
+            versions=['WinRust','ElevenRust']+(['Previous'] if title not in ['Open file','Shortcuts'] else [])+(['Windows'] if title=='Open file' else [])
             start=(i+j)%len(versions)
             for version in versions[start:]+versions[:start]:
                 profile=d/version;cfg=profile/'WinRust';cfg.mkdir(parents=True,exist_ok=True)

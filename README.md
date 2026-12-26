@@ -59,28 +59,34 @@ Choose components in the installer. The desktop replacement is experimental. Som
 
 ### App launch and RAM
 
-ElevenRust 0.8.24 and WinRust 0.8.9 ran on the same Windows 11 PC. Each app launched seven times after a warmup. **Read across each row** to compare medians. Bars use a separate scale per row. Percentages show the change from WinRust.
+**Preview** refers to [source build 137349f](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad). We ran the preview, 0.8.24 and WinRust 0.8.9 on the same Windows 11 PC, rotating the launch order. Each result is the median of seven runs after warmup.
 
-![Median launch time in ms. Explorer took 129.68 ms in ElevenRust and 136.12 ms in WinRust. Notepad and Media Player took longer in ElevenRust.](docs/showcase/benchmarks/launch.svg)
+![App launch times in milliseconds. File Explorer took 122.70 ms in the preview, 176.36 ms in WinRust and 171.38 ms in ElevenRust 0.8.24.](docs/showcase/benchmarks/launch.svg)
 
-**File Explorer** took 4.7% less time to respond and **Calculator** took 20.8% less. **Media Player** took 178.81 ms versus 39.12 ms. A responsive window can still be loading content.
+**File Explorer** responds in 122.70 ms in this test, taking 30.4% less time than WinRust. The window can respond while a folder is still loading or a photo is decoding. Each row has its own scale. Small differences can reverse on another run.
 
-**Start menu** uses a separate test inside an already running taskbar with five preloaded apps. Both builds took about 2,000 ms on the non-interactive desktop. This shared delay may come from the test environment. The 0.6% difference does not establish which feels faster on a live desktop.
+![Private RAM by process. Photo Viewer used 30.04 MiB in the preview, 38.99 MiB in WinRust and 38.62 MiB in 0.8.24.](docs/showcase/benchmarks/memory.svg)
 
-![Private RAM per process. Explorer used about 5.9 MiB in both builds. Calculator, Notepad and Media Player used about 15 MiB each in ElevenRust versus 5 MiB in WinRust.](docs/showcase/benchmarks/memory.svg)
+**Photo Viewer** uses 23.0% less private RAM than WinRust with the same 4K image. Its window took 34.87 ms to respond versus 28.62 ms in WinRust. The preview keeps three color bytes per pixel after compositing transparency. **Notepad** went from 14.78 to 5.18 MiB compared with 0.8.24. RAM is measured one second after the window responds and excludes shared pages, GPU memory and background services.
 
-Memory is private resident RAM one second after the window responds. Start shares the taskbar process. These figures cannot establish total desktop RAM savings.
+### Taskbar and Start
+
+![Median full repaint time for a 1920 × 48 taskbar and Start with five apps, in milliseconds.](docs/showcase/benchmarks/shell.svg)
+
+These are **repaint times** for windows that are already open. Both surfaces share a process. The fixture draws the taskbar without live apps or tray icons and draws Start with five preloaded apps.
+
+The separate Start opening test took 2,015.62 ms in the preview and 2,021.37 ms in WinRust. Both consistently waited about two seconds on the non-interactive desktop. This test cannot establish how quickly Start appears after a real key press.
 
 ### Windows comparison
 
-The **Open file** dialog was available in all three implementations. The other stock apps and Start were replaced or redirected on this PC. Their Windows results remain unmeasured.
+The **Open file** dialog was available in all three implementations. The installed shell redirects other stock applications, so their native Windows timings remain unmeasured.
 
-| Open file · 64 files | Windows 11 common dialog | WinRust | ElevenRust | ElevenRust vs Windows |
+| Open file · 64 files | Windows 11 common dialog | WinRust | Preview | Preview vs Windows |
 | --- | ---: | ---: | ---: | ---: |
-| Time to respond | 346.82 ms | 32.07 ms | 34.78 ms | 90.0% less time |
-| Private RAM including host | 10.09 MiB | 3.91 MiB | 3.82 MiB | 62.2% less RAM |
+| Time to respond | 400.06 ms | 45.62 ms | 43.44 ms | 89.1% less time |
+| Private RAM including host | 10.21 MiB | 3.89 MiB | 3.82 MiB | 62.6% less RAM |
 
-[How we measured each window and Start](docs/showcase/benchmarks/README.md) · [Raw launch and RAM samples](docs/showcase/benchmarks/timings.json) · [Start samples](docs/showcase/benchmarks/start.json)
+[Method and build details](docs/showcase/benchmarks/README.md) · [Launch and RAM samples](docs/showcase/benchmarks/timings.json) · [Taskbar and Start samples](docs/showcase/benchmarks/start.json)
 
 ### Filename search
 

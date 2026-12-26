@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="353" viewBox="0 0 1040 353" font-family="Segoe UI,Arial,sans-serif"><title>Time to repaint one frame in ms</title><rect width="1040" height="353" rx="18" fill="#10252c"/>
+<text x="32" y="46" font-size="30" fill="#f4ffff" font-weight="650" text-anchor="start">Time to repaint one frame</text>
+<text x="1006" y="45" font-size="20" fill="#c8dadf" font-weight="400" text-anchor="end">Median · ms · Lower is better</text>
+<circle cx="39" cy="85" r="6" fill="#60e2ce"/>
+<text x="55" y="92" font-size="19" fill="#60e2ce" font-weight="600" text-anchor="start">Preview</text>
+<circle cx="185" cy="85" r="6" fill="#b6a6ff"/>
+<text x="201" y="92" font-size="19" fill="#b6a6ff" font-weight="600" text-anchor="start">WinRust 0.8.9</text>
+<text x="1006" y="92" font-size="18" fill="#c8dadf" font-weight="400" text-anchor="end">Preview vs WinRust</text>
+<path d="M32 113H1008" stroke="#32515a"/>
+<text x="32" y="168" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Taskbar</text>
+<rect x="224" y="142.0" width="382.55" height="12" rx="6" fill="#60e2ce"/>
+<text x="813" y="154.0" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">2.36 ms</text>
+<rect x="224" y="168.0" width="425.00" height="12" rx="6" fill="#b6a6ff"/>
+<text x="813" y="180.0" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">2.62 ms</text>
+<text x="1006" y="169" font-size="25" fill="#60e2ce" font-weight="600" text-anchor="end">-10.0%</text>
+<path d="M32 209H1008" stroke="#32515a"/>
+<text x="32" y="264" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">Start menu</text>
+<rect x="224" y="238.0" width="305.60" height="12" rx="6" fill="#60e2ce"/>
+<text x="813" y="250.0" font-size="18" fill="#60e2ce" font-weight="600" text-anchor="end">4.63 ms</text>
+<rect x="224" y="264.0" width="425.00" height="12" rx="6" fill="#b6a6ff"/>
+<text x="813" y="276.0" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">6.45 ms</text>
+<text x="1006" y="265" font-size="25" fill="#60e2ce" font-weight="600" text-anchor="end">-28.1%</text>
+<text x="32" y="336" font-size="17" fill="#bfd5d9" font-weight="400" text-anchor="start">Each row has its own scale. Negative values mean less time.</text>
+</svg>
