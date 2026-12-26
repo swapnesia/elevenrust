@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="860" height="359" viewBox="0 0 860 359" font-family="Segoe UI,Arial,sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="226" viewBox="0 0 860 226" font-family="Segoe UI,Arial,sans-serif">
 <title>Filename search · Selected results · Lower is better</title>
-<rect width="860" height="359" rx="18" fill="#10252c"/>
+<rect width="860" height="226" rx="18" fill="#10252c"/>
 <text x="28" y="36" font-size="17" fill="#bad1d9" font-weight="600" text-anchor="start">FILENAME SEARCH</text>
 <text x="605" y="36" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">vs WinRust</text>
 <text x="832" y="36" font-size="18" fill="#76bdff" font-weight="600" text-anchor="end">vs Windows</text>
@@ -20,15 +20,4 @@
 <rect x="177" y="181" width="453" height="12" rx="6" fill="#203e48"/>
 <rect x="177" y="181" width="453.000" height="12" rx="6" fill="#76bdff"/>
 <text x="832" y="194" font-size="19" fill="#76bdff" font-weight="600" text-anchor="end">3.3343 ms</text>
-<path d="M28 222H832" stroke="#34545e"/>
-<text x="28" y="256" font-size="24" fill="#f1fbff" font-weight="600" text-anchor="start">New client</text>
-<text x="605" y="256" font-size="21" fill="#60e2ce" font-weight="600" text-anchor="end">59.70% less time</text>
-<text x="28" y="294" font-size="19" fill="#b6a6ff" font-weight="600" text-anchor="start">WinRust</text>
-<rect x="177" y="281" width="453" height="12" rx="6" fill="#203e48"/>
-<rect x="177" y="281" width="453.000" height="12" rx="6" fill="#b6a6ff"/>
-<text x="832" y="294" font-size="19" fill="#b6a6ff" font-weight="600" text-anchor="end">1.1154 ms</text>
-<text x="28" y="327" font-size="19" fill="#60e2ce" font-weight="600" text-anchor="start">ElevenRust</text>
-<rect x="177" y="314" width="453" height="12" rx="6" fill="#203e48"/>
-<rect x="177" y="314" width="182.556" height="12" rx="6" fill="#60e2ce"/>
-<text x="832" y="327" font-size="19" fill="#60e2ce" font-weight="600" text-anchor="end">0.4495 ms</text>
 </svg>

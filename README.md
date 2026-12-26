@@ -57,29 +57,21 @@ Choose components in the installer. The desktop replacement is experimental. Som
 
 ## Performance
 
-**Selected results with at least 5% less time or private RAM than WinRust 0.8.9.** Charts rank savings against WinRust. The two columns show how much less time or memory ElevenRust used relative to each available baseline. Shorter bars are better. Each comparison has its own scale.
+**Selected results with at least 5% less time or private RAM than WinRust 0.8.9.** Each chart shows the time or memory saved against both WinRust and Windows. Shorter bars are better. Each comparison has its own scale.
 
 ### Filename search
 
-![Repeated search took 98.27% less time than WinRust and 99.65% less than Windows folder enumeration. A new client took 59.70% less time than WinRust.](docs/showcase/benchmarks/search-wins.svg)
+![Repeated search took 98.27% less time than WinRust and 99.65% less than Windows folder enumeration.](docs/showcase/benchmarks/search-v0825.svg)
 
 The query matched 64 PDFs among 8,192 files. Both Rust engines used warm indexes. ElevenRust 0.8.24 could reuse the previous result for the repeated query. The Windows bar measures Win32 directory enumeration. Indexed Windows Search was disabled.
 
 ### Apps
 
-![Explorer used 30.4% less launch time than WinRust and 70.8% less than the separate Windows reference. Photo Viewer used 23.0% less RAM than WinRust and 50.1% less than Windows Photos. Calculator and Notepad used 62.8% and 63.6% less launch time than their Windows counterparts.](docs/showcase/benchmarks/app-wins.svg)
+![Explorer used 30.4% less launch time than WinRust and 70.8% less than the separate Windows reference. Photo Viewer used 23.0% less RAM than WinRust and 50.1% less than Windows Photos. Calculator and Notepad used 62.8% and 63.6% less launch time than their Windows counterparts.](docs/showcase/benchmarks/apps-v0825.svg)
 
 The [ElevenRust preview](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad) ran seven times per app after warmup. Launch timing ends when the window responds. All three photo viewers opened the same 4K image. We measured private RAM one second after the window responded.
 
 \\* The Windows Explorer figure comes from a different machine. Windows app figures are reference comparisons. [Measurement details and sources](docs/showcase/benchmarks/README.md#windows-apps)
-
-### Start and taskbar
-
-![ElevenRust used 28.1% less time to repaint Start and 10.0% less to repaint the taskbar.](docs/showcase/benchmarks/shell-wins.svg)
-
-Each result covers 51 redraws of an already open surface. Start contained five apps. The 1920 × 48 taskbar had no live app or tray icons.
-
-The Start and taskbar fixtures, Shortcuts settings and fresh search client are specific to the Rust implementations. These comparisons cover the two Rust builds only.
 
 [Full desktop results and test method](docs/showcase/benchmarks/README.md) · [Search results and test method](docs/showcase/search/README.md)
 

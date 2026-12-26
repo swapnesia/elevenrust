@@ -58,10 +58,10 @@ def highlights(file, title, cases):
     selected = []
     for label, unit, values in cases:
         savings = 100 * (1 - values["ElevenRust"] / values["WinRust"])
-        if savings >= 5:
+        if savings >= 5 and "Windows" in values and values["Windows"] > values["ElevenRust"]:
             selected.append((savings, label, unit, values))
     selected.sort(reverse=True)
-    height = 60 + sum(166 if "Windows" in v else 133 for _, _, _, v in selected)
+    height = 60 + 166 * len(selected)
     svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="860" height="{height}" viewBox="0 0 860 {height}" font-family="Segoe UI,Arial,sans-serif">',
            f'<title>{escape(title)} · Selected results · Lower is better</title>',
            f'<rect width="860" height="{height}" rx="18" fill="#10252c"/>']
@@ -70,23 +70,19 @@ def highlights(file, title, cases):
         svg.append(f'<text x="{x}" y="{y}" font-size="{size}" fill="{color}" font-weight="{weight}" text-anchor="{anchor}">{escape(value)}</text>')
 
     text(28, 36, title.upper(), 17, "#bad1d9", 600)
-    has_windows = any("Windows" in v for _, _, _, v in selected)
-    winrust_x = 605 if has_windows else 832
+    winrust_x = 605
     text(winrust_x, 36, "vs WinRust", 18, colors["WinRust"], 600, "end")
-    if has_windows:
-        text(832, 36, "vs Windows", 18, colors["Windows"], 600, "end")
+    text(832, 36, "vs Windows", 18, colors["Windows"], 600, "end")
     y = 56
     for savings, label, unit, values in selected:
         svg.append(f'<path d="M28 {y}H832" stroke="#34545e"/>')
         text(28, y+34, label, 24, weight=600)
         suffix = "RAM" if unit == "MiB" else "time"
-        digits = 2 if file == "search-wins" else 1
+        digits = 2 if file == "search-v0825" else 1
         text(winrust_x, y+34, f"{savings:.{digits}f}% less {suffix}", 21, colors["ElevenRust"], 600, "end")
-        if "Windows" in values:
-            difference = 100 * (1 - values["ElevenRust"] / values["Windows"])
-            mark = "*" if label.startswith("File Explorer") else ""
-            direction = "less" if difference >= 0 else "more"
-            text(832, y+34, f"{abs(difference):.{digits}f}% {direction} {suffix}{mark}", 21, colors["ElevenRust"], 600, "end")
+        difference = 100 * (1 - values["ElevenRust"] / values["Windows"])
+        mark = "*" if label.startswith("File Explorer") else ""
+        text(832, y+34, f"{abs(difference):.{digits}f}% less {suffix}{mark}", 21, colors["ElevenRust"], 600, "end")
         for j, system in enumerate(n for n in systems if n in values):
             cy = y + 65 + 33*j
             color = colors[system]
@@ -95,11 +91,11 @@ def highlights(file, title, cases):
             width = 453 * value / max(values.values())
             svg.append(f'<rect x="177" y="{cy-6}" width="453" height="12" rx="6" fill="#203e48"/>')
             svg.append(f'<rect x="177" y="{cy-6}" width="{width:.3f}" height="12" rx="6" fill="{color}"/>')
-            precision = 4 if file == "search-wins" else 2
+            precision = 4 if file == "search-v0825" else 2
             if system == "Windows" and label.startswith("File Explorer"):
                 precision = 0
             text(832, cy+7, f"{value:.{precision}f} {unit}", 19, color, 600, "end")
-        y += 166 if "Windows" in values else 133
+        y += 166
     (folder / (file+".svg")).write_text("\n".join(svg+["</svg>",""]), "utf8", newline="\n")
 
 queries = []
@@ -108,7 +104,7 @@ for key, label in [("repeat", "Repeated query"), ("fresh", "New client")]:
     if key == "repeat":
         values["Windows"] = median(search["WinRust"]["windows"] + search["ElevenRust"]["windows"])/1e6
     queries.append((label, "ms", values))
-highlights("search-wins", "Filename search", queries)
+highlights("search-v0825", "Filename search", queries)
 
 apps = []
 for label, series in data.items():
@@ -119,8 +115,4 @@ for label, series in data.items():
         elif (index == 0 and label in ("Calculator", "Notepad")) or (index == 1 and label == "Photo Viewer"):
             values["Windows"] = median(native[label]) / (1048576 if index else 1)
         apps.append((label + (" · Private RAM" if index else " · Launch"), unit, values))
-highlights("app-wins", "App launch and private RAM", apps)
-highlights("shell-wins", "Time to repaint one frame", [
-    (label, "ms", {n:median(v[index])/1e6 for n,v in shell.items()})
-    for label,index in [("Taskbar",1), ("Start menu",2)]
-])
+highlights("apps-v0825", "App launch and private RAM", apps)
