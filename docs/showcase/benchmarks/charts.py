@@ -70,27 +70,35 @@ def highlights(file, title, cases):
         svg.append(f'<text x="{x}" y="{y}" font-size="{size}" fill="{color}" font-weight="{weight}" text-anchor="{anchor}">{escape(value)}</text>')
 
     text(28, 36, title.upper(), 17, "#bad1d9", 600)
-    text(832, 36, "Savings vs WinRust", 17, "#bad1d9", 400, "end")
+    has_windows = any("Windows" in v for _, _, _, v in selected)
+    winrust_x = 605 if has_windows else 832
+    text(winrust_x, 36, "vs WinRust", 18, colors["WinRust"], 600, "end")
+    if has_windows:
+        text(832, 36, "vs Windows", 18, colors["Windows"], 600, "end")
     y = 56
     for savings, label, unit, values in selected:
         svg.append(f'<path d="M28 {y}H832" stroke="#34545e"/>')
         text(28, y+34, label, 24, weight=600)
         suffix = "RAM" if unit == "MiB" else "time"
         digits = 2 if file == "search-wins" else 1
-        text(832, y+34, f"{savings:.{digits}f}% less {suffix}", 22, colors["ElevenRust"], 600, "end")
+        text(winrust_x, y+34, f"{savings:.{digits}f}% less {suffix}", 21, colors["ElevenRust"], 600, "end")
+        if "Windows" in values:
+            difference = 100 * (1 - values["ElevenRust"] / values["Windows"])
+            mark = "*" if label.startswith("File Explorer") else ""
+            direction = "less" if difference >= 0 else "more"
+            text(832, y+34, f"{abs(difference):.{digits}f}% {direction} {suffix}{mark}", 21, colors["ElevenRust"], 600, "end")
         for j, system in enumerate(n for n in systems if n in values):
             cy = y + 65 + 33*j
             color = colors[system]
             text(28, cy+7, system, 19, color, 600)
-            if system == "Windows" and label.startswith("File Explorer"):
-                text(832, cy+7, f"{folder_ms} ms · external test", 18, color, 500, "end")
-                svg.append(f'<path d="M177 {cy}H630" stroke="#46616c" stroke-width="2" stroke-dasharray="4 7"/>')
-                continue
             value = values[system]
-            width = 453 * value / max(v for v in values.values() if v is not None)
+            width = 453 * value / max(values.values())
             svg.append(f'<rect x="177" y="{cy-6}" width="453" height="12" rx="6" fill="#203e48"/>')
             svg.append(f'<rect x="177" y="{cy-6}" width="{width:.3f}" height="12" rx="6" fill="{color}"/>')
-            text(832, cy+7, f"{value:.{4 if file == 'search-wins' else 2}f} {unit}", 19, color, 600, "end")
+            precision = 4 if file == "search-wins" else 2
+            if system == "Windows" and label.startswith("File Explorer"):
+                precision = 0
+            text(832, cy+7, f"{value:.{precision}f} {unit}", 19, color, 600, "end")
         y += 166 if "Windows" in values else 133
     (folder / (file+".svg")).write_text("\n".join(svg+["</svg>",""]), "utf8", newline="\n")
 
@@ -107,7 +115,7 @@ for label, series in data.items():
     for index, unit in enumerate(("ms", "MiB")):
         values = {n: median(x[index] for x in v)/(1048576 if index else 1) for n, v in series.items() if n in systems}
         if label == "File Explorer" and index == 0:
-            values["Windows"] = None  # Outside the common bar scale.
+            values["Windows"] = folder_ms
         elif (index == 0 and label in ("Calculator", "Notepad")) or (index == 1 and label == "Photo Viewer"):
             values["Windows"] = median(native[label]) / (1048576 if index else 1)
         apps.append((label + (" · Private RAM" if index else " · Launch"), unit, values))

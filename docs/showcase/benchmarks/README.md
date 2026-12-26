@@ -21,7 +21,7 @@ The project homepage selects median savings of at least 5% against WinRust befor
 
 ## Windows apps
 
-[Windows samples](windows.json) came from the original Microsoft packages on Windows 11 build 26300 with ElevenRust installed. Each series excludes one warmup and contains seven observations. These are reference measurements from an interactive desktop. The Rust process runs used a separate non-interactive desktop. Activation, scheduling and window hosting differ, so the savings percentages use only WinRust as the baseline.
+[Windows samples](windows.json) came from the original Microsoft packages on Windows 11 build 26300 with ElevenRust installed. Each series excludes one warmup and contains seven observations. These are reference measurements from an interactive desktop. The Rust process runs used a separate non-interactive desktop. The homepage shows the percentage reduction against each baseline separately, calculated as 100 × (1 − ElevenRust median / baseline median). Activation, scheduling and window hosting differ across desktops.
 
 | Application | Version | Measurement | Median |
 | --- | --- | --- | ---: |
@@ -33,7 +33,7 @@ Calculator and Notepad samples are milliseconds. Both used IApplicationActivatio
 
 Photos samples are bytes of unique resident memory one second after the viewer responded. The ms-photos viewer protocol opened the same 3840 × 2160 PNG. The test verified the filename in the title and measured only the window process. Photos can retain background processes across activations.
 
-The [upstream Explorer measurement](https://github.com/HuhDept/WinRust/blob/6f872c92133b77398afc2f735e8564154928c98b/README.md#benchmark) is a five-run median on Windows 11 IoT Enterprise build 26300. It uses different hardware and an independently defined folder-opening test. No Windows-to-preview speedup is calculated from it.
+The [upstream Explorer measurement](https://github.com/HuhDept/WinRust/blob/6f872c92133b77398afc2f735e8564154928c98b/README.md#benchmark) is a five-run median on Windows 11 IoT Enterprise build 26300. It uses different hardware and an independently defined folder-opening test. The starred percentage compares the published median with the preview median. It does not isolate the effect of switching shells on identical hardware.
 
 ## Repeat the process test
 

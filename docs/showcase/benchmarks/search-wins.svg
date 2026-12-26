@@ -2,10 +2,12 @@
 <title>Filename search · Selected results · Lower is better</title>
 <rect width="860" height="359" rx="18" fill="#10252c"/>
 <text x="28" y="36" font-size="17" fill="#bad1d9" font-weight="600" text-anchor="start">FILENAME SEARCH</text>
-<text x="832" y="36" font-size="17" fill="#bad1d9" font-weight="400" text-anchor="end">Savings vs WinRust</text>
+<text x="605" y="36" font-size="18" fill="#b6a6ff" font-weight="600" text-anchor="end">vs WinRust</text>
+<text x="832" y="36" font-size="18" fill="#76bdff" font-weight="600" text-anchor="end">vs Windows</text>
 <path d="M28 56H832" stroke="#34545e"/>
 <text x="28" y="90" font-size="24" fill="#f1fbff" font-weight="600" text-anchor="start">Repeated query</text>
-<text x="832" y="90" font-size="22" fill="#60e2ce" font-weight="600" text-anchor="end">98.27% less time</text>
+<text x="605" y="90" font-size="21" fill="#60e2ce" font-weight="600" text-anchor="end">98.27% less time</text>
+<text x="832" y="90" font-size="21" fill="#60e2ce" font-weight="600" text-anchor="end">99.65% less time</text>
 <text x="28" y="128" font-size="19" fill="#b6a6ff" font-weight="600" text-anchor="start">WinRust</text>
 <rect x="177" y="115" width="453" height="12" rx="6" fill="#203e48"/>
 <rect x="177" y="115" width="92.086" height="12" rx="6" fill="#b6a6ff"/>
@@ -20,7 +22,7 @@
 <text x="832" y="194" font-size="19" fill="#76bdff" font-weight="600" text-anchor="end">3.3343 ms</text>
 <path d="M28 222H832" stroke="#34545e"/>
 <text x="28" y="256" font-size="24" fill="#f1fbff" font-weight="600" text-anchor="start">New client</text>
-<text x="832" y="256" font-size="22" fill="#60e2ce" font-weight="600" text-anchor="end">59.70% less time</text>
+<text x="605" y="256" font-size="21" fill="#60e2ce" font-weight="600" text-anchor="end">59.70% less time</text>
 <text x="28" y="294" font-size="19" fill="#b6a6ff" font-weight="600" text-anchor="start">WinRust</text>
 <rect x="177" y="281" width="453" height="12" rx="6" fill="#203e48"/>
 <rect x="177" y="281" width="453.000" height="12" rx="6" fill="#b6a6ff"/>

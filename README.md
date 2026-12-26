@@ -57,21 +57,21 @@ Choose components in the installer. The desktop replacement is experimental. Som
 
 ## Performance
 
-**Selected results with at least 5% less time or private RAM than WinRust 0.8.9.** Each chart ranks the largest savings first, using medians from the same Windows 11 PC. Shorter bars are better. Each comparison has its own scale.
+**Selected results with at least 5% less time or private RAM than WinRust 0.8.9.** Charts rank savings against WinRust. The two columns show how much less time or memory ElevenRust used relative to each available baseline. Shorter bars are better. Each comparison has its own scale.
 
 ### Filename search
 
-![ElevenRust used 98.27% less time for a repeated query and 59.70% less with a new client.](docs/showcase/benchmarks/search-wins.svg)
+![Repeated search took 98.27% less time than WinRust and 99.65% less than Windows folder enumeration. A new client took 59.70% less time than WinRust.](docs/showcase/benchmarks/search-wins.svg)
 
 The query matched 64 PDFs among 8,192 files. Both Rust engines used warm indexes. ElevenRust 0.8.24 could reuse the previous result for the repeated query. The Windows bar measures Win32 directory enumeration. Indexed Windows Search was disabled.
 
 ### Apps
 
-![Compared with WinRust, File Explorer used 30.4% less launch time, Photo Viewer used 23.0% less RAM, and Calculator, Shortcuts and Notepad used 22.8%, 11.9% and 5.1% less launch time.](docs/showcase/benchmarks/app-wins.svg)
+![Explorer used 30.4% less launch time than WinRust and 70.8% less than the separate Windows reference. Photo Viewer used 23.0% less RAM than WinRust and 50.1% less than Windows Photos. Calculator and Notepad used 62.8% and 63.6% less launch time than their Windows counterparts.](docs/showcase/benchmarks/app-wins.svg)
 
 The [ElevenRust preview](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad) ran seven times per app after warmup. Launch timing ends when the window responds. All three photo viewers opened the same 4K image. We measured private RAM one second after the window responded.
 
-**Windows** figures for Calculator, Notepad and Photos come from a separate run of Microsoft apps on Windows 11 with ElevenRust installed. The [420 ms Explorer reference](https://github.com/HuhDept/WinRust/blob/6f872c92133b77398afc2f735e8564154928c98b/README.md#benchmark) comes from a different machine, so it sits outside the bar scale. [Windows samples and conditions](docs/showcase/benchmarks/README.md#windows-apps)
+\\* The Windows Explorer figure comes from a different machine. Windows app figures are reference comparisons. [Measurement details and sources](docs/showcase/benchmarks/README.md#windows-apps)
 
 ### Start and taskbar
 
