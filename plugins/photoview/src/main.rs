@@ -68,7 +68,7 @@ fn is_pic(p: &Path) -> bool {
 fn open(hwnd: HWND, path: &Path) {
     let Some(dir) = path.parent() else { return };
     let mut files: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| is_pic(p)).collect();
-    files.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    files.sort_by_cached_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
     let idx = files.iter().position(|p| p.as_os_str().eq_ignore_ascii_case(path.as_os_str())).unwrap_or_else(|| {
         files.insert(0, path.to_path_buf());
         0
@@ -206,19 +206,19 @@ fn nearest_sample(src: &[u8], sw: i32, rx: i32, ry: i32, rw: i32, rh: i32, dw: i
         out.clear();
         return;
     }
-    let total = dw as usize * dh as usize * 4;
+    let total = decode::stride(dw) * dh as usize;
     out.resize(total, 0);
-    let src_stride = sw as usize;
+    let src_stride = decode::stride(sw);
     let dst_w = dw as usize;
     for dy in 0..dh as usize {
         let sy = ry as usize + ((dy as u64 * rh as u64) / dh as u64) as usize;
-        let srow = sy * src_stride + rx as usize;
-        let drow = dy * dst_w;
+        let srow = sy * src_stride + rx as usize * 3;
+        let drow = dy * decode::stride(dw);
         for dx in 0..dst_w {
-            let sx = srow + ((dx as u64 * rw as u64) / dw as u64) as usize;
-            let s = sx * 4;
-            let d = (drow + dx) * 4;
-            out[d..d + 4].copy_from_slice(&src[s..s + 4]);
+            let sx = ((dx as u64 * rw as u64) / dw as u64) as usize;
+            let s = srow + sx * 3;
+            let d = drow + dx * 3;
+            out[d..d + 3].copy_from_slice(&src[s..s + 3]);
         }
     }
 }
@@ -271,7 +271,7 @@ fn wanted_scale(a: &App, cw: i32, ch: i32) -> Option<(cache::ScaleKey, BlitRect,
 unsafe fn blit_dib(mem: HDC, sw: i32, sh: i32, px: &[u8], dst_x: i32, dst_y: i32, dst_w: i32, dst_h: i32, src_x: i32, src_y_gdi: i32, src_w: i32, src_h: i32) {
     unsafe {
         let mut bi: BITMAPINFO = std::mem::zeroed();
-        bi.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: sw, biHeight: -sh, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..std::mem::zeroed() };
+        bi.bmiHeader = BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: sw, biHeight: -sh, biPlanes: 1, biBitCount: 24, biCompression: BI_RGB, ..std::mem::zeroed() };
         SetStretchBltMode(mem, COLORONCOLOR as _);
         SetBrushOrgEx(mem, 0, 0, null_mut());
         StretchDIBits(mem, dst_x, dst_y, dst_w, dst_h, src_x, src_y_gdi, src_w, src_h, px.as_ptr() as _, &bi, DIB_RGB_COLORS, SRCCOPY);
@@ -317,13 +317,13 @@ unsafe fn paint(hwnd: HWND) {
                     }
                     // Instant preview while WIC refines off the UI thread.
                     if r.src_w >= 32768 || r.src_h >= 32768 || r.dst_w >= 32768 || r.dst_h >= 32768 {
-                        nearest_sample(&i.bgra, i.w, r.src_x, r.src_y, r.src_w, r.src_h, r.dst_w, r.dst_h, &mut a.scratch);
+                        nearest_sample(&i.bgr, i.w, r.src_x, r.src_y, r.src_w, r.src_h, r.dst_w, r.dst_h, &mut a.scratch);
                         blit_dib(mem, r.dst_w, r.dst_h, &a.scratch, r.dst_x, r.dst_y, r.dst_w, r.dst_h, 0, 0, r.dst_w, r.dst_h);
                     } else if i.w > r.src_w * 2 {
-                        decode::crop_bgra(&i.bgra, i.w, r.src_x, r.src_y, r.src_w, r.src_h, &mut a.scratch);
+                        decode::crop_bgr(&i.bgr, i.w, r.src_x, r.src_y, r.src_w, r.src_h, &mut a.scratch);
                         blit_dib(mem, r.src_w, r.src_h, &a.scratch, r.dst_x, r.dst_y, r.dst_w, r.dst_h, 0, 0, r.src_w, r.src_h);
                     } else {
-                        blit_dib(mem, i.w, i.h, &i.bgra, r.dst_x, r.dst_y, r.dst_w, r.dst_h, r.src_x, r.gdi_src_y(i.h), r.src_w, r.src_h);
+                        blit_dib(mem, i.w, i.h, &i.bgr, r.dst_x, r.dst_y, r.dst_w, r.dst_h, r.src_x, r.gdi_src_y(i.h), r.src_w, r.src_h);
                     }
                     if a.pending_scale != Some(key) {
                         if a.immediate_hq {
@@ -336,10 +336,10 @@ unsafe fn paint(hwnd: HWND) {
                     }
                 } else if let Some(r) = clip_blit(cw, ch, i.w, i.h, x, y, z, z) {
                     if i.w > r.src_w * 2 {
-                        decode::crop_bgra(&i.bgra, i.w, r.src_x, r.src_y, r.src_w, r.src_h, &mut a.scratch);
+                        decode::crop_bgr(&i.bgr, i.w, r.src_x, r.src_y, r.src_w, r.src_h, &mut a.scratch);
                         blit_dib(mem, r.src_w, r.src_h, &a.scratch, r.dst_x, r.dst_y, r.dst_w, r.dst_h, 0, 0, r.src_w, r.src_h);
                     } else {
-                        blit_dib(mem, i.w, i.h, &i.bgra, r.dst_x, r.dst_y, r.dst_w, r.dst_h, r.src_x, r.gdi_src_y(i.h), r.src_w, r.src_h);
+                        blit_dib(mem, i.w, i.h, &i.bgr, r.dst_x, r.dst_y, r.dst_w, r.dst_h, r.src_x, r.gdi_src_y(i.h), r.src_w, r.src_h);
                     }
                 }
             } else {
@@ -781,19 +781,15 @@ mod tests {
         };
         let blit = |mem: HDC, cw: i32, ch: i32, sw: i32, sh: i32, px: &[u8], x: f64, y: f64, z: f64| unsafe {
             let r = clip_blit(cw, ch, sw, sh, x, y, z, z).expect("visible slice");
-            let mut bi: BITMAPINFO = std::mem::zeroed();
-            bi.bmiHeader = BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: sw,
-                biHeight: -sh,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..std::mem::zeroed()
-            };
-            SetStretchBltMode(mem, COLORONCOLOR as _);
-            SetBrushOrgEx(mem, 0, 0, null_mut());
-            StretchDIBits(mem, r.dst_x, r.dst_y, r.dst_w, r.dst_h, r.src_x, r.gdi_src_y(sh), r.src_w, r.src_h, px.as_ptr() as _, &bi, DIB_RGB_COLORS, SRCCOPY);
+            let pitch = decode::stride(sw);
+            let mut bgr = vec![0u8; pitch * sh as usize];
+            for (src, dst) in px.chunks_exact(sw as usize * 4).zip(bgr.chunks_exact_mut(pitch)) {
+                for (pixel, color) in src.chunks_exact(4).zip(dst.chunks_exact_mut(3)) {
+                    color.copy_from_slice(&pixel[..3]);
+                }
+            }
+            blit_dib(mem, sw, sh, &bgr, r.dst_x, r.dst_y, r.dst_w, r.dst_h, r.src_x, r.gdi_src_y(sh), r.src_w, r.src_h);
+            GdiFlush();
         };
 
         // 37535x16 solid green at 109.25% (COLORONCOLOR blanks this unclipped)
@@ -853,18 +849,18 @@ mod tests {
     fn nearest_sample_downsamples_wide_source_without_overflow() {
         let sw = 37535;
         let sh = 4;
-        let mut src = vec![0u8; sw as usize * sh as usize * 4];
+        let mut src = vec![0u8; decode::stride(sw) * sh as usize];
         for y in 0..sh as usize {
             for x in 0..sw as usize {
-                let c = if x < sw as usize / 2 { [0u8, 200, 0, 255] } else { [200u8, 0, 0, 255] };
-                let o = (y * sw as usize + x) * 4;
-                src[o..o + 4].copy_from_slice(&c);
+                let c = if x < sw as usize / 2 { [0u8, 200, 0] } else { [200u8, 0, 0] };
+                let o = y * decode::stride(sw) + x * 3;
+                src[o..o + 3].copy_from_slice(&c);
             }
         }
         let mut out = Vec::new();
         nearest_sample(&src, sw, 0, 0, sw, sh, 1280, 27, &mut out);
-        assert_eq!(out.len(), 1280 * 27 * 4);
-        assert_eq!(&out[..4], &[0, 200, 0, 255]);
-        assert_eq!(&out[(1279 * 4)..(1280 * 4)], &[200, 0, 0, 255]);
+        assert_eq!(out.len(), 1280 * 27 * 3);
+        assert_eq!(&out[..3], &[0, 200, 0]);
+        assert_eq!(&out[(1279 * 3)..(1280 * 3)], &[200, 0, 0]);
     }
 }

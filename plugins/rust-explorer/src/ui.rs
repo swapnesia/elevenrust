@@ -2967,6 +2967,45 @@ pub fn drive_text(root: &str, column: i32) -> String {
     }))
 }
 
+const WM_PORTABLE_READY: u32 = WM_APP + 76;
+thread_local! {
+    static DEVICE_SCAN: Cell<DeviceScan> = const { Cell::new(DeviceScan::Idle) };
+    static HAS_PORTABLE: Cell<bool> = const { Cell::new(false) };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeviceScan { Idle, Running, Pending }
+
+impl DeviceScan {
+    fn request(self) -> Self {
+        if self == Self::Idle { Self::Running } else { Self::Pending }
+    }
+}
+
+fn scan_devices(h: HWND) {
+    let state = DEVICE_SCAN.get();
+    DEVICE_SCAN.set(state.request());
+    if state != DeviceScan::Idle { return; }
+    let target = h as isize;
+    let worker = std::thread::Builder::new().spawn(move || {
+        let found = crate::sh::probe_portable_devices();
+        unsafe { PostMessageW(target as HWND, WM_PORTABLE_READY, found as usize, 0); }
+    });
+    if worker.is_err() { DEVICE_SCAN.set(DeviceScan::Idle); }
+}
+
+#[test]
+fn repeated_device_refreshes_coalesce_until_the_worker_finishes() {
+    let running = DeviceScan::Idle.request();
+    assert_eq!(running, DeviceScan::Running);
+    assert_eq!(running.request(), DeviceScan::Pending);
+    assert_eq!(running.request().request(), DeviceScan::Pending);
+}
+
+fn append_portable(v: &mut Vec<NavItem>) {
+    v.push(NavItem { title: crate::sh::PORTABLE.into(), path: PathBuf::from(crate::sh::PORTABLE), glyph: "\u{E8EA}", cap: None }); // cell phone glyph
+}
+
 pub fn nav_init(h: HWND) {
     NAVWND.set(h as isize);
     NAVPINHOT.set(false);
@@ -2990,9 +3029,9 @@ pub fn nav_init(h: HWND) {
     for d in wsl_distros() {
         v.push(NavItem { path: PathBuf::from(format!(r"\\wsl.localhost\{d}\")), title: d, glyph: "\u{E756}", cap: None });
     }
-    if !crate::sh::portable_devices().is_empty() {
-        v.push(NavItem { title: crate::sh::PORTABLE.into(), path: PathBuf::from(crate::sh::PORTABLE), glyph: "\u{E8EA}", cap: None }); // cell phone glyph
-    }
+    // The shell may wake device providers. Never wait for them before showing a folder.
+    if HAS_PORTABLE.get() { append_portable(&mut v); }
+    scan_devices(h);
     NAV.with_borrow_mut(|n| *n = v);
     PIN_COUNT.set(pin_count);
 }
@@ -3246,6 +3285,20 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
     let x = (lp & 0xFFFF) as i16 as i32;
     let y = ((lp >> 16) & 0xFFFF) as i16 as i32;
     match m {
+        WM_PORTABLE_READY => {
+            let previous = DEVICE_SCAN.replace(DeviceScan::Idle);
+            if previous == DeviceScan::Pending { scan_devices(h); return 0; }
+            let found = wp != 0;
+            if previous == DeviceScan::Running && HAS_PORTABLE.replace(found) != found {
+                NAV.with_borrow_mut(|items| {
+                    if found { append_portable(items); }
+                    else if items.last().is_some_and(|row| row.path == Path::new(crate::sh::PORTABLE)) { items.pop(); }
+                });
+                NAVHOT.set(-1);
+                nav_dirty();
+            }
+            return 0;
+        }
         WM_PAINT => paint_nav(h),
         WM_ERASEBKGND => return 1,
         WM_DESTROY => stop_nav_anim(h),

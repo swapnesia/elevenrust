@@ -42,7 +42,9 @@ fn rooted_disk(path: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    Some(Path::new(prefix.as_os_str()).join(r"\"))
+    let mut root = prefix.as_os_str().to_owned();
+    root.push(r"\");
+    Some(root.into())
 }
 
 fn present_attributes(attributes: u32) -> bool {

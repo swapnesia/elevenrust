@@ -1222,8 +1222,7 @@ pub fn list_dir(archive: &Path, inner: &str) -> Result<Vec<Item>, String> {
 /// `C:\a\b.zip\x\y` -> (`C:\a\b.zip`, "x/y"): a path that goes into a .zip FILE (so it is no real folder path). The
 /// archive itself gives ("", ...).
 pub fn split_zip(p: &Path) -> Option<(PathBuf, String)> {
-    let anc: Vec<&Path> = p.ancestors().collect();
-    let a = anc.iter().rev().find(|a| a.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && a.is_file())?;
+    let a = p.ancestors().filter(|a| a.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && a.is_file()).last()?;
     let inner = p.strip_prefix(a).ok()?.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
     Some((a.to_path_buf(), inner))
 }

@@ -1,4 +1,4 @@
-// Decodes any picture Windows has a codec for into top-down opaque BGRA, rotated by its EXIF orientation,
+// Decodes any picture Windows has a codec for into top-down opaque BGR, rotated by its EXIF orientation,
 // transparent pixels composited over `bg` (BGR).
 use windows::{
     Win32::{Foundation::GENERIC_READ, Graphics::Imaging::*, System::Com::*},
@@ -8,7 +8,7 @@ use windows::{
 pub struct Img {
     pub w: i32,
     pub h: i32,
-    pub bgra: Vec<u8>,
+    pub bgr: Vec<u8>,
 }
 
 const MAX_PIXELS: u64 = 250_000_000; // 1 GB of pixels, past any camera; also keeps w * 4 and i32 sizes from overflowing
@@ -58,35 +58,51 @@ pub fn decode(path: &str, bg: [u8; 3]) -> Result<Img> {
         }
         let (mut w, mut h) = (0u32, 0u32);
         src.GetSize(&mut w, &mut h)?;
-        if w as u64 * h as u64 > MAX_PIXELS {
+        if w == 0 || h == 0 || w as u64 * h as u64 > MAX_PIXELS {
             // the release build aborts on a failed allocation: refuse instead
             return Err(Error::from_hresult(windows::Win32::Foundation::E_OUTOFMEMORY));
         }
-        let mut bgra = vec![0u8; w as usize * h as usize * 4];
-        src.CopyPixels(std::ptr::null(), w * 4, &mut bgra)?;
-        for p in bgra.as_chunks_mut::<4>().0 {
-            if p[3] == 255 { continue; } // Opaque pixels already contain the final colour.
-            let inv = 255 - p[3] as u32; // premultiplied: result = colour + bg * (1 - alpha)
-            for c in 0..3 {
-                p[c] = (p[c] as u32 + bg[c] as u32 * inv / 255).min(255) as u8;
+        let pitch = stride(w as i32);
+        let mut bgr = vec![0; pitch * h as usize];
+        // Keep just a strip of premultiplied pixels while flattening transparency.
+        let lines = h.min((262144 / w.max(1)).max(1));
+        let mut strip = vec![0; lines as usize * w as usize * 4];
+        for y in (0..h).step_by(lines.max(1) as usize) {
+            let rows = lines.min(h - y);
+            let rect = WICRect { X: 0, Y: y as i32, Width: w as i32, Height: rows as i32 };
+            src.CopyPixels(&rect, w * 4, &mut strip)?;
+            for (input, output) in strip.chunks_exact(w as usize * 4)
+                .zip(bgr[y as usize * pitch..].chunks_exact_mut(pitch)).take(rows as usize) {
+                for (pixel, dst) in input.chunks_exact(4).zip(output.chunks_exact_mut(3)) {
+                    if pixel[3] == 255 {
+                        dst.copy_from_slice(&pixel[..3]);
+                    } else {
+                        let inv = 255 - pixel[3] as u32;
+                        for c in 0..3 {
+                            dst[c] = (pixel[c] as u32 + bg[c] as u32 * inv / 255).min(255) as u8;
+                        }
+                    }
+                }
             }
-            p[3] = 255;
         }
-        Ok(Img { w: w as i32, h: h as i32, bgra })
+        Ok(Img { w: w as i32, h: h as i32, bgr })
     }
 }
 
-/// Copies a top-down `rw` x `rh` BGRA rectangle starting at `(rx, ry)` from a `sw`-wide image into `out`.
-pub fn crop_bgra(src: &[u8], sw: i32, rx: i32, ry: i32, rw: i32, rh: i32, out: &mut Vec<u8>) {
-    let row_bytes = rw as usize * 4;
+/// 24-bit GDI scan lines start on a DWORD boundary.
+pub fn stride(width: i32) -> usize { (width as usize * 3).next_multiple_of(4) }
+
+/// Copies a top-down `rw` x `rh` BGR rectangle starting at `(rx, ry)` from a `sw`-wide image into `out`.
+pub fn crop_bgr(src: &[u8], sw: i32, rx: i32, ry: i32, rw: i32, rh: i32, out: &mut Vec<u8>) {
+    let row_bytes = stride(rw);
     let total = row_bytes * rh as usize;
     out.resize(total, 0);
-    let src_stride = sw as usize * 4;
-    let x_off = rx as usize * 4;
+    let src_stride = stride(sw);
+    let x_off = rx as usize * 3;
     for y in 0..rh as usize {
         let s = (ry as usize + y) * src_stride + x_off;
         let d = y * row_bytes;
-        out[d..d + row_bytes].copy_from_slice(&src[s..s + row_bytes]);
+        out[d..d + rw as usize * 3].copy_from_slice(&src[s..s + rw as usize * 3]);
     }
 }
 
@@ -98,20 +114,21 @@ pub fn scaled_rect(img: &Img, rx: i32, ry: i32, rw: i32, rh: i32, dw: i32, dh: i
     }
     let mut crop = Vec::new();
     let src_px = if rx == 0 && ry == 0 && rw == img.w && rh == img.h {
-        img.bgra.as_slice()
+        img.bgr.as_slice()
     } else {
-        crop_bgra(&img.bgra, img.w, rx, ry, rw, rh, &mut crop);
+        crop_bgr(&img.bgr, img.w, rx, ry, rw, rh, &mut crop);
         crop.as_slice()
     };
     unsafe {
         let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
-        let bmp = f.CreateBitmapFromMemory(rw as u32, rh as u32, &GUID_WICPixelFormat32bppBGRA, rw as u32 * 4, src_px).ok()?;
+        let bmp = f.CreateBitmapFromMemory(rw as u32, rh as u32, &GUID_WICPixelFormat24bppBGR, stride(rw) as u32, src_px).ok()?;
         let sc = f.CreateBitmapScaler().ok()?;
         if sc.Initialize(&bmp, dw as u32, dh as u32, WICBitmapInterpolationModeHighQualityCubic).is_err() {
             sc.Initialize(&bmp, dw as u32, dh as u32, WICBitmapInterpolationModeFant).ok()?;
         }
-        let mut out = vec![0u8; dw as usize * dh as usize * 4];
-        sc.CopyPixels(std::ptr::null(), dw as u32 * 4, &mut out).ok()?;
+        let sc = WICConvertBitmapSource(&GUID_WICPixelFormat24bppBGR, &sc).ok()?;
+        let mut out = vec![0u8; stride(dw) * dh as usize];
+        sc.CopyPixels(std::ptr::null(), stride(dw) as u32, &mut out).ok()?;
         Some(out)
     }
 }
@@ -126,16 +143,16 @@ pub fn scaled(img: &Img, w: i32, h: i32) -> Option<Vec<u8>> {
 /// `img` turned a quarter clockwise (`cw`) or counter-clockwise: for a photo the camera saved the wrong way up.
 pub fn turned(img: &Img, cw: bool) -> Img {
     let (w, h) = (img.w as usize, img.h as usize);
-    let mut out = vec![0u8; img.bgra.len()];
+    let mut out = vec![0u8; stride(img.h) * w];
     for y in 0..h {
         for x in 0..w {
             // the new picture is h wide and w tall
             let (nx, ny) = if cw { (h - 1 - y, x) } else { (y, w - 1 - x) };
-            let (s, d) = ((y * w + x) * 4, (ny * h + nx) * 4);
-            out[d..d + 4].copy_from_slice(&img.bgra[s..s + 4]);
+            let (s, d) = (y * stride(img.w) + x * 3, ny * stride(img.h) + nx * 3);
+            out[d..d + 3].copy_from_slice(&img.bgr[s..s + 3]);
         }
     }
-    Img { w: img.h, h: img.w, bgra: out }
+    Img { w: img.h, h: img.w, bgr: out }
 }
 
 #[cfg(test)]
@@ -182,49 +199,60 @@ mod tests {
         let img = decode(p.to_str().unwrap(), [10, 20, 30]).unwrap();
         let _ = std::fs::remove_file(p);
         assert_eq!((img.w, img.h), (2, 1));
-        assert_eq!(img.bgra[..4], [0, 0, 255, 255]); // BGRA of opaque red
-        assert_eq!(img.bgra[4..8], [10, 20, 30, 255]); // the background, as given (BGR)
+        assert_eq!(img.bgr[..3], [0, 0, 255]); // BGR of opaque red
+        assert_eq!(img.bgr[3..6], [10, 20, 30]); // the background, as given (BGR)
     }
 
     #[test]
     fn shrinking_keeps_the_colour_and_the_size() {
         let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
-        let img = Img { w: 64, h: 48, bgra: [40u8, 120, 200, 255].repeat(64 * 48) };
+        let img = Img { w: 64, h: 48, bgr: [40u8, 120, 200].repeat(64 * 48) };
         let out = scaled(&img, 16, 12).expect("WIC scaler");
-        assert_eq!(out.len(), 16 * 12 * 4);
-        assert!(out.as_chunks::<4>().0.iter().all(|p| p.iter().zip([40u8, 120, 200, 255]).all(|(&a, b)| a.abs_diff(b) <= 1)), "a flat colour stays flat");
+        assert_eq!(out.len(), 16 * 12 * 3);
+        assert!(out.as_chunks::<3>().0.iter().all(|p| p.iter().zip([40u8, 120, 200]).all(|(&a, b)| a.abs_diff(b) <= 1)), "a flat colour stays flat");
     }
 
     #[test]
     fn scaling_a_cropped_region_keeps_its_colour_and_size() {
         let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
         let (w, h) = (64, 32);
-        let mut bgra = vec![0u8; w * h * 4];
+        let mut bgr = vec![0u8; w * h * 3];
         for y in 0..h {
             for x in 0..w {
-                let c = if x < 32 { [0u8, 0, 255, 255] } else { [255u8, 0, 0, 255] };
-                let o = (y * w + x) * 4;
-                bgra[o..o + 4].copy_from_slice(&c);
+                let c = if x < 32 { [0u8, 0, 255] } else { [255u8, 0, 0] };
+                let o = (y * w + x) * 3;
+                bgr[o..o + 3].copy_from_slice(&c);
             }
         }
-        let img = Img { w: w as i32, h: h as i32, bgra };
+        let img = Img { w: w as i32, h: h as i32, bgr };
         let right = scaled_rect(&img, 32, 0, 32, 32, 16, 16).expect("WIC crop scaler");
-        assert_eq!(right.len(), 16 * 16 * 4);
-        assert!(right.as_chunks::<4>().0.iter().all(|p| p.iter().zip([255u8, 0, 0, 255]).all(|(&a, b)| a.abs_diff(b) <= 1)), "cropped right half stays blue");
+        assert_eq!(right.len(), 16 * 16 * 3);
+        assert!(right.as_chunks::<3>().0.iter().all(|p| p.iter().zip([255u8, 0, 0]).all(|(&a, b)| a.abs_diff(b) <= 1)), "cropped right half stays blue");
         assert_eq!(scaled_rect(&img, 40, 0, 32, 32, 16, 16), None);
     }
 
     #[test]
+    fn padded_rows_keep_pixels_when_cropped_rotated_and_scaled() {
+        com_init();
+        let img = Img { w: 3, h: 2, bgr: vec![1,2,3,4,5,6,7,8,9,0,0,0,10,11,12,13,14,15,16,17,18,0,0,0] };
+        let mut crop = Vec::new();
+        crop_bgr(&img.bgr, 3, 1, 0, 2, 2, &mut crop);
+        assert_eq!(crop, [4,5,6,7,8,9,0,0,13,14,15,16,17,18,0,0]);
+        assert_eq!(turned(&turned(&img, true), false).bgr, img.bgr);
+        assert_eq!(scaled(&img, 1, 2).unwrap().len(), 8);
+    }
+
+    #[test]
     fn a_quarter_turn_moves_the_corners() {
-        let px = |v: u8| [v, v, v, 255];
-        let img = Img { w: 2, h: 1, bgra: [px(1), px(2)].concat() }; // one row: 1 2
+        let px = |v: u8| [v, v, v, 0];
+        let img = Img { w: 2, h: 1, bgr: vec![1,1,1,2,2,2,0,0] }; // one row: 1 2
         let cw = turned(&img, true);
         assert_eq!((cw.w, cw.h), (1, 2));
-        assert_eq!(cw.bgra, [px(1), px(2)].concat()); // turned right, the row stands up: 1 on top
+        assert_eq!(cw.bgr, [px(1), px(2)].concat()); // turned right, the row stands up: 1 on top
         let ccw = turned(&img, false);
-        assert_eq!(ccw.bgra, [px(2), px(1)].concat()); // turned left: 2 on top
+        assert_eq!(ccw.bgr, [px(2), px(1)].concat()); // turned left: 2 on top
         let back = turned(&cw, false);
         assert_eq!((back.w, back.h), (2, 1));
-        assert_eq!(back.bgra, img.bgra);
+        assert_eq!(back.bgr, img.bgr);
     }
 }

@@ -151,6 +151,18 @@ unsafe fn children(parent: &IShellItem) -> Option<Vec<IShellItem>> { unsafe {
     Some(out)
 } }
 
+/// Worker only. Release thread-local shell items before leaving this COM apartment.
+/// Opening the portable root obtains fresh items on the UI thread.
+pub fn probe_portable_devices() -> bool {
+    unsafe {
+        if OleInitialize(None).is_err() { return false; }
+        let found = !portable_devices().is_empty();
+        ITEMS.with_borrow_mut(|items| items.clear());
+        OleUninitialize();
+        found
+    }
+}
+
 /// The devices under This PC that are not drives (no file-system path): phones, cameras, media players.
 pub fn portable_devices() -> Vec<String> {
     unsafe {

@@ -528,11 +528,15 @@ unsafe fn rail_rest(dc: HDC, cr: RECT, l: &Layout, rail: crate::rail_material::M
 }
 
 /// The bar's background for this size, side and style, redrawn only when one of them changes.
-pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT) -> HDC {
+pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT, slots: Option<&Layout>) -> HDC {
     let h = cr.bottom;
     let p = pal();
     let rail = native_rail();
-    let key = key_of((rail.map(|m| (m.paper, m.edge)), cr.right, h, vert(), at_top(), i18n::style::side() == i18n::style::Side::Left, style().light(), format!("{:?}", style()), [p.bg, p.text, p.line, p.accent], display_scale().to_bits()));
+    // The idle faces belong to the cached background, before the alpha snapshot.
+    // Slot positions can change without a resize, e.g. after pinning or moving an app.
+    let faces = rail.map(|m| (m.paper, m.edge, m.tile, m.group, slots, lead_keys(),
+        opt(Opt::NoGear), opt(Opt::StartFirst), i18n::style::start_left(), lang_slot(), power_keys().len()));
+    let key = key_of((faces, cr.right, h, vert(), at_top(), i18n::style::side() == i18n::style::Side::Left, style().light(), std::mem::discriminant(&style()), [p.bg, p.text, p.line, p.accent], display_scale().to_bits()));
     let (mut dc, mut bmp, k) = BG.get();
     if k == key && !dc.is_null() {
         return dc;
@@ -552,6 +556,7 @@ pub(super) unsafe fn bg_layer(wdc: HDC, cr: RECT) -> HDC {
     }
     if let Some(m) = rail {
         rail_base(dc, cr, m, vert(), at_top(), i18n::style::side() == i18n::style::Side::Left);
+        if let Some(l) = slots { rail_rest(dc, cr, l, m); }
         return dc;
     }
     // frosted-glass look: a hairline on top, a faint light catch under it, then the panel colour fading in
@@ -746,8 +751,7 @@ pub(super) unsafe fn paint(hwnd: HWND) {
         Vec::new()
     } else {
         // the background (gradient, facets, hairlines) is the same every frame: drawn once per size / style, then copied
-        BitBlt(dc, 0, 0, cr.right, h, bg_layer(wdc, cr), 0, 0, SRCCOPY);
-        if let (Some(m), Some(l)) = (rail, &rail_layout) { rail_rest(dc, cr, l, m); }
+        BitBlt(dc, 0, 0, cr.right, h, bg_layer(wdc, cr, rail_layout.as_ref()), 0, 0, SRCCOPY);
         background(bits, cr.right, h)
     };
     let _pm = winrust_common::dwrite::premultiplied_scope(!style().glass() && alpha < 255);
@@ -1069,6 +1073,17 @@ mod tests {
     use std::cell::Cell;
     use std::ptr::null_mut;
     use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetCurrentObject, GetDC, OBJ_BITMAP, ReleaseDC, SelectObject};
+
+    #[test]
+    fn rail_cache_tracks_app_positions_and_overflow_at_fixed_width() {
+        let mut l = crate::layout(1920);
+        let original = super::key_of(&l);
+        l.start_x += 1;
+        assert_ne!(original, super::key_of(&l));
+        l.start_x -= 1;
+        l.more = Some((17, 20));
+        assert_ne!(original, super::key_of(&l));
+    }
 
     #[test]
     fn elevenrust_mark_stays_in_the_button_and_keeps_distinct_columns() {

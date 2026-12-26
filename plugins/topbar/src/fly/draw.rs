@@ -138,8 +138,11 @@ pub(super) unsafe fn paint(hw: HWND, k: Kind) {
     let (face, gface) = (wide(ui_face()), wide(winrust_common::style::icon_face()));
     // the island's month alone is drawn larger, its text too (mz() leaves every other panel as it is)
     let font = |f: &[u16], px: i32, wt: i32| fly_font(f, if k == Kind::Cal { mz(px) } else { px }, wt);
-    let (f_txt, f_small, f_glyph, f_title, f_big) = (font(&face, 13, 400), font(&face, 12, 400), font(&gface, 16, 400), font(&face, 15, 600), font(&face, 34, 600));
-    let (f_semi, f_head, f_gs, f_label, f_tiny) = (font(&face, 13, 600), font(&face, 18, 700), font(&gface, 11, 400), font(&face, 12, 600), font(&face, 11, 400));
+    let (f_txt, f_small, f_glyph, f_title) = (font(&face, 13, 400), font(&face, 12, 400), font(&gface, 16, 400), font(&face, 15, 600));
+    let (f_semi, f_head, f_gs, f_label, f_tiny) = (font(&face, 13, 600), if matches!(k, Kind::Quick | Kind::Notifications) { font(&face, 18, 700) } else { null_mut() },
+        if k == Kind::Start && !crate::mac() { null_mut() } else { font(&gface, 11, 400) },
+        if k == Kind::Start && !crate::mac() { font(&face, 12, 600) } else { null_mut() },
+        if k == Kind::Quick && !crate::mac() { font(&face, 11, 400) } else { null_mut() });
     let of = SelectObject(dc, f_txt);
     let (w, h) = size(k);
     // hover highlight that fades; the key is the element's position (flyout keys start at 1_000_000)
@@ -165,8 +168,8 @@ pub(super) unsafe fn paint(hw: HWND, k: Kind) {
         BitBlt(wdc, 0, 0, cr.right, cr.bottom, dc, 0, 0, SRCCOPY);
     }
     SelectObject(dc, of);
-    for f in [f_txt, f_small, f_glyph, f_title, f_big, f_semi, f_head, f_gs, f_label, f_tiny] {
-        DeleteObject(f);
+    for f in [f_txt, f_small, f_glyph, f_title, f_semi, f_head, f_gs, f_label, f_tiny] {
+        if !f.is_null() { DeleteObject(f); }
     }
     SelectObject(dc, old);
     DeleteObject(bmp);

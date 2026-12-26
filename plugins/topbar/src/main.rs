@@ -491,6 +491,7 @@ const META_TTL: u64 = 4000;
 
 // ---------- Restart and Shut down on the bar (#173): one pill between the system group and the clock ----------
 
+#[derive(Hash)]
 struct Layout {
     gear_x: i32,  // Style/Bar settings gear: far left normally, or right of Start when start_left is on
     start_x: i32, // Start (Windows) button: far left corner when start_left is on, or in the main group
