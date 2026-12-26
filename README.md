@@ -57,46 +57,29 @@ Choose components in the installer. The desktop replacement is experimental. Som
 
 ## Performance
 
-### App launch and RAM
-
-**Preview** refers to [source build 137349f](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad). We ran the preview, 0.8.24 and WinRust 0.8.9 on the same Windows 11 PC, rotating the launch order. Each result is the median of seven runs after warmup.
-
-![App launch times in milliseconds. File Explorer took 122.70 ms in the preview, 176.36 ms in WinRust and 171.38 ms in ElevenRust 0.8.24.](docs/showcase/benchmarks/launch.svg)
-
-**File Explorer** responds in 122.70 ms in this test, taking 30.4% less time than WinRust. The window can respond while a folder is still loading or a photo is decoding. Each row has its own scale. Small differences can reverse on another run.
-
-![Private RAM by process. Photo Viewer used 30.04 MiB in the preview, 38.99 MiB in WinRust and 38.62 MiB in 0.8.24.](docs/showcase/benchmarks/memory.svg)
-
-**Photo Viewer** uses 23.0% less private RAM than WinRust with the same 4K image. Its window took 34.87 ms to respond versus 28.62 ms in WinRust. The preview keeps three color bytes per pixel after compositing transparency. **Notepad** went from 14.78 to 5.18 MiB compared with 0.8.24. RAM is measured one second after the window responds and excludes shared pages, GPU memory and background services.
-
-### Taskbar and Start
-
-![Median full repaint time for a 1920 × 48 taskbar and Start with five apps, in milliseconds.](docs/showcase/benchmarks/shell.svg)
-
-These are **repaint times** for windows that are already open. Both surfaces share a process. The fixture draws the taskbar without live apps or tray icons and draws Start with five preloaded apps.
-
-The separate Start opening test took 2,015.62 ms in the preview and 2,021.37 ms in WinRust. Both consistently waited about two seconds on the non-interactive desktop. This test cannot establish how quickly Start appears after a real key press.
-
-### Windows comparison
-
-The **Open file** dialog was available in all three implementations. The installed shell redirects other stock applications, so their native Windows timings remain unmeasured.
-
-| Open file · 64 files | Windows 11 common dialog | WinRust | Preview | Preview vs Windows |
-| --- | ---: | ---: | ---: | ---: |
-| Time to respond | 400.06 ms | 45.62 ms | 43.44 ms | 89.1% less time |
-| Private RAM including host | 10.21 MiB | 3.89 MiB | 3.82 MiB | 62.6% less RAM |
-
-[Method and build details](docs/showcase/benchmarks/README.md) · [Launch and RAM samples](docs/showcase/benchmarks/timings.json) · [Taskbar and Start samples](docs/showcase/benchmarks/start.json)
+**Selected results with at least 5% less time or private RAM than WinRust 0.8.9.** Each chart ranks the largest savings first, using medians from the same Windows 11 PC. Shorter bars are better. Each comparison has its own scale.
 
 ### Filename search
 
-How long does it take to find the same 64 PDFs again? ElevenRust 0.8.24 can reuse a ranked filename page when the client, query and index are unchanged.
+![ElevenRust used 98.27% less time for a repeated query and 59.70% less with a new client.](docs/showcase/benchmarks/search-wins.svg)
 
-![Repeated query median time on Windows 11. Win32 directory enumeration took 3.3343 ms, WinRust 0.6778 and ElevenRust 0.0117.](docs/showcase/search/latency.svg)
+The query matched 64 PDFs among 8,192 files. Both Rust engines used warm indexes. ElevenRust 0.8.24 could reuse the previous result for the repeated query. The Windows bar measures Win32 directory enumeration. Indexed Windows Search was disabled.
 
-**Scope matters.** Windows enumerated a local NTFS folder with the Win32 API. Both Rust engines used prebuilt in-memory indexes. Windows Search was disabled. These figures measure a repeated filename query only, excluding index construction, IPC and drawing the window.
+### Apps
 
-With a **new client** on each query, the median was **0.4495 ms** for ElevenRust and **1.1154 ms** for WinRust. The cache benefit depends on repeating a query before the index changes. [Method, raw samples and reproduction steps](docs/showcase/search/README.md)
+![Compared with WinRust, File Explorer used 30.4% less launch time, Photo Viewer used 23.0% less RAM, and Calculator, Shortcuts and Notepad used 22.8%, 11.9% and 5.1% less launch time.](docs/showcase/benchmarks/app-wins.svg)
+
+The [ElevenRust preview](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad) ran seven times per app after warmup. Launch timing ends when the window responds. Photo Viewer opened the same 4K image in both builds. We measured private RAM one second after the window responded.
+
+### Start and taskbar
+
+![ElevenRust used 28.1% less time to repaint Start and 10.0% less to repaint the taskbar.](docs/showcase/benchmarks/shell-wins.svg)
+
+Each result covers 51 redraws of an already open surface. Start contained five apps. The 1920 × 48 taskbar had no live app or tray icons.
+
+Windows rows marked *Not measured* have no comparable native sample. The installed shell redirected the stock apps on this PC.
+
+[Full desktop results and test method](docs/showcase/benchmarks/README.md) · [Search results and test method](docs/showcase/search/README.md)
 
 ## Setup and recovery
 

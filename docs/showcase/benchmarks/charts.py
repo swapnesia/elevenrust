@@ -46,3 +46,65 @@ chart("shell","Time to repaint one frame","ms",{
     label:{n:median(series[index])/1e6 for n,series in shell.items()}
     for label,index in [("Taskbar",1),("Start menu",2)]
 })
+
+# README highlights use the same raw data as the complete results above.
+search = json.loads((folder.parent / "search/samples.json").read_text())
+systems = ("WinRust", "ElevenRust", "Windows")
+
+def highlights(file, title, cases):
+    selected = []
+    for label, unit, values in cases:
+        savings = 100 * (1 - values["ElevenRust"] / values["WinRust"])
+        if savings >= 5:
+            selected.append((savings, label, unit, values))
+    selected.sort(reverse=True)
+    height = 60 + 166 * len(selected)
+    svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="860" height="{height}" viewBox="0 0 860 {height}" font-family="Segoe UI,Arial,sans-serif">',
+           f'<title>{escape(title)} · Selected results · Lower is better</title>',
+           f'<rect width="860" height="{height}" rx="18" fill="#10252c"/>']
+
+    def text(x, y, value, size=19, color="#f1fbff", weight=400, anchor="start"):
+        svg.append(f'<text x="{x}" y="{y}" font-size="{size}" fill="{color}" font-weight="{weight}" text-anchor="{anchor}">{escape(value)}</text>')
+
+    text(28, 36, title.upper(), 17, "#bad1d9", 600)
+    text(832, 36, "Savings vs WinRust", 17, "#bad1d9", 400, "end")
+    for i, (savings, label, unit, values) in enumerate(selected):
+        y = 56 + i * 166
+        svg.append(f'<path d="M28 {y}H832" stroke="#34545e"/>')
+        text(28, y+34, label, 24, weight=600)
+        suffix = "RAM" if unit == "MiB" else "time"
+        digits = 2 if file == "search-wins" else 1
+        text(832, y+34, f"{savings:.{digits}f}% less {suffix}", 22, colors["ElevenRust"], 600, "end")
+        for j, system in enumerate(systems):
+            cy = y + 65 + 33*j
+            color = colors[system]
+            text(28, cy+7, system, 19, color, 600)
+            if system not in values:
+                svg.append(f'<path d="M177 {cy}H630" stroke="#46616c" stroke-width="2" stroke-dasharray="4 7"/>')
+                text(832, cy+7, "Not measured", 18, "#b1c5ce", 400, "end")
+                continue
+            value = values[system]
+            width = 453 * value / max(values.values())
+            svg.append(f'<rect x="177" y="{cy-6}" width="453" height="12" rx="6" fill="#203e48"/>')
+            svg.append(f'<rect x="177" y="{cy-6}" width="{width:.3f}" height="12" rx="6" fill="{color}"/>')
+            text(832, cy+7, f"{value:.{4 if file == 'search-wins' else 2}f} {unit}", 19, color, 600, "end")
+    (folder / (file+".svg")).write_text("\n".join(svg+["</svg>",""]), "utf8", newline="\n")
+
+queries = []
+for key, label in [("repeat", "Repeated query"), ("fresh", "New client")]:
+    values = {n: median(samples[key])/1e6 for n, samples in search.items()}
+    if key == "repeat":
+        values["Windows"] = median(search["WinRust"]["windows"] + search["ElevenRust"]["windows"])/1e6
+    queries.append((label, "ms", values))
+highlights("search-wins", "Filename search", queries)
+
+apps = []
+for label, series in data.items():
+    for index, unit in enumerate(("ms", "MiB")):
+        values = {n: median(x[index] for x in v)/(1048576 if index else 1) for n, v in series.items() if n in systems}
+        apps.append((label + (" · Private RAM" if index else " · Launch"), unit, values))
+highlights("app-wins", "App launch and private RAM", apps)
+highlights("shell-wins", "Time to repaint one frame", [
+    (label, "ms", {n:median(v[index])/1e6 for n,v in shell.items()})
+    for label,index in [("Taskbar",1), ("Start menu",2)]
+])

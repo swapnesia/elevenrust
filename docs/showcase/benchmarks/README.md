@@ -2,6 +2,14 @@
 
 [Source preview 137349f](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad), [ElevenRust 0.8.24](https://github.com/swapnesia/elevenrust/tree/3ec2b00daae401574c01291fc083c9d3bf41da96) and [WinRust 0.8.9](https://github.com/HuhDept/WinRust/tree/6f872c92133b77398afc2f735e8564154928c98b) ran on Windows 11 Pro build 26300, Intel Core i7-12700KF, NTFS, GNU x64 Rust 1.101.0.
 
+## All desktop results
+
+The project homepage selects median savings of at least 5% against WinRust before rounding. The charts below include all measured apps and both repaint tests.
+
+![All launch times](launch.svg)
+![All private memory measurements](memory.svg)
+![Full repaint comparison](shell.svg)
+
 ## What the numbers mean
 
 [Process samples](timings.json) contain pairs of elapsed milliseconds and private resident bytes. Each row reports the median of seven launches after one discarded warmup per build. The runner rotates the starting build each round. In the raw data, ElevenRust is the preview and Previous is the published 0.8.24 build. A negative percentage means ElevenRust used less time or memory. The calculation is 100 × (ElevenRust median / baseline median − 1). Small differences can reverse between runs.
@@ -39,4 +47,4 @@ Append [the fixture](start.rs) to plugins/topbar/src/fly.rs in the preview and p
 cargo test --locked --config profile.test.package.topbar.opt-level=3 --no-run --bin topbar -p topbar --message-format=json
 ~~~
 
-Run each resulting test executable with arguments measure_start_open --test-threads=1 on a separate non-interactive desktop like the process runner. Set START_SAMPLES to an absolute output path for each run and use temporary profile paths. Store the two arrays of results under WinRust and ElevenRust in start.json. Run [charts.py](charts.py) with Python 3.11 to regenerate all three charts from the JSON files.
+Run each resulting test executable with arguments measure_start_open --test-threads=1 on a separate non-interactive desktop like the process runner. Set START_SAMPLES to an absolute output path for each run and use temporary profile paths. Store the two arrays of results under WinRust and ElevenRust in start.json. Run [charts.py](charts.py) with Python 3.11 to regenerate the full charts and homepage highlights from the desktop and search JSON files.
