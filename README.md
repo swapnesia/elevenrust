@@ -69,7 +69,9 @@ The query matched 64 PDFs among 8,192 files. Both Rust engines used warm indexes
 
 ![Compared with WinRust, File Explorer used 30.4% less launch time, Photo Viewer used 23.0% less RAM, and Calculator, Shortcuts and Notepad used 22.8%, 11.9% and 5.1% less launch time.](docs/showcase/benchmarks/app-wins.svg)
 
-The [ElevenRust preview](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad) ran seven times per app after warmup. Launch timing ends when the window responds. Photo Viewer opened the same 4K image in both builds. We measured private RAM one second after the window responded.
+The [ElevenRust preview](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad) ran seven times per app after warmup. Launch timing ends when the window responds. All three photo viewers opened the same 4K image. We measured private RAM one second after the window responded.
+
+**Windows** figures for Calculator, Notepad and Photos come from a separate run of Microsoft apps on Windows 11 with ElevenRust installed. The [420 ms Explorer reference](https://github.com/HuhDept/WinRust/blob/6f872c92133b77398afc2f735e8564154928c98b/README.md#benchmark) comes from a different machine, so it sits outside the bar scale. [Windows samples and conditions](docs/showcase/benchmarks/README.md#windows-apps)
 
 ### Start and taskbar
 
@@ -77,7 +79,7 @@ The [ElevenRust preview](https://github.com/swapnesia/elevenrust/tree/137349f933
 
 Each result covers 51 redraws of an already open surface. Start contained five apps. The 1920 × 48 taskbar had no live app or tray icons.
 
-Windows rows marked *Not measured* have no comparable native sample. The installed shell redirected the stock apps on this PC.
+The Start and taskbar fixtures, Shortcuts settings and fresh search client are specific to the Rust implementations. These comparisons cover the two Rust builds only.
 
 [Full desktop results and test method](docs/showcase/benchmarks/README.md) · [Search results and test method](docs/showcase/search/README.md)
 

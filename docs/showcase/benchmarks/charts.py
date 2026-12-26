@@ -7,7 +7,7 @@ folder = Path(__file__).resolve().parent
 data = json.loads((folder / "timings.json").read_text())
 shell = json.loads((folder / "start.json").read_text())
 colors = {"ElevenRust":"#60e2ce", "WinRust":"#b6a6ff", "Previous":"#9fb5c2", "Windows":"#76bdff"}
-labels = ["Preview", "WinRust 0.8.9", "ElevenRust 0.8.24", "Windows 11"]
+labels = ["Preview", "WinRust 0.8.9", "ElevenRust 0.8.24", "Windows"]
 
 def chart(file, title, unit, rows):
     height = 161 + len(rows)*96
@@ -50,6 +50,9 @@ chart("shell","Time to repaint one frame","ms",{
 # README highlights use the same raw data as the complete results above.
 search = json.loads((folder.parent / "search/samples.json").read_text())
 systems = ("WinRust", "ElevenRust", "Windows")
+native = json.loads((folder / "windows.json").read_text())
+# Independent Windows folder reference, five runs from HuhDept/WinRust 0.8.9.
+folder_ms = 420
 
 def highlights(file, title, cases):
     selected = []
@@ -58,7 +61,7 @@ def highlights(file, title, cases):
         if savings >= 5:
             selected.append((savings, label, unit, values))
     selected.sort(reverse=True)
-    height = 60 + 166 * len(selected)
+    height = 60 + sum(166 if "Windows" in v else 133 for _, _, _, v in selected)
     svg = [f'<svg xmlns="http://www.w3.org/2000/svg" width="860" height="{height}" viewBox="0 0 860 {height}" font-family="Segoe UI,Arial,sans-serif">',
            f'<title>{escape(title)} · Selected results · Lower is better</title>',
            f'<rect width="860" height="{height}" rx="18" fill="#10252c"/>']
@@ -68,26 +71,27 @@ def highlights(file, title, cases):
 
     text(28, 36, title.upper(), 17, "#bad1d9", 600)
     text(832, 36, "Savings vs WinRust", 17, "#bad1d9", 400, "end")
-    for i, (savings, label, unit, values) in enumerate(selected):
-        y = 56 + i * 166
+    y = 56
+    for savings, label, unit, values in selected:
         svg.append(f'<path d="M28 {y}H832" stroke="#34545e"/>')
         text(28, y+34, label, 24, weight=600)
         suffix = "RAM" if unit == "MiB" else "time"
         digits = 2 if file == "search-wins" else 1
         text(832, y+34, f"{savings:.{digits}f}% less {suffix}", 22, colors["ElevenRust"], 600, "end")
-        for j, system in enumerate(systems):
+        for j, system in enumerate(n for n in systems if n in values):
             cy = y + 65 + 33*j
             color = colors[system]
             text(28, cy+7, system, 19, color, 600)
-            if system not in values:
+            if system == "Windows" and label.startswith("File Explorer"):
+                text(832, cy+7, f"{folder_ms} ms · external test", 18, color, 500, "end")
                 svg.append(f'<path d="M177 {cy}H630" stroke="#46616c" stroke-width="2" stroke-dasharray="4 7"/>')
-                text(832, cy+7, "Not measured", 18, "#b1c5ce", 400, "end")
                 continue
             value = values[system]
-            width = 453 * value / max(values.values())
+            width = 453 * value / max(v for v in values.values() if v is not None)
             svg.append(f'<rect x="177" y="{cy-6}" width="453" height="12" rx="6" fill="#203e48"/>')
             svg.append(f'<rect x="177" y="{cy-6}" width="{width:.3f}" height="12" rx="6" fill="{color}"/>')
             text(832, cy+7, f"{value:.{4 if file == 'search-wins' else 2}f} {unit}", 19, color, 600, "end")
+        y += 166 if "Windows" in values else 133
     (folder / (file+".svg")).write_text("\n".join(svg+["</svg>",""]), "utf8", newline="\n")
 
 queries = []
@@ -102,6 +106,10 @@ apps = []
 for label, series in data.items():
     for index, unit in enumerate(("ms", "MiB")):
         values = {n: median(x[index] for x in v)/(1048576 if index else 1) for n, v in series.items() if n in systems}
+        if label == "File Explorer" and index == 0:
+            values["Windows"] = None  # Outside the common bar scale.
+        elif (index == 0 and label in ("Calculator", "Notepad")) or (index == 1 and label == "Photo Viewer"):
+            values["Windows"] = median(native[label]) / (1048576 if index else 1)
         apps.append((label + (" · Private RAM" if index else " · Launch"), unit, values))
 highlights("app-wins", "App launch and private RAM", apps)
 highlights("shell-wins", "Time to repaint one frame", [

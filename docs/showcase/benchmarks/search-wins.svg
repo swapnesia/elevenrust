@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="860" height="392" viewBox="0 0 860 392" font-family="Segoe UI,Arial,sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="359" viewBox="0 0 860 359" font-family="Segoe UI,Arial,sans-serif">
 <title>Filename search · Selected results · Lower is better</title>
-<rect width="860" height="392" rx="18" fill="#10252c"/>
+<rect width="860" height="359" rx="18" fill="#10252c"/>
 <text x="28" y="36" font-size="17" fill="#bad1d9" font-weight="600" text-anchor="start">FILENAME SEARCH</text>
 <text x="832" y="36" font-size="17" fill="#bad1d9" font-weight="400" text-anchor="end">Savings vs WinRust</text>
 <path d="M28 56H832" stroke="#34545e"/>
@@ -29,7 +29,4 @@
 <rect x="177" y="314" width="453" height="12" rx="6" fill="#203e48"/>
 <rect x="177" y="314" width="182.556" height="12" rx="6" fill="#60e2ce"/>
 <text x="832" y="327" font-size="19" fill="#60e2ce" font-weight="600" text-anchor="end">0.4495 ms</text>
-<text x="28" y="360" font-size="19" fill="#76bdff" font-weight="600" text-anchor="start">Windows</text>
-<path d="M177 353H630" stroke="#46616c" stroke-width="2" stroke-dasharray="4 7"/>
-<text x="832" y="360" font-size="18" fill="#b1c5ce" font-weight="400" text-anchor="end">Not measured</text>
 </svg>

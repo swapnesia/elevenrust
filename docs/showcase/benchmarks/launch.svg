@@ -8,7 +8,7 @@
 <circle cx="381" cy="85" r="6" fill="#9fb5c2"/>
 <text x="397" y="92" font-size="19" fill="#9fb5c2" font-weight="600" text-anchor="start">ElevenRust 0.8.24</text>
 <circle cx="627" cy="85" r="6" fill="#76bdff"/>
-<text x="643" y="92" font-size="19" fill="#76bdff" font-weight="600" text-anchor="start">Windows 11</text>
+<text x="643" y="92" font-size="19" fill="#76bdff" font-weight="600" text-anchor="start">Windows</text>
 <text x="1006" y="92" font-size="18" fill="#c8dadf" font-weight="400" text-anchor="end">Preview vs WinRust</text>
 <path d="M32 113H1008" stroke="#32515a"/>
 <text x="32" y="168" font-size="21" fill="#f4ffff" font-weight="600" text-anchor="start">File Explorer</text>

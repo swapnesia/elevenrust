@@ -16,8 +16,24 @@ The project homepage selects median savings of at least 5% against WinRust befor
 
 - **Launch** starts before CreateProcess and ends when the first visible window at least 220 × 150 pixels responds to WM_NULL. This excludes the shortcut or shell dispatch. Folder enumeration, image decoding or animation can still be in progress.
 - **RAM** is the process unique set size (USS) one second after that response, in MiB (1,048,576 bytes). Shared pages, child processes, GPU allocations and background services are outside this measure. Adding the bars would not give total desktop RAM.
-- **Environment** is a separate, non-interactive Win32 desktop with temporary profile paths. Visibility is a window flag. Focus changes and compositor waits can behave very differently here. These are controlled test results, not a prediction of click-to-screen latency. The installed shell redirects ordinary Windows launches, so stock app comparisons require a clean Windows session.
+- **Environment** is a separate, non-interactive Win32 desktop with temporary profile paths. Visibility is a window flag. Focus changes and compositor waits can behave very differently here. These are controlled test results, not a prediction of click-to-screen latency. The installed shell redirects ordinary Windows launches. The Microsoft app samples below use package activation in a separate session.
 - **Open file** includes the host process. Windows uses GetOpenFileNameW via the WinRust test host, bypassing the Rust picker. Each Rust host calls its own picker with the same all-files filter. The Windows common dialog is distinct from File Explorer.
+
+## Windows apps
+
+[Windows samples](windows.json) came from the original Microsoft packages on Windows 11 build 26300 with ElevenRust installed. Each series excludes one warmup and contains seven observations. These are reference measurements from an interactive desktop. The Rust process runs used a separate non-interactive desktop. Activation, scheduling and window hosting differ, so the savings percentages use only WinRust as the baseline.
+
+| Application | Version | Measurement | Median |
+| --- | --- | --- | ---: |
+| Windows Calculator | 11.2607.0.0 | Package activation to responsive host frame | 300.81 ms |
+| Windows Notepad | 11.2609.11.0 | Package activation to responsive document window | 223.55 ms |
+| Microsoft Photos | 2608.1401.21.0 | Window process private RAM | 60.17 MiB |
+
+Calculator and Notepad samples are milliseconds. Both used IApplicationActivationManager.ActivateApplication with the packaged app ID. The timer stopped after a visible window of at least 220 × 150 pixels acknowledged WM_NULL. Calculator used the frame containing its CoreWindow. Notepad used the document window for the same 1,536-byte text fixture as the Rust test, including when a child process owned it.
+
+Photos samples are bytes of unique resident memory one second after the viewer responded. The ms-photos viewer protocol opened the same 3840 × 2160 PNG. The test verified the filename in the title and measured only the window process. Photos can retain background processes across activations.
+
+The [upstream Explorer measurement](https://github.com/HuhDept/WinRust/blob/6f872c92133b77398afc2f735e8564154928c98b/README.md#benchmark) is a five-run median on Windows 11 IoT Enterprise build 26300. It uses different hardware and an independently defined folder-opening test. No Windows-to-preview speedup is calculated from it.
 
 ## Repeat the process test
 
