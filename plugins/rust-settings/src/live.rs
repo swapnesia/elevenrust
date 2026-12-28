@@ -97,7 +97,7 @@ fn keep(src: &Path, dir: &Path) -> std::io::Result<PathBuf> {
 /// Keeps a copy of the user's video and plays it.
 pub fn add(src: &Path) -> Result<(), String> {
     if !is_video(src) {
-        return Err(t!("Нужно видео: mp4, m4v, mov или wmv", "A video is needed: mp4, m4v, mov or wmv", ja: "動画が必要です: mp4、m4v、mov、wmv", pt: "É preciso um vídeo: mp4, m4v, mov ou wmv", zh: "需要视频文件：mp4、m4v、mov 或 wmv", es: "Se necesita un vídeo: mp4, m4v, mov o wmv", de: "Ein Video wird benötigt: mp4, m4v, mov oder wmv", fr: "Il faut une vidéo : mp4, m4v, mov ou wmv", tr: "Video gerekli: mp4, m4v, mov veya wmv", tw: "需要影片：mp4、m4v、mov 或 wmv", ko: "동영상이 필요합니다: mp4, m4v, mov, wmv").into());
+        return Err(t!("Нужно видео: mp4, m4v, mov или wmv", "A video is needed: mp4, m4v, mov or wmv", ja: "動画が必要です: mp4、m4v、mov、wmv", pt: "É preciso um vídeo: mp4, m4v, mov ou wmv", zh: "需要视频文件：mp4、m4v、mov 或 wmv", es: "Se necesita un vídeo: mp4, m4v, mov o wmv", de: "Ein Video wird benötigt: mp4, m4v, mov oder wmv", fr: "Il faut une vidéo : mp4, m4v, mov ou wmv", tr: "Video gerekli: mp4, m4v, mov veya wmv", tw: "需要影片：mp4、m4v、mov 或 wmv", ko: "동영상이 필요합니다: mp4, m4v, mov, wmv", ar: "يلزم مقطع فيديو: mp4 أو m4v أو mov أو wmv", uk: "Потрібне відео: mp4, m4v, mov або wmv", pl: "Wymagany jest plik wideo: mp4, m4v, mov lub wmv").into());
     }
     let dir = own_dir().ok_or_else(|| "Videos?".to_string())?;
     let dst = keep(src, &dir).map_err(|e| e.to_string())?;
@@ -325,13 +325,13 @@ pub(super) fn change(op: Op) {
 /// The displays by number and size (the main one marked), then all of them; and the one the rows act on.
 pub fn screen_choices() -> (Vec<String>, Option<usize>) {
     let shown = displays();
-    let word = t!("Экран", "Display", ja: "ディスプレイ", pt: "Tela", zh: "显示器", es: "Pantalla", de: "Bildschirm", fr: "Écran", tr: "Ekran", tw: "顯示器", ko: "디스플레이");
-    let main = t!("основной", "main", ja: "メイン", pt: "principal", zh: "主", es: "principal", de: "Hauptbildschirm", fr: "principal", tr: "ana", tw: "主要", ko: "주");
+    let word = t!("Экран", "Display", ja: "ディスプレイ", pt: "Tela", zh: "显示器", es: "Pantalla", de: "Bildschirm", fr: "Écran", tr: "Ekran", tw: "顯示器", ko: "디스플레이", uk: "Екран", pl: "Ekran");
+    let main = t!("основной", "main", ja: "メイン", pt: "principal", zh: "主", es: "principal", de: "Hauptbildschirm", fr: "principal", tr: "ana", tw: "主要", ko: "주", ar: "رئيسية", uk: "основний", pl: "główny");
     let mut list: Vec<String> = shown.iter().enumerate().map(|(i, d)| {
         let (l, t, r, b) = d.rect;
         format!("{word} {} — {} × {}{}", i + 1, r - l, b - t, if (l, t) == (0, 0) { format!(" ({main})") } else { String::new() })
     }).collect();
-    list.push(t!("Все экраны", "All displays", ja: "すべてのディスプレイ", pt: "Todas as telas", zh: "所有显示器", es: "Todas las pantallas", de: "Alle Bildschirme", fr: "Tous les écrans", tr: "Tüm ekranlar", tw: "所有顯示器", ko: "모든 디스플레이").into());
+    list.push(t!("Все экраны", "All displays", ja: "すべてのディスプレイ", pt: "Todas as telas", zh: "所有显示器", es: "Todas las pantallas", de: "Alle Bildschirme", fr: "Tous les écrans", tr: "Tüm ekranlar", tw: "所有顯示器", ko: "모든 디스플레이", ar: "جميع الشاشات", uk: "Усі екрани", pl: "Wszystkie ekrany").into());
     let cur = match SCREEN.get() {
         0 => shown.len(),
         n => (n - 1).min(shown.len()),
@@ -352,9 +352,9 @@ fn volume_text() -> String { format!("{}%", Live::load().volume) }
 fn speed_text() -> String { format!("{}%", Live::load().speed) }
 fn fit_text() -> String {
     if Live::load().fit {
-        t!("Целиком", "Fit", ja: "全体を表示", pt: "Ajustar", zh: "适应", es: "Ajustar", de: "Anpassen", fr: "Ajuster", tr: "Sığdır", tw: "符合", ko: "맞춤").into()
+        t!("Целиком", "Fit", ja: "全体を表示", pt: "Ajustar", zh: "适应", es: "Ajustar", de: "Anpassen", fr: "Ajuster", tr: "Sığdır", tw: "符合", ko: "맞춤", ar: "ملاءمة", uk: "Умістити", pl: "Dopasuj").into()
     } else {
-        t!("Заполнение", "Fill", ja: "画面に合わせる", pt: "Preencher", zh: "填充", es: "Rellenar", de: "Ausfüllen", fr: "Remplir", tr: "Doldur", tw: "填滿", ko: "채우기").into()
+        t!("Заполнение", "Fill", ja: "画面に合わせる", pt: "Preencher", zh: "填充", es: "Rellenar", de: "Ausfüllen", fr: "Remplir", tr: "Doldur", tw: "填滿", ko: "채우기", uk: "Заповнення", pl: "Wypełnij").into()
     }
 }
 fn pause_on() -> Option<bool> { Some(Live::load().pause) }
@@ -362,26 +362,26 @@ fn pause_on() -> Option<bool> { Some(Live::load().pause) }
 /// The end of the Personalization page.
 pub(super) fn rows() -> Vec<Row> {
     let mut rows = vec![
-        Row::Header(t!("Живые обои", "Live wallpapers", ja: "ライブ壁紙", pt: "Planos de fundo animados", zh: "动态壁纸", es: "Fondos animados", de: "Live-Hintergründe", fr: "Fonds animés", tr: "Canlı duvar kâğıtları", tw: "動態桌布", ko: "라이브 배경 화면").into()),
-        Row::Item(t!("Добавить видео…", "Add a video…", ja: "動画を追加…", pt: "Adicionar vídeo…", zh: "添加视频…", es: "Añadir un vídeo…", de: "Video hinzufügen …", fr: "Ajouter une vidéo…", tr: "Video ekle…", tw: "新增影片…", ko: "동영상 추가…").into(), String::new(), Cmd::AddVideo),
+        Row::Header(t!("Живые обои", "Live wallpapers", ja: "ライブ壁紙", pt: "Planos de fundo animados", zh: "动态壁纸", es: "Fondos animados", de: "Live-Hintergründe", fr: "Fonds animés", tr: "Canlı duvar kâğıtları", tw: "動態桌布", ko: "라이브 배경 화면", ar: "الخلفيات الحية", uk: "Живі шпалери", pl: "Żywe tapety").into()),
+        Row::Item(t!("Добавить видео…", "Add a video…", ja: "動画を追加…", pt: "Adicionar vídeo…", zh: "添加视频…", es: "Añadir un vídeo…", de: "Video hinzufügen …", fr: "Ajouter une vidéo…", tr: "Video ekle…", tw: "新增影片…", ko: "동영상 추가…", ar: "إضافة مقطع فيديو…", uk: "Додати відео…", pl: "Dodaj wideo…").into(), String::new(), Cmd::AddVideo),
     ];
     if let Some(exe) = engine() {
         return engine_rows(rows, &exe);
     }
     let videos = own_dir().map(|d| own(&d)).unwrap_or_default();
     if videos.is_empty() {
-        rows.push(Row::Info(t!("Видео", "Videos", ja: "動画", pt: "Vídeos", zh: "视频", es: "Vídeos", de: "Videos", fr: "Vidéos", tr: "Videolar", tw: "影片", ko: "동영상").into(), t!("пока нет", "none yet", ja: "まだありません", pt: "nenhum ainda", zh: "暂无", es: "todavía ninguno", de: "noch keine", fr: "aucune pour l’instant", tr: "henüz yok", tw: "尚無", ko: "아직 없음").into()));
+        rows.push(Row::Info(t!("Видео", "Videos", ja: "動画", pt: "Vídeos", zh: "视频", es: "Vídeos", de: "Videos", fr: "Vidéos", tr: "Videolar", tw: "影片", ko: "동영상", ar: "مقاطع الفيديو", uk: "Відео", pl: "Wideo").into(), t!("пока нет", "none yet", ja: "まだありません", pt: "nenhum ainda", zh: "暂无", es: "todavía ninguno", de: "noch keine", fr: "aucune pour l’instant", tr: "henüz yok", tw: "尚無", ko: "아직 없음", ar: "لا شيء بعد", uk: "поки немає", pl: "brak").into()));
         return rows;
     }
     if displays().len() > 1 {
-        rows.push(Row::Cycle(t!("Экран", "Display", ja: "ディスプレイ", pt: "Tela", zh: "显示器", es: "Pantalla", de: "Bildschirm", fr: "Écran", tr: "Ekran", tw: "顯示器", ko: "디스플레이").into(), screen_text, Op::LiveScreen));
+        rows.push(Row::Cycle(t!("Экран", "Display", ja: "ディスプレイ", pt: "Tela", zh: "显示器", es: "Pantalla", de: "Bildschirm", fr: "Écran", tr: "Ekran", tw: "顯示器", ko: "디스플레이", uk: "Екран", pl: "Ekran").into(), screen_text, Op::LiveScreen));
     }
     rows.extend([
-        Row::Cycle(t!("Громкость", "Volume", ja: "音量", pt: "Volume", zh: "音量", es: "Volumen", de: "Lautstärke", tr: "Ses düzeyi", tw: "音量", ko: "볼륨").into(), volume_text, Op::LiveVolume),
-        Row::Cycle(t!("Скорость", "Speed", ja: "速度", pt: "Velocidade", zh: "速度", es: "Velocidad", de: "Geschwindigkeit", fr: "Vitesse", tr: "Hız", tw: "速度", ko: "속도").into(), speed_text, Op::LiveSpeed),
-        Row::Cycle(t!("Размещение", "Placement", ja: "表示方法", pt: "Ajuste", zh: "契合度", es: "Ajuste", de: "Anpassung", fr: "Ajustement", tr: "Yerleşim", tw: "顯示方式", ko: "맞춤 방식").into(), fit_text, Op::LiveFit),
-        Row::Switch(t!("Пауза в играх и на весь экран", "Pause in games and fullscreen", ja: "ゲームと全画面表示中は一時停止", pt: "Pausar em jogos e tela cheia", zh: "游戏和全屏时暂停", es: "Pausar en juegos y pantalla completa", de: "Bei Spielen und Vollbild anhalten", fr: "Pause en jeu et en plein écran", tr: "Oyunlarda ve tam ekranda duraklat", tw: "遊戲與全螢幕時暫停", ko: "게임 및 전체 화면에서 일시 중지").into(), pause_on, Op::LivePause),
-        Row::Item(t!("Выключить живые обои", "Turn live wallpaper off", ja: "ライブ壁紙をオフにする", pt: "Desativar plano de fundo animado", zh: "关闭动态壁纸", es: "Desactivar el fondo animado", de: "Live-Hintergrund ausschalten", fr: "Désactiver le fond animé", tr: "Canlı duvar kâğıdını kapat", tw: "關閉動態桌布", ko: "라이브 배경 화면 끄기").into(), String::new(), Cmd::LiveOff),
+        Row::Cycle(t!("Громкость", "Volume", ja: "音量", pt: "Volume", zh: "音量", es: "Volumen", de: "Lautstärke", tr: "Ses düzeyi", tw: "音量", ko: "볼륨", ar: "مستوى الصوت", uk: "Гучність", pl: "Głośność").into(), volume_text, Op::LiveVolume),
+        Row::Cycle(t!("Скорость", "Speed", ja: "速度", pt: "Velocidade", zh: "速度", es: "Velocidad", de: "Geschwindigkeit", fr: "Vitesse", tr: "Hız", tw: "速度", ko: "속도", uk: "Швидкість", ar: "السرعة").into(), speed_text, Op::LiveSpeed),
+        Row::Cycle(t!("Размещение", "Placement", ja: "表示方法", pt: "Ajuste", zh: "契合度", es: "Ajuste", de: "Anpassung", fr: "Ajustement", tr: "Yerleşim", tw: "顯示方式", ko: "맞춤 방식", ar: "الموضع", uk: "Розміщення", pl: "Dopasowanie").into(), fit_text, Op::LiveFit),
+        Row::Switch(t!("Пауза в играх и на весь экран", "Pause in games and fullscreen", ja: "ゲームと全画面表示中は一時停止", pt: "Pausar em jogos e tela cheia", zh: "游戏和全屏时暂停", es: "Pausar en juegos y pantalla completa", de: "Bei Spielen und Vollbild anhalten", fr: "Pause en jeu et en plein écran", tr: "Oyunlarda ve tam ekranda duraklat", tw: "遊戲與全螢幕時暫停", ko: "게임 및 전체 화면에서 일시 중지", ar: "الإيقاف المؤقت في الألعاب وملء الشاشة", uk: "Пауза в іграх і на весь екран", pl: "Wstrzymuj w grach i na pełnym ekranie").into(), pause_on, Op::LivePause),
+        Row::Item(t!("Выключить живые обои", "Turn live wallpaper off", ja: "ライブ壁紙をオフにする", pt: "Desativar plano de fundo animado", zh: "关闭动态壁纸", es: "Desactivar el fondo animado", de: "Live-Hintergrund ausschalten", fr: "Désactiver le fond animé", tr: "Canlı duvar kâğıdını kapat", tw: "關閉動態桌布", ko: "라이브 배경 화면 끄기", ar: "إيقاف تشغيل الخلفية الحية", uk: "Вимкнути живі шпалери", pl: "Wyłącz żywą tapetę").into(), String::new(), Cmd::LiveOff),
     ]);
     rows.extend(videos.into_iter().map(|v| Row::Item(v.title.clone(), String::new(), Cmd::Video(v))));
     rows
@@ -390,13 +390,13 @@ pub(super) fn rows() -> Vec<Row> {
 /// With Wallpaper Engine: it plays everything, and its own window has the settings of each wallpaper.
 fn engine_rows(mut rows: Vec<Row>, exe: &Path) -> Vec<Row> {
     if displays().len() > 1 {
-        rows.push(Row::Cycle(t!("Экран", "Display", ja: "ディスプレイ", pt: "Tela", zh: "显示器", es: "Pantalla", de: "Bildschirm", fr: "Écran", tr: "Ekran", tw: "顯示器", ko: "디스플레이").into(), screen_text, Op::LiveScreen));
+        rows.push(Row::Cycle(t!("Экран", "Display", ja: "ディスプレイ", pt: "Tela", zh: "显示器", es: "Pantalla", de: "Bildschirm", fr: "Écran", tr: "Ekran", tw: "顯示器", ko: "디스플레이", uk: "Екран", pl: "Ekran").into(), screen_text, Op::LiveScreen));
     }
-    rows.push(Row::Item(t!("Открыть Wallpaper Engine", "Open Wallpaper Engine", ja: "Wallpaper Engine を開く", pt: "Abrir o Wallpaper Engine", zh: "打开 Wallpaper Engine", es: "Abrir Wallpaper Engine", de: "Wallpaper Engine öffnen", fr: "Ouvrir Wallpaper Engine", tr: "Wallpaper Engine'i aç", tw: "開啟 Wallpaper Engine", ko: "Wallpaper Engine 열기").into(), String::new(), Cmd::Engine));
-    rows.push(Row::Item(t!("Выключить живые обои", "Turn live wallpaper off", ja: "ライブ壁紙をオフにする", pt: "Desativar plano de fundo animado", zh: "关闭动态壁纸", es: "Desactivar el fondo animado", de: "Live-Hintergrund ausschalten", fr: "Désactiver le fond animé", tr: "Canlı duvar kâğıdını kapat", tw: "關閉動態桌布", ko: "라이브 배경 화면 끄기").into(), String::new(), Cmd::LiveOff));
+    rows.push(Row::Item(t!("Открыть Wallpaper Engine", "Open Wallpaper Engine", ja: "Wallpaper Engine を開く", pt: "Abrir o Wallpaper Engine", zh: "打开 Wallpaper Engine", es: "Abrir Wallpaper Engine", de: "Wallpaper Engine öffnen", fr: "Ouvrir Wallpaper Engine", tr: "Wallpaper Engine'i aç", tw: "開啟 Wallpaper Engine", ko: "Wallpaper Engine 열기", ar: "فتح Wallpaper Engine", uk: "Відкрити Wallpaper Engine", pl: "Otwórz Wallpaper Engine").into(), String::new(), Cmd::Engine));
+    rows.push(Row::Item(t!("Выключить живые обои", "Turn live wallpaper off", ja: "ライブ壁紙をオフにする", pt: "Desativar plano de fundo animado", zh: "关闭动态壁纸", es: "Desactivar el fondo animado", de: "Live-Hintergrund ausschalten", fr: "Désactiver le fond animé", tr: "Canlı duvar kâğıdını kapat", tw: "關閉動態桌布", ko: "라이브 배경 화면 끄기", ar: "إيقاف تشغيل الخلفية الحية", uk: "Вимкнути живі шпалери", pl: "Wyłącz żywą tapetę").into(), String::new(), Cmd::LiveOff));
     let own = own_dir().map(|d| own(&d)).unwrap_or_default();
     if !own.is_empty() {
-        rows.push(Row::Header(t!("Ваши видео", "Your videos", ja: "自分の動画", pt: "Seus vídeos", zh: "你的视频", es: "Tus vídeos", de: "Eigene Videos", fr: "Vos vidéos", tr: "Videolarınız", tw: "你的影片", ko: "내 동영상").into()));
+        rows.push(Row::Header(t!("Ваши видео", "Your videos", ja: "自分の動画", pt: "Seus vídeos", zh: "你的视频", es: "Tus vídeos", de: "Eigene Videos", fr: "Vos vidéos", tr: "Videolarınız", tw: "你的影片", ko: "내 동영상", ar: "مقاطع الفيديو الخاصة بك", uk: "Ваші відео", pl: "Twoje filmy").into()));
         rows.extend(own.into_iter().map(|v| Row::Item(v.title.clone(), String::new(), Cmd::Video(v))));
     }
     rows.push(Row::Header("Wallpaper Engine".into()));

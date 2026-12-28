@@ -6,6 +6,7 @@ use super::*;
 thread_local! {
     pub(super) static SWWND: Cell<HWND> = const { Cell::new(null_mut()) }; // the Alt+Tab switcher
     pub(super) static SW: RefCell<(Vec<HWND>, usize)> = const { RefCell::new((Vec::new(), 0)) }; // its windows (z-order) and selection
+    static ORIGIN: Cell<HWND> = const { Cell::new(null_mut()) };
     pub(super) static SW_MON: Cell<RECT> = const { Cell::new(RECT { left: 0, top: 0, right: 0, bottom: 0 }) }; // the monitor it is shown on
     pub(super) static SW_CARDS: RefCell<(Vec<RECT>, Vec<Option<thumbs::Thumbnail>>)> = const { RefCell::new((Vec::new(), Vec::new())) }; // card rects, DWM previews
     pub(super) static SW_HOVER: Cell<Option<usize>> = const { Cell::new(None) };
@@ -17,23 +18,22 @@ thread_local! {
     pub(super) static SW_CLIP: Cell<Option<(RECT, HWND)>> = const { Cell::new(None) };
 }
 
-/// Per-monitor Alt+Tab: which of `wins` (in switcher order) the grid lists, in that order, and the monitor it goes on.
-/// Off: all of them and no monitor, without asking for any monitor. On: the monitor of `foreground` when it is listed,
-/// else the pointer's (`pointer`, asked only then); only the windows on it, also when that is one or none. No monitor
-/// known (the foreground's or the pointer's): nothing, never another monitor's windows. Kept free of Windows calls
-/// (`monitor_of` and `pointer` bring them) so it is tested on the host.
-pub(super) fn per_monitor<W: Copy + PartialEq, M: Copy + PartialEq>(
-    wins: &[W], foreground: Option<W>, monitor_of: impl Fn(W) -> Option<M>, pointer: impl FnOnce() -> Option<M>, on: bool,
-) -> (Vec<W>, Option<M>) {
-    if !on {
-        return (wins.to_vec(), None);
-    }
+/// Keep windows on the listed foreground window's monitor, falling back to the pointer
+/// only for an unlisted foreground. An unknown monitor leaves the list empty.
+fn per_monitor<W: Copy + PartialEq, M: Copy + PartialEq>(
+    wins: &mut Vec<W>, foreground: Option<W>, monitor_of: impl Fn(W) -> Option<M>, pointer: impl FnOnce() -> Option<M>, on: bool,
+) -> Option<M> {
+    if !on { return None; }
     let target = match foreground.filter(|f| wins.contains(f)) {
         Some(f) => monitor_of(f),
         None => pointer(),
     };
-    let Some(m) = target else { return (Vec::new(), None) };
-    (wins.iter().copied().filter(|&w| monitor_of(w) == Some(m)).collect(), Some(m))
+    if let Some(m) = target {
+        wins.retain(|&w| monitor_of(w) == Some(m));
+    } else {
+        wins.clear();
+    }
+    target
 }
 
 pub(super) unsafe fn alt_tab(back: bool) {
@@ -41,10 +41,7 @@ pub(super) unsafe fn alt_tab(back: bool) {
     if IsWindowVisible(sw) == 0 {
         let mut v: Vec<HWND> = Vec::new();
         EnumWindows(Some(collect), &mut v as *mut _ as LPARAM); // z-order: the active window first, then the one before it
-        // ... but the topmost band (always-on-top overlays) comes before every normal window there: tier it back (#549)
-        let with_topmost: Vec<(HWND, bool)> = v.iter().map(|&w| (w, GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0)).collect();
         let front = GetForegroundWindow(); // one snapshot: the order and the per-monitor pick must agree on the active window
-        v = alt_order::switcher_order(&with_topmost, Some(front));
         // per monitor: only the windows on the active window's monitor (the pointer's when the active window is not listed,
         // e.g. the desktop or the bar), shown on that monitor; one window or none too, never another monitor's. A minimized
         // window counts on the monitor of its restore rectangle (MonitorFromWindow uses it), where it comes back.
@@ -56,8 +53,7 @@ pub(super) unsafe fn alt_tab(back: bool) {
             if GetCursorPos(&mut p) != 0 { known(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST)) } else { known(crate::barmon::hmon()) }
         };
         let of = |w: HWND| known(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST));
-        let (listed, target) = per_monitor(&v, Some(front), of, pointer, i18n::style::alttab_per_monitor());
-        v = listed;
+        let target = per_monitor(&mut v, Some(front), of, pointer, i18n::style::alttab_per_monitor());
         if let Some(m) = target {
             let mut mi: MONITORINFO = zeroed();
             mi.cbSize = size_of::<MONITORINFO>() as u32;
@@ -74,6 +70,10 @@ pub(super) unsafe fn alt_tab(back: bool) {
             }
             return SWITCHING.store(false, Relaxed);
         }
+        // Filtering preserves z-order within each tier. Only query topmost styles for
+        // windows that made the grid, then move overlays behind normal windows (#549).
+        let with_topmost: Vec<_> = v.iter().map(|&w| (w, GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0)).collect();
+        v = alt_order::switcher_order(&with_topmost, Some(front));
         SW.set((v, if n == 1 { 0 } else if back { n - 1 } else { 1 }));
         SW_MON.set(mon);
         // a game in mouse-look clips the pointer to a pixel at its center and re-clips it while it keeps the focus, so the
@@ -81,6 +81,7 @@ pub(super) unsafe fn alt_tab(back: bool) {
         // the pointer go anywhere, and release the clip too in case it keeps it without the focus.
         let mut c: RECT = zeroed();
         let fg = GetForegroundWindow();
+        ORIGIN.set(fg);
         SW_CLIP.set(None);
         if GetClipCursor(&mut c) != 0 && clipped(&c) {
             SW_CLIP.set(Some((c, fg)));
@@ -88,11 +89,8 @@ pub(super) unsafe fn alt_tab(back: bool) {
             SetTimer(sw, SW_CLIP_TIMER, 10, None);
         }
         sw_layout(sw);
-        if SW_CLIP.get().is_some() {
-            let ex = GetWindowLongW(sw, GWL_EXSTYLE) as u32;
-            SetWindowLongW(sw, GWL_EXSTYLE, (ex & !WS_EX_NOACTIVATE) as i32);
-            force_fg(sw);
-        }
+        // Own the foreground until the handoff, even when the cursor was not clipped.
+        force_fg(sw);
     } else {
         SW.with_borrow_mut(|(v, i)| *i = if back { (*i + v.len() - 1) % v.len() } else { (*i + 1) % v.len() });
     }
@@ -142,39 +140,85 @@ pub(super) unsafe fn sw_remove_window(w: HWND) {
     }
 }
 
-/// Alt released: switch to the selected window (restored if minimized). Esc: just close.
+/// Ignore hidden helper windows (common with Qt / Chromium) but respect modal dialogs.
+unsafe fn active_popup(w: HWND) -> HWND {
+    let owner = GetAncestor(w, GA_ROOTOWNER);
+    let popup = GetLastActivePopup(if IsWindowEnabled(w) == 0 { owner } else { w });
+    if popup != w && !popup.is_null() && IsWindowVisible(popup) != 0
+        && IsWindowEnabled(popup) != 0
+        && GetWindowLongW(popup, GWL_EXSTYLE) as u32 & WS_EX_NOACTIVATE == 0
+        && GetAncestor(popup, GA_ROOTOWNER) == owner
+    { popup } else { w }
+}
+
+/// Submit the foreground change here. Queuing it behind a busy app on the switch
+/// worker would let the next Alt+Tab run against the previous foreground again.
+unsafe fn switch_to_card(w: HWND) {
+    let target = active_popup(w);
+    if GetForegroundWindow() == target && IsIconic(target) == 0 { return; }
+    let mut pid = 0;
+    GetWindowThreadProcessId(target, &mut pid);
+    if pid != 0 { AllowSetForegroundWindow(pid); }
+    // Keep slow cross-thread restores off the bar thread. Windows preserves
+    // WPF_RESTORETOMAXIMIZED, and the bar remembers windows it minimized itself.
+    if IsIconic(w) != 0 { restore_card(w); }
+    if target != w && IsIconic(target) != 0 { restore_card(target); }
+    if SetForegroundWindow(target) == 0 {
+        bring(target); // keep the existing worker fallback for a refused activation
+    }
+}
+
+fn handoff<T>(target: Option<T>, activate: impl FnOnce(T), hide: impl FnOnce()) {
+    if let Some(w) = target { activate(w); }
+    hide();
+}
+
+/// Task View without Explorer: the Alt+Tab grid, opened or closed by the bar's button and by Win+Tab.
+pub(super) unsafe fn toggle_task_grid() {
+    if IsWindowVisible(SWWND.get()) != 0 {
+        SWITCHING.store(false, Relaxed);
+        alt_done(true);
+    } else {
+        SWITCHING.store(true, Relaxed);
+        alt_tab(false);
+        // no Alt to release here, so an outside click has to close it (#863)
+        SetTimer(SWWND.get(), SW_OUTSIDE_TIMER, 30, None);
+    }
+}
+
 pub(super) unsafe fn alt_done(cancel: bool) {
-    ShowWindow(SWWND.get(), SW_HIDE);
-    KillTimer(SWWND.get(), SW_CLIP_TIMER);
-    KillTimer(SWWND.get(), SW_OUTSIDE_TIMER);
+    let sw = SWWND.get();
+    KillTimer(sw, SW_CLIP_TIMER);
+    KillTimer(sw, SW_OUTSIDE_TIMER);
+    let previous = ORIGIN.take();
+    let selected = SW.with_borrow(|(v, i)| v.get(*i).copied()).filter(|&w| IsWindowVisible(w) != 0);
+    let target = if cancel || selected.is_none() {
+        (GetForegroundWindow() == sw && IsWindowVisible(previous) != 0).then_some(previous)
+    } else { selected };
+    // Hiding the active popup first gives Windows a chance to reactivate the old app.
+    handoff(target, |w| {
+        if !cancel && w as isize != FS_WND.get() { FS_LEFT.set(now_ms()); }
+        switch_to_card(w);
+    }, || { ShowWindow(sw, SW_HIDE); });
     SW_HOVER.set(None);
     SW_CLOSE_PRESS.set(None);
     SW_CARDS.with_borrow_mut(|(r, ids)| {
-        thumbs::unregister(SWWND.get(), ids);
+        thumbs::unregister(sw, ids);
         r.clear();
     });
-    let (v, i) = SW.take();
-    let target = v.get(i).copied().filter(|&w| !cancel && IsWindowVisible(w) != 0);
-    if let Some(w) = target {
-        if w as isize != FS_WND.get() {
-            FS_LEFT.set(now_ms()); // the user left the fullscreen window: no settling wait (#269)
-        }
-        bring(w);
-    }
-    // we took the focus and made the switcher activatable because a game was clipping the pointer: put the style back,
-    // return the focus to that game on Esc, and give it its mouse-look clip back when we stay on / return to it
+    SW.take();
     if let Some((c, fg)) = SW_CLIP.take() {
-        let sw = SWWND.get();
-        let ex = GetWindowLongW(sw, GWL_EXSTYLE) as u32;
-        SetWindowLongW(sw, GWL_EXSTYLE, (ex | WS_EX_NOACTIVATE) as i32);
-        let return_to_game = cancel && IsWindowVisible(fg) != 0;
-        if return_to_game {
-            force_fg(fg);
-        }
-        if return_to_game || target == Some(fg) {
-            ClipCursor(&c);
-        }
+        if GetForegroundWindow() == fg { ClipCursor(&c); }
     }
+}
+
+#[test]
+fn switcher_hands_off_before_hiding() {
+    let order = RefCell::new(Vec::new());
+    handoff(Some(42), |w| order.borrow_mut().push(w), || order.borrow_mut().push(0));
+    assert_eq!(order.take(), [42, 0]);
+    handoff(None::<i32>, |_| unreachable!(), || order.borrow_mut().push(0));
+    assert_eq!(order.take(), [0]);
 }
 
 pub(super) unsafe extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -252,20 +296,27 @@ pub(super) unsafe extern "system" fn sw_proc(hwnd: HWND, msg: u32, wp: WPARAM, l
 
 #[cfg(test)]
 mod tests {
-    use super::per_monitor;
     use std::cell::Cell;
+
+    fn filtered(
+        wins: &[u32], foreground: Option<u32>, monitor_of: impl Fn(u32) -> Option<char>, pointer: impl FnOnce() -> Option<char>, on: bool,
+    ) -> (Vec<u32>, Option<char>) {
+        let mut ids = wins.to_vec();
+        let target = super::per_monitor(&mut ids, foreground, monitor_of, pointer, on);
+        (ids, target)
+    }
 
     // windows are numbers, monitors letters: 'P' the primary, 'S' a secondary
     fn on(wins: &[(u32, char)], foreground: Option<u32>, pointer: Option<char>) -> (Vec<u32>, Option<char>) {
         let ids: Vec<u32> = wins.iter().map(|w| w.0).collect();
-        per_monitor(&ids, foreground, |w| wins.iter().find(|x| x.0 == w).map(|x| x.1), || pointer, true)
+        filtered(&ids, foreground, |w| wins.iter().find(|x| x.0 == w).map(|x| x.1), || pointer, true)
     }
 
     // the pointer must not be asked when the foreground window is listed
     fn on_foreground(wins: &[(u32, char)], foreground: u32) -> (Vec<u32>, Option<char>) {
         let ids: Vec<u32> = wins.iter().map(|w| w.0).collect();
         let asked = Cell::new(false);
-        let r = per_monitor(&ids, Some(foreground), |w| wins.iter().find(|x| x.0 == w).map(|x| x.1), || { asked.set(true); Some('P') }, true);
+        let r = filtered(&ids, Some(foreground), |w| wins.iter().find(|x| x.0 == w).map(|x| x.1), || { asked.set(true); Some('P') }, true);
         assert!(!asked.get(), "the pointer was asked although the foreground window is listed");
         r
     }
@@ -273,9 +324,9 @@ mod tests {
     #[test]
     fn off_lists_every_window_in_order_without_asking_for_monitors() {
         let wins = [3, 1, 4, 2];
-        let r = per_monitor(&wins, Some(3), |_| -> Option<char> { panic!("monitor asked when off") }, || panic!("pointer asked when off"), false);
+        let r = filtered(&wins, Some(3), |_| -> Option<char> { panic!("monitor asked when off") }, || panic!("pointer asked when off"), false);
         assert_eq!(r, (vec![3, 1, 4, 2], None));
-        let r = per_monitor(&[] as &[u32], None, |_| -> Option<char> { panic!("monitor asked when off") }, || panic!("pointer asked when off"), false);
+        let r = filtered(&[], None, |_| -> Option<char> { panic!("monitor asked when off") }, || panic!("pointer asked when off"), false);
         assert_eq!(r, (vec![], None));
     }
 
@@ -338,19 +389,24 @@ mod tests {
         assert_eq!(on(&wins, Some(99), None), (vec![], None));
         // the foreground window's monitor is gone (window destroyed): the pointer does not stand in for it
         let ids = [1, 2, 3];
-        let r = per_monitor(&ids, Some(1), |w| [(2, 'P'), (3, 'S')].iter().find(|x| x.0 == w).map(|x| x.1), || Some('P'), true);
+        let r = filtered(&ids, Some(1), |w| [(2, 'P'), (3, 'S')].iter().find(|x| x.0 == w).map(|x| x.1), || Some('P'), true);
         assert_eq!(r, (vec![], None));
         // a window without a monitor is never listed
-        let r = per_monitor(&ids, Some(2), |w| [(1, 'P'), (2, 'P')].iter().find(|x| x.0 == w).map(|x| x.1), || None, true);
+        let r = filtered(&ids, Some(2), |w| [(1, 'P'), (2, 'P')].iter().find(|x| x.0 == w).map(|x| x.1), || None, true);
         assert_eq!(r, (vec![1, 2], Some('P')));
     }
 
     #[test]
     fn the_alt_order_tiers_survive_the_filter() {
         // z-order: a topmost overlay (1) first; the foreground (3) on a secondary, as are 4 and the overlay
-        let z = [(1, true, 'S'), (2, false, 'P'), (3, false, 'S'), (4, false, 'S')];
-        let order = super::super::alt_order::switcher_order(&z.map(|w| (w.0, w.1)), Some(3));
-        let r = per_monitor(&order, Some(3), |w| z.iter().find(|x| x.0 == w).map(|x| x.2), || Some('P'), true);
-        assert_eq!(r, (vec![3, 4, 1], Some('S')));
+        let z = [(1, 'S'), (2, 'P'), (3, 'S'), (4, 'S')];
+        let mut ids = z.map(|w| w.0).to_vec();
+        let buffer = ids.as_ptr();
+        let target = super::per_monitor(&mut ids, Some(3), |w| z.iter().find(|x| x.0 == w).map(|x| x.1), || Some('P'), true);
+        assert_eq!(target, Some('S'));
+        assert_eq!(ids.as_ptr(), buffer);
+        assert_eq!(ids, [1, 3, 4]);
+        let listed: Vec<_> = ids.iter().map(|&w| (w, w == 1)).collect();
+        assert_eq!(super::super::alt_order::switcher_order(&listed, Some(3)), [3, 4, 1]);
     }
 }

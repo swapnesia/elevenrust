@@ -3,16 +3,16 @@
 # cargo only rebuilds what changed, so this is also the fast path after editing one plugin.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-function Build([string]$dir, [string[]]$a) {
-    Push-Location $dir
-    try { cargo build --release @a; if ($LASTEXITCODE) { throw "cargo build failed in $dir" } } finally { Pop-Location }
-}
-Build $root '--workspace', '--exclude', 'plugin-launcher' # the launcher embeds payload\, so it is built after the copy
-Build "$root\plugins\rust-search" @()                     # outside the workspace (needs panic = unwind, see Cargo.toml)
+. "$PSScriptRoot\release-artifacts.ps1"
+$workspace = Get-ReleaseBinaries $root @('--workspace', '--exclude', 'plugin-launcher')
+$search = Get-ReleaseBinaries "$root\plugins\rust-search" @() # outside the workspace (needs panic = unwind)
+$binaries = $workspace + $search # duplicate filenames across workspaces are ambiguous
 New-Item -ItemType Directory -Force "$root\payload" | Out-Null
 foreach ($l in Get-Content "$root\payload.txt") {
     if ($l -match '^\s*(#|$)') { continue }
     $name, $src = $l -split '=', 2
-    Copy-Item (Join-Path $root $src.Trim()) (Join-Path "$root\payload" $name.Trim()) -Force
+    $bin = [IO.Path]::GetFileName($src.Trim())
+    if (!$binaries.ContainsKey($bin)) { throw "No release build artifact for $bin" }
+    Copy-Item -LiteralPath $binaries[$bin] -Destination (Join-Path "$root\payload" $name.Trim()) -Force
 }
 Write-Host "payload\ refreshed"

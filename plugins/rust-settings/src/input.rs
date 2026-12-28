@@ -300,7 +300,7 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
             // destructive ones need a second click on the same row
             Cmd::Uninstall(c, _) => {
                 if once_more(label) {
-                    say(if ext::uninstall(&c) { tf!("Запущено удаление «{}»", "Uninstalling \"{}\"", ja: "「{}」をアンインストールしています", pt: "Desinstalando \"{}\"", zh: "正在卸载“{}”", es: "Desinstalando «{}»", de: "„{}“ wird deinstalliert", fr: "Désinstallation de « {} »", tr: "\"{}\" kaldırılıyor", tw: "正在解除安裝「{}」", label) } else { tf!("Не удалось запустить удаление «{}»", "Could not start uninstalling \"{}\"", ja: "「{}」のアンインストールを開始できませんでした", pt: "Não foi possível iniciar a desinstalação de \"{}\"", zh: "无法开始卸载“{}”", es: "No se pudo iniciar la desinstalación de «{}»", de: "Deinstallation von „{}“ konnte nicht gestartet werden", fr: "Impossible de démarrer la désinstallation de « {} »", tr: "\"{}\" kaldırma işlemi başlatılamadı", tw: "無法開始解除安裝「{}」", label) });
+                    say(if ext::uninstall(&c) { tf!("Запущено удаление «{}»", "Uninstalling \"{}\"", ja: "「{}」をアンインストールしています", pt: "Desinstalando \"{}\"", zh: "正在卸载“{}”", es: "Desinstalando «{}»", de: "„{}“ wird deinstalliert", fr: "Désinstallation de « {} »", tr: "\"{}\" kaldırılıyor", tw: "正在解除安裝「{}」", ar: "جارٍ إلغاء تثبيت \"{}\"", uk: "Запущено видалення «{}»", pl: "Odinstalowywanie „{}”", label) } else { tf!("Не удалось запустить удаление «{}»", "Could not start uninstalling \"{}\"", ja: "「{}」のアンインストールを開始できませんでした", pt: "Não foi possível iniciar a desinstalação de \"{}\"", zh: "无法开始卸载“{}”", es: "No se pudo iniciar la desinstalación de «{}»", de: "Deinstallation von „{}“ konnte nicht gestartet werden", fr: "Impossible de démarrer la désinstallation de « {} »", tr: "\"{}\" kaldırma işlemi başlatılamadı", tw: "無法開始解除安裝「{}」", ar: "تعذر بدء إلغاء تثبيت \"{}\"", uk: "Не вдалося запустити видалення «{}»", pl: "Nie udało się rozpocząć odinstalowywania „{}”", label) });
                 }
             }
             Cmd::Restore(path) => {
@@ -324,20 +324,25 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
             c => {
                 APP.with_borrow_mut(|a| a.armed = None);
                 match c {
+                    Cmd::AdapterStatus(guid, up) => {
+                        if !net::status::open(hwnd, &guid, up) {
+                            say(t!("Не удалось открыть состояние адаптера", "Could not open adapter status", ar: "تعذّر فتح حالة المحوّل", ja: "アダプターの状態を開けませんでした", pt: "Não foi possível abrir o status do adaptador", zh: "无法打开适配器状态", cs: "Nepodařilo se otevřít stav adaptéru", es: "No se pudo abrir el estado del adaptador", de: "Adapterstatus konnte nicht geöffnet werden", fr: "Impossible d’ouvrir l’état de la carte", tr: "Bağdaştırıcı durumu açılamadı", tw: "無法開啟介面卡狀態", ko: "어댑터 상태를 열 수 없습니다", uk: "Не вдалося відкрити стан адаптера", pl: "Nie udało się otworzyć stanu karty").into());
+                        }
+                    }
                     Cmd::Vpn(v) => {
                         let name = v.name.clone();
                         if v.on {
                             std::thread::spawn(move || {
                                 ext::hang_up(&name);
-                                note(tf!("VPN «{}» отключён", "VPN \"{}\" disconnected", ja: "VPN「{}」を切断しました", pt: "VPN \"{}\" desconectada", zh: "VPN“{}”已断开", es: "VPN «{}» desconectada", de: "VPN „{}“ getrennt", fr: "VPN « {} » déconnecté", tr: "VPN \"{}\" bağlantısı kesildi", tw: "VPN「{}」已中斷連線", name));
+                                note(tf!("VPN «{}» отключён", "VPN \"{}\" disconnected", ja: "VPN「{}」を切断しました", pt: "VPN \"{}\" desconectada", zh: "VPN“{}”已断开", es: "VPN «{}» desconectada", de: "VPN „{}“ getrennt", fr: "VPN « {} » déconnecté", tr: "VPN \"{}\" bağlantısı kesildi", tw: "VPN「{}」已中斷連線", ar: "انقطع اتصال VPN \"{}\"", uk: "VPN «{}» відключено", pl: "Rozłączono VPN „{}”", name));
                             });
                         } else {
-                            say(tf!("Подключение к «{}»…", "Connecting to \"{}\"…", ja: "「{}」に接続中…", pt: "Conectando a \"{}\"…", zh: "正在连接“{}”…", es: "Conectando a «{}»…", de: "Verbindung mit „{}“ wird hergestellt …", fr: "Connexion à « {} »…", tr: "\"{}\" ağına bağlanılıyor…", tw: "正在連線至「{}”…", name));
-                            std::thread::spawn(move || note(ext::dial(&name, v.pbk.as_deref()).map_or_else(|e| e, |_| tf!("VPN «{}» подключён", "VPN \"{}\" connected", ja: "VPN「{}」に接続しました", pt: "VPN \"{}\" conectada", zh: "VPN“{}”已连接", es: "VPN «{}» conectada", de: "VPN „{}“ verbunden", fr: "VPN « {} » connecté", tr: "VPN \"{}\" bağlandı", tw: "VPN「{}」已連線", name))));
+                            say(tf!("Подключение к «{}»…", "Connecting to \"{}\"…", ja: "「{}」に接続中…", pt: "Conectando a \"{}\"…", zh: "正在连接“{}”…", es: "Conectando a «{}»…", de: "Verbindung mit „{}“ wird hergestellt …", fr: "Connexion à « {} »…", tr: "\"{}\" ağına bağlanılıyor…", tw: "正在連線至「{}”…", ar: "جارٍ الاتصال بـ\"{}\"…", uk: "Підключення до «{}»…", pl: "Łączenie z „{}”…", name));
+                            std::thread::spawn(move || note(ext::dial(&name, v.pbk.as_deref()).map_or_else(|e| e, |_| tf!("VPN «{}» подключён", "VPN \"{}\" connected", ja: "VPN「{}」に接続しました", pt: "VPN \"{}\" conectada", zh: "VPN“{}”已连接", es: "VPN «{}» conectada", de: "VPN „{}“ verbunden", fr: "VPN « {} » connecté", tr: "VPN \"{}\" bağlandı", tw: "VPN「{}」已連線", ar: "اتصل VPN \"{}\"", uk: "VPN «{}» підключено", pl: "Połączono VPN „{}”", name))));
                         }
                     }
                     Cmd::CleanTemp => {
-                        say(t!("Очистка…", "Cleaning…", ja: "クリーンアップ中…", pt: "Limpando…", zh: "正在清理…", es: "Limpiando…", de: "Bereinigung läuft …", fr: "Nettoyage…", tr: "Temizleniyor…", tw: "正在清理…").into());
+                        say(t!("Очистка…", "Cleaning…", ja: "クリーンアップ中…", pt: "Limpando…", zh: "正在清理…", es: "Limpiando…", de: "Bereinigung läuft …", fr: "Nettoyage…", tr: "Temizleniyor…", tw: "正在清理…", ar: "جارٍ التنظيف…", uk: "Очищення…", pl: "Czyszczenie…").into());
                         ext::clean_temp(note);
                     }
         Cmd::UiFont => {
@@ -346,7 +351,7 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                 match winrust_common::style::set_custom_ui_font(&name) {
                     Ok(()) => {
                         sync_ui_font_row(hwnd);
-                        say(tf!("Шрифт изменён: {}", "UI font changed: {}", tw: "介面字型已變更：{}", name));
+                        say(tf!("Шрифт изменён: {}", "UI font changed: {}", tw: "介面字型已變更：{}", ar: "تغيّر خط واجهة المستخدم: {}", uk: "Шрифт змінено: {}", pl: "Zmieniono czcionkę interfejsu: {}", name));
                     }
                     Err(e) => say(e),
                 }
@@ -356,7 +361,7 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
             match winrust_common::style::set_custom_ui_font("") {
                 Ok(()) => {
                     sync_ui_font_row(hwnd);
-                    say(t!("Шрифт интерфейса сброшен", "UI font reset to default", tw: "介面字型已重設為預設值").into());
+                    say(t!("Шрифт интерфейса сброшен", "UI font reset to default", tw: "介面字型已重設為預設值", ar: "أُعيد خط واجهة المستخدم إلى الافتراضي", uk: "Шрифт інтерфейсу скинуто", pl: "Przywrócono domyślną czcionkę interfejsu").into());
                 }
                 Err(e) => say(e),
             }
@@ -364,7 +369,7 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
         Cmd::Wallpaper => {
                         if sys::pick_wallpaper(hwnd).is_ok() {
                             winrust_common::live_wallpaper::off();
-                            say(t!("Обои изменены", "Wallpaper changed", ja: "壁紙を変更しました", pt: "Plano de fundo alterado", es: "Fondo de pantalla cambiado", de: "Hintergrundbild geändert", fr: "Fond d’écran modifié", tr: "Duvar kâğıdı değiştirildi", tw: "桌布已變更").into());
+                            say(t!("Обои изменены", "Wallpaper changed", ja: "壁紙を変更しました", pt: "Plano de fundo alterado", es: "Fondo de pantalla cambiado", de: "Hintergrundbild geändert", fr: "Fond d’écran modifié", tr: "Duvar kâğıdı değiştirildi", tw: "桌布已變更", uk: "Шпалери змінено", ar: "تغيّرت الخلفية", pl: "Zmieniono tapetę").into());
                         }
                     }
                     Cmd::ToggleBuiltinWallpapers => {
@@ -381,7 +386,7 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                         match gallery::apply_selected() {
                             Ok(gallery::ApplyOutcome::Confirmed) => {
                                 winrust_common::live_wallpaper::off();
-                                say(t!("Обои изменены", "Wallpaper changed").into());
+                                say(t!("Обои изменены", "Wallpaper changed", uk: "Шпалери змінено", ar: "تغيّرت الخلفية", pl: "Zmieniono tapetę").into());
                             }
                             Ok(gallery::ApplyOutcome::Unverified) => say(t!(
                                 "Не удалось подтвердить смену обоев в Windows. Живые обои оставлены без изменений.",
@@ -431,7 +436,7 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                     Cmd::OpenShortcuts(tool) => {
                         if !winrust_common::shortcuts::open_tool(tool) {
                             if winrust_common::shortcuts::open_file_in_notepad() {
-                                say(t!("rust-shortcuts не установлен — файл shortcuts.txt открыт в Блокноте.", "rust-shortcuts is not installed — opened shortcuts.txt in Notepad.", ja: "rust-shortcuts が未導入のため、shortcuts.txt をメモ帳で開きました。", pt: "rust-shortcuts não está instalado — shortcuts.txt aberto no Bloco de Notas.", zh: "未安装 rust-shortcuts，已用记事本打开 shortcuts.txt。", tw: "尚未安裝 rust-shortcuts，已用記事本開啟 shortcuts.txt。").into());
+                                say(t!("rust-shortcuts не установлен — файл shortcuts.txt открыт в Блокноте.", "rust-shortcuts is not installed — opened shortcuts.txt in Notepad.", ja: "rust-shortcuts が未導入のため、shortcuts.txt をメモ帳で開きました。", pt: "rust-shortcuts não está instalado — shortcuts.txt aberto no Bloco de Notas.", zh: "未安装 rust-shortcuts，已用记事本打开 shortcuts.txt。", tw: "尚未安裝 rust-shortcuts，已用記事本開啟 shortcuts.txt。", ar: "rust-shortcuts غير مثبت — فُتح shortcuts.txt في المفكرة.", uk: "rust-shortcuts не встановлено — файл shortcuts.txt відкрито в Блокноті.", pl: "rust-shortcuts nie jest zainstalowany — otwarto shortcuts.txt w Notatniku.").into());
                             } else {
                                 say(t!("Установите rust-shortcuts через установщик ElevenRust.", "Install rust-shortcuts from the ElevenRust setup.", ja: "ElevenRust セットアップから rust-shortcuts をインストールしてください。", pt: "Instale o rust-shortcuts pelo instalador da ElevenRust.", zh: "请先通过 ElevenRust 安装程序安装 rust-shortcuts。", tw: "請透過 ElevenRust 安裝程式安裝 rust-shortcuts。").into());
                             }
@@ -439,11 +444,11 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                     }
                     Cmd::EmptyBin => {
                         if ext::empty_bin(hwnd) {
-                            say(t!("Корзина очищена", "Recycle Bin emptied", ja: "ごみ箱を空にしました", pt: "Lixeira esvaziada", zh: "回收站已清空", es: "Papelera de reciclaje vaciada", de: "Papierkorb geleert", fr: "Corbeille vidée", tr: "Geri Dönüşüm Kutusu boşaltıldı", tw: "資源回收筒已清空").into());
+                            say(t!("Корзина очищена", "Recycle Bin emptied", ja: "ごみ箱を空にしました", pt: "Lixeira esvaziada", zh: "回收站已清空", es: "Papelera de reciclaje vaciada", de: "Papierkorb geleert", fr: "Corbeille vidée", tr: "Geri Dönüşüm Kutusu boşaltıldı", tw: "資源回收筒已清空", ar: "أُفرغت سلة المحذوفات", uk: "Кошик очищено", pl: "Opróżniono Kosz").into());
                         }
                     }
                     Cmd::BtPair(id) => {
-                        say(t!("Сопряжение…", "Pairing…", ja: "ペアリング中…", pt: "Pareando…", zh: "正在配对…", es: "Emparejando…", de: "Koppeln …", fr: "Association…", tr: "Eşleştiriliyor…", tw: "正在配對…").into());
+                        say(t!("Сопряжение…", "Pairing…", ja: "ペアリング中…", pt: "Pareando…", zh: "正在配对…", es: "Emparejando…", de: "Koppeln …", fr: "Association…", tr: "Eşleştiriliyor…", tw: "正在配對…", ar: "جارٍ الاقتران…", uk: "Сполучення…", pl: "Parowanie…").into());
                         bt::pair(id, ping);
                     }
                     Cmd::BtScan => {
@@ -452,7 +457,7 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                     }
                     Cmd::BtFiles(arg) => {
                         if std::process::Command::new("fsquirt.exe").arg(arg).spawn().is_err() {
-                            say(t!("Мастер передачи файлов Bluetooth (fsquirt.exe) не найден", "The Bluetooth file transfer wizard (fsquirt.exe) was not found", ja: "Bluetooth ファイル転送ウィザード (fsquirt.exe) が見つかりません", pt: "O assistente de transferência de arquivos Bluetooth (fsquirt.exe) não foi encontrado", zh: "找不到蓝牙文件传输向导（fsquirt.exe）", es: "No se encontró el asistente de transferencia de archivos Bluetooth (fsquirt.exe)", de: "Der Bluetooth-Dateiübertragungs-Assistent (fsquirt.exe) wurde nicht gefunden", fr: "L’assistant de transfert de fichiers Bluetooth (fsquirt.exe) est introuvable", tr: "Bluetooth dosya aktarım sihirbazı (fsquirt.exe) bulunamadı", tw: "找不到藍牙檔案傳輸精靈（fsquirt.exe）").into());
+                            say(t!("Мастер передачи файлов Bluetooth (fsquirt.exe) не найден", "The Bluetooth file transfer wizard (fsquirt.exe) was not found", ja: "Bluetooth ファイル転送ウィザード (fsquirt.exe) が見つかりません", pt: "O assistente de transferência de arquivos Bluetooth (fsquirt.exe) não foi encontrado", zh: "找不到蓝牙文件传输向导（fsquirt.exe）", es: "No se encontró el asistente de transferencia de archivos Bluetooth (fsquirt.exe)", de: "Der Bluetooth-Dateiübertragungs-Assistent (fsquirt.exe) wurde nicht gefunden", fr: "L’assistant de transfert de fichiers Bluetooth (fsquirt.exe) est introuvable", tr: "Bluetooth dosya aktarım sihirbazı (fsquirt.exe) bulunamadı", tw: "找不到藍牙檔案傳輸精靈（fsquirt.exe）", ar: "لم يتم العثور على معالج نقل ملفات Bluetooth (fsquirt.exe)", uk: "Майстер передавання файлів Bluetooth (fsquirt.exe) не знайдено", pl: "Nie znaleziono kreatora transferu plików Bluetooth (fsquirt.exe)").into());
                         }
                     }
                     Cmd::WinRustUpdate => run_winrust(""),

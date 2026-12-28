@@ -113,6 +113,7 @@ fn candidate(release: &serde_json::Value) -> Option<(&str, Vec<u64>)> {
     Some((tag, version))
 }
 
+#[cfg(test)]
 pub(crate) fn latest(
     current: &str, key: &str, fetch: impl FnMut(&str, usize) -> Result<Vec<u8>, String>,
 ) -> Result<Option<VerifiedInstaller>, DownloadError> {

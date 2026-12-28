@@ -82,10 +82,10 @@ pub(super) unsafe fn on_create(h: HWND) -> LRESULT {
             THUMBS.store(thumbs, Relaxed);
             ST.with_borrow_mut(|st| { st.himl = himl as isize; st.thumbs = thumbs; });
             // the same columns, in the same order, as Explorer's details view
-            col(list, 0, t!("Имя", "Name", ja: "名前", pt: "Nome", zh: "名称", es: "Nombre", fr: "Nom", tr: "Ad", tw: "名稱", ko: "이름"), ui::sc(360));
-            col(list, 1, t!("Дата изменения", "Date modified", ja: "更新日時", pt: "Data de modificação", zh: "修改日期", es: "Fecha de modificación", de: "Änderungsdatum", fr: "Date de modification", tr: "Değiştirilme tarihi", tw: "修改日期"), ui::sc(160));
-            col(list, 2, t!("Тип", "Type", ja: "種類", pt: "Tipo", zh: "类型", es: "Tipo", de: "Typ", tr: "Tür", tw: "類型", ko: "유형"), ui::sc(140));
-            col(list, 3, t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小", es: "Tamaño", de: "Größe", fr: "Taille", tr: "Boyut", tw: "大小", ko: "크기"), ui::sc(96));
+            col(list, 0, t!("Имя", "Name", ja: "名前", pt: "Nome", zh: "名称", es: "Nombre", fr: "Nom", tr: "Ad", tw: "名稱", ko: "이름", ar: "الاسم", uk: "Ім'я", pl: "Nazwa"), ui::sc(360));
+            col(list, 1, t!("Дата изменения", "Date modified", ja: "更新日時", pt: "Data de modificação", zh: "修改日期", es: "Fecha de modificación", de: "Änderungsdatum", fr: "Date de modification", tr: "Değiştirilme tarihi", tw: "修改日期", ar: "تاريخ التعديل", uk: "Дата змінення", pl: "Data modyfikacji"), ui::sc(160));
+            col(list, 2, t!("Тип", "Type", ja: "種類", pt: "Tipo", zh: "类型", es: "Tipo", de: "Typ", tr: "Tür", tw: "類型", ko: "유형", ar: "النوع", uk: "Тип", pl: "Typ"), ui::sc(140));
+            col(list, 3, t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小", es: "Tamaño", de: "Größe", fr: "Taille", tr: "Boyut", tw: "大小", ko: "크기", ar: "الحجم", uk: "Розмір", pl: "Rozmiar"), ui::sc(96));
             ui::style_browser_list(list, edit);
             if single_click() { put(list, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_ONECLICKACTIVATE as usize, LVS_EX_ONECLICKACTIVATE as isize); }
             preview::attach(list);
@@ -224,7 +224,7 @@ pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
 /// LVN_BEGINLABELEDIT puts the typed text back and selects it (#683).
 pub(super) unsafe fn retry_rename(h: HWND) {
     let Some((i, _, _)) = RETRY.with_borrow(|r| r.clone()) else { return };
-    warn(h, t!("Имя файла не может содержать ни один из следующих символов:\n\\ / : * ? \" < > |", "A file name can't contain any of the following characters:\n\\ / : * ? \" < > |", ja: "ファイル名に次の文字を含めることはできません:\n\\ / : * ? \" < > |", pt: "Um nome de arquivo não pode conter nenhum dos seguintes caracteres:\n\\ / : * ? \" < > |", zh: "文件名不能包含以下任何字符:\n\\ / : * ? \" < > |", es: "Un nombre de archivo no puede contener ninguno de los siguientes caracteres:\n\\ / : * ? \" < > |", de: "Ein Dateiname darf keines der folgenden Zeichen enthalten:\n\\ / : * ? \" < > |", fr: "Un nom de fichier ne peut contenir aucun des caractères suivants :\n\\ / : * ? \" < > |", tr: "Dosya adı aşağıdaki karakterlerden hiçbirini içeremez:\n\\ / : * ? \" < > |", tw: "檔案名稱不能包含以下任何字元:\n\\ / : * ? \" < > |"));
+    warn(h, t!("Имя файла не может содержать ни один из следующих символов:\n\\ / : * ? \" < > |", "A file name can't contain any of the following characters:\n\\ / : * ? \" < > |", ja: "ファイル名に次の文字を含めることはできません:\n\\ / : * ? \" < > |", pt: "Um nome de arquivo não pode conter nenhum dos seguintes caracteres:\n\\ / : * ? \" < > |", zh: "文件名不能包含以下任何字符:\n\\ / : * ? \" < > |", es: "Un nombre de archivo no puede contener ninguno de los siguientes caracteres:\n\\ / : * ? \" < > |", de: "Ein Dateiname darf keines der folgenden Zeichen enthalten:\n\\ / : * ? \" < > |", fr: "Un nom de fichier ne peut contenir aucun des caractères suivants :\n\\ / : * ? \" < > |", tr: "Dosya adı aşağıdaki karakterlerden hiçbirini içeremez:\n\\ / : * ? \" < > |", tw: "檔案名稱不能包含以下任何字元:\n\\ / : * ? \" < > |", ar: "لا يمكن أن يحتوي اسم ملف على أي من الأحرف التالية:\n\\ / : * ؟ \" < > |", uk: "Ім'я файлу не може містити жодного з таких символів:\n\\ / : * ? \" < > |", pl: "Nazwa pliku nie może zawierać żadnego z następujących znaków:\n\\ / : * ? \" < > |"));
     let list = ST.with_borrow(|st| st.list);
     SetFocus(list);
     put(list, LVM_EDITLABELW, i, 0); // LVN_BEGINLABELEDIT consumes RETRY and restores the text
@@ -256,6 +256,7 @@ unsafe fn renamed(h: HWND, i: usize, old: &str, from: &Path, new: &str, dir: &Pa
 /// Shows the new name of row `i` after the rename box closed: the grouped icon list keeps its items' text outside
 /// the callback, the rest ask for the text themselves on the repaint caused by `LVM_REDRAWITEMS`.
 pub(super) unsafe fn show_renamed((i, name): (usize, String)) {
+    icon_groups_changed();
     let (list, grouped) = ST.with_borrow(|st| (st.list, st.grouped_icons));
     if !ST.with_borrow(|st| st.rows.get(i).is_some_and(|r| r.name == name)) { return; }
     if grouped {
@@ -429,18 +430,18 @@ pub(super) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
                     desk::drag_icon(h, list);
                 }
                 if !paths.is_empty() {
-                    if desk() { let p = (*(lp as *const NMLISTVIEW)).ptAction; desk::drag_start((p.x, p.y)); }
-                    let drag_bmp = if desk() {
-                        let i = put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
-                        let sys = usize::try_from(i).map_or(-1, row_icon);
-                        let px = ui::sc(desk_metrics::desktop_metrics(desktop_scale()).0).max(1);
-                        (sys >= 0).then(|| desk_icons::make_drag_hbitmap(sys, px, paths.len()))
-                    } else { None };
-                    let r = sh::drag(h, list as _, &paths, drag_bmp);
+                    let is_desk = desk();
+                    if is_desk {
+                        let p = (*(lp as *const NMLISTVIEW)).ptAction;
+                        desk::drag_start((p.x, p.y));
+                        desk::drag_preview_begin(list);
+                    }
+                    // Desktop drags draw their own snapped target preview; the OLE drag gets no separate floating image.
+                    let r = if is_desk { sh::drag(h, std::ptr::null_mut(), &paths) } else { sh::drag(h, list as _, &paths) };
                     drag_log(&format!("drag finished: {r:?}"));
                     if desk() { desk::forget_if_cancelled(); }
                     // dropped on the desktop itself: the icons were moved (or went into a folder icon), no reload needed
-                    let handled = desk() && desk::drag_end(h, list);
+                    let handled = is_desk && desk::drag_end(h, list);
                     drag_log(&format!("moved on the desktop: {handled}"));
                     if !handled { reload(h); }
                 }
@@ -450,6 +451,7 @@ pub(super) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
 
             }
             LVN_BEGINLABELEDITW => {
+                preview::hide();
                 EDITING.take();
                 if showing_drives() { return 1; }
                 let idx = usize::try_from((*(lp as *const NMLVDISPINFOW)).item.iItem).ok();
@@ -523,9 +525,9 @@ unsafe fn list_menu(h: HWND, i: isize, at: POINT) {
     if showing_drives() {
         if let Some(drive) = drive_at(i) {
             let menu = CreatePopupMenu();
-            menu::item(menu, 1, "\u{E838}", t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开", es: "Abrir", de: "Öffnen", fr: "Ouvrir", tr: "Aç", tw: "開啟", ko: "열기"), false);
+            menu::item(menu, 1, "\u{E838}", t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开", es: "Abrir", de: "Öffnen", fr: "Ouvrir", tr: "Aç", tw: "開啟", ko: "열기", ar: "فتح", uk: "Відкрити", pl: "Otwórz"), false);
             menu::item(menu, 3, "\u{E8A7}", open_tab_label(), false);
-            menu::item(menu, 2, "\u{E946}", t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性", es: "Propiedades", de: "Eigenschaften", fr: "Propriétés", tr: "Özellikler", tw: "內容"), false);
+            menu::item(menu, 2, "\u{E946}", t!("Свойства", "Properties", ja: "プロパティ", pt: "Propriedades", zh: "属性", es: "Propiedades", de: "Eigenschaften", fr: "Propriétés", tr: "Özellikler", tw: "內容", uk: "Властивості", pl: "Właściwości", ar: "خصائص"), false);
             match menu::track(h, menu) { 1 => load(h, drive), 3 => tab_open(drive), 2 => properties(&drive), _ => {} }
         } else { bg_menu(h, Some(at)); }
         return;
@@ -686,12 +688,12 @@ pub(super) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
     }
     if mods == sc::MOD_SHIFT && vk == 0x2E && !paths.is_empty() && !in_zip() {
         // permanent delete: ask first (like Explorer), then background, multi-threaded, so a huge folder never freezes the UI
-        let title = t!("Удаление файлов", "Delete File", ja: "ファイルの削除", pt: "Excluir arquivo", zh: "删除文件", es: "Eliminar archivo", de: "Datei löschen", fr: "Supprimer le fichier", tr: "Dosyayı sil", tw: "刪除檔案", ko: "파일 삭제");
+        let title = t!("Удаление файлов", "Delete File", ja: "ファイルの削除", pt: "Excluir arquivo", zh: "删除文件", es: "Eliminar archivo", de: "Datei löschen", fr: "Supprimer le fichier", tr: "Dosyayı sil", tw: "刪除檔案", ko: "파일 삭제", ar: "حذف الملف", uk: "Видалення файлу", pl: "Usuwanie pliku");
         let prompt = if paths.len() == 1 {
             let name = paths[0].file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            tf!("Вы действительно хотите безвозвратно удалить «{}»?", "Are you sure you want to permanently delete \"{}\"?", ja: "「{}」を完全に削除してもよろしいですか?", pt: "Tem certeza de que deseja excluir \"{}\" permanentemente?", zh: "确实要永久删除“{}”吗？", es: "¿Seguro que quieres eliminar \"{}\" de forma permanente?", de: "Möchten Sie \"{}\" wirklich endgültig löschen?", fr: "Voulez-vous vraiment supprimer définitivement « {} » ?", tr: "\"{}\" öğesini kalıcı olarak silmek istediğinizden emin misiniz?", tw: "確定要永久刪除「{}」嗎？", ko: "\"{}\"을(를) 영구적으로 삭제하시겠습니까?", name)
+            tf!("Вы действительно хотите безвозвратно удалить «{}»?", "Are you sure you want to permanently delete \"{}\"?", ja: "「{}」を完全に削除してもよろしいですか?", pt: "Tem certeza de que deseja excluir \"{}\" permanentemente?", zh: "确实要永久删除“{}”吗？", es: "¿Seguro que quieres eliminar \"{}\" de forma permanente?", de: "Möchten Sie \"{}\" wirklich endgültig löschen?", fr: "Voulez-vous vraiment supprimer définitivement « {} » ?", tr: "\"{}\" öğesini kalıcı olarak silmek istediğinizden emin misiniz?", tw: "確定要永久刪除「{}」嗎？", ko: "\"{}\"을(를) 영구적으로 삭제하시겠습니까?", ar: "هل أنت متأكد أنك تريد حذف \"{}\" نهائيًا؟", uk: "Ви дійсно хочете назавжди видалити «{}»?", pl: "Czy na pewno chcesz trwale usunąć „{}”?", name)
         } else {
-            tf!("Вы действительно хотите безвозвратно удалить эти элементы ({})?", "Are you sure you want to permanently delete these {} items?", ja: "これらの {} 個の項目を完全に削除してもよろしいですか?", pt: "Tem certeza de que deseja excluir estes {} itens permanentemente?", zh: "确定要永久删除这 {} 个项目吗？", es: "¿Seguro que quieres eliminar estos {} elementos de forma permanente?", de: "Möchten Sie diese {} Elemente wirklich endgültig löschen?", fr: "Voulez-vous vraiment supprimer définitivement ces {} éléments ?", tr: "Bu {} öğeyi kalıcı olarak silmek istediğinizden emin misiniz?", tw: "確定要永久刪除這 {} 個項目嗎？", ko: "이 {}개 항목을 영구적으로 삭제하시겠습니까?", paths.len())
+            tf!("Вы действительно хотите безвозвратно удалить эти элементы ({})?", "Are you sure you want to permanently delete these {} items?", ja: "これらの {} 個の項目を完全に削除してもよろしいですか?", pt: "Tem certeza de que deseja excluir estes {} itens permanentemente?", zh: "确定要永久删除这 {} 个项目吗？", es: "¿Seguro que quieres eliminar estos {} elementos de forma permanente?", de: "Möchten Sie diese {} Elemente wirklich endgültig löschen?", fr: "Voulez-vous vraiment supprimer définitivement ces {} éléments ?", tr: "Bu {} öğeyi kalıcı olarak silmek istediğinizden emin misiniz?", tw: "確定要永久刪除這 {} 個項目嗎？", ko: "이 {}개 항목을 영구적으로 삭제하시겠습니까?", ar: "هل أنت متأكد أنك تريد حذف هذه العناصر الـ{} نهائيًا؟", uk: "Ви дійсно хочете назавжди видалити ці елементи ({})?", pl: "Czy na pewno chcesz trwale usunąć te elementy ({})?", paths.len())
         };
         if MessageBoxW(h, w(&prompt).as_ptr(), w(title).as_ptr(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES {
             if paths.iter().all(|p| p.has_root() && fs::symlink_metadata(p).is_ok()) {

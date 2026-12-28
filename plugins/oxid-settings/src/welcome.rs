@@ -16,10 +16,10 @@ const SIZES: [usize; 3] = [1, 2, 4];
 
 fn tips() -> [(Icon, Color, &'static str); 5] {
     [
-        (Icon::Gear, Color::INDIGO, t!("Нажмите правой кнопкой по доку и выберите «Настройки Oxid», чтобы вернуться к этим параметрам.", "Right-click the dock and choose Oxid settings to come back to all of this.", tw: "在 Dock 上按右鍵並選擇「Oxid 設定」，即可隨時回到這些設定。")),
-        (Icon::Camera, Color::BLUE, t!("Print Screen позволяет выбрать область экрана. Нажмите на уведомление после снимка, чтобы сделать пометки.", "Print Screen lets you pick an area. Click the notice that follows to mark the picture up.", tw: "按下 Print Screen 可選取擷取區域。點選隨後出現的通知即可在圖片上加上標記。")),
-        (Icon::Layers, Color::PURPLE, t!("Наведите курсор на приложение на доке, чтобы увидеть его окна, и нажмите на нужное.", "Point at an app on the dock to see its windows, then click the one you want.", tw: "將游標移至 Dock 上的應用程式即可檢視其視窗，點選即可切換。")),
-        (Icon::Window, Color::TEAL, t!("Нажмите в правый нижний угол экрана, чтобы показать рабочий стол.", "Click the bottom right corner of the screen to show the desktop.", tw: "點選螢幕右下角即可顯示桌面。")),
+        (Icon::Gear, Color::INDIGO, t!("Нажмите правой кнопкой по доку и выберите «Настройки Oxid», чтобы вернуться к этим параметрам.", "Right-click the dock and choose Oxid settings to come back to all of this.", tw: "在 Dock 上按右鍵並選擇「Oxid 設定」，即可隨時回到這些設定。", ar: "انقر بزر الماوس الأيمن على شريط الإرساء واختر إعدادات Oxid للعودة إلى كل هذا.", uk: "Натисніть правою кнопкою на док і виберіть «Налаштування Oxid», щоб повернутися до цих параметрів.", pl: "Kliknij dok prawym przyciskiem i wybierz Ustawienia Oxid, aby wrócić do tych opcji.")),
+        (Icon::Camera, Color::BLUE, t!("Print Screen позволяет выбрать область экрана. Нажмите на уведомление после снимка, чтобы сделать пометки.", "Print Screen lets you pick an area. Click the notice that follows to mark the picture up.", tw: "按下 Print Screen 可選取擷取區域。點選隨後出現的通知即可在圖片上加上標記。", ar: "يتيح لك Print Screen اختيار منطقة. انقر على الإشعار الذي يليه للتعليق على الصورة.", uk: "Print Screen дає змогу вибрати область екрана. Натисніть сповіщення після знімка, щоб додати позначки.", pl: "Print Screen pozwala zaznaczyć obszar. Kliknij powiadomienie, które się pojawi, aby nanieść adnotacje na obraz.")),
+        (Icon::Layers, Color::PURPLE, t!("Наведите курсор на приложение на доке, чтобы увидеть его окна, и нажмите на нужное.", "Point at an app on the dock to see its windows, then click the one you want.", tw: "將游標移至 Dock 上的應用程式即可檢視其視窗，點選即可切換。", ar: "أشِر إلى تطبيق على شريط الإرساء لرؤية نوافذه، ثم انقر على النافذة التي تريدها.", uk: "Наведіть курсор на програму на доці, щоб побачити її вікна, і натисніть потрібне.", pl: "Wskaż aplikację w doku, aby zobaczyć jej okna, a potem kliknij to, które chcesz.")),
+        (Icon::Window, Color::TEAL, t!("Нажмите в правый нижний угол экрана, чтобы показать рабочий стол.", "Click the bottom right corner of the screen to show the desktop.", tw: "點選螢幕右下角即可顯示桌面。", ar: "انقر على الزاوية السفلية اليمنى من الشاشة لإظهار سطح المكتب.", uk: "Натисніть у правий нижній кут екрана, щоб показати робочий стіл.", pl: "Kliknij prawy dolny róg ekranu, aby pokazać pulpit.")),
         (Icon::Info, Color::ORANGE, t!("Не подошло? Переключите стиль через контекстное меню панели или удалите ElevenRust через WinRust.exe или Параметры Windows -> Установленные приложения.", "Not for you? Switch style from the bar's right-click menu, or uninstall via WinRust.exe or Windows Settings -> Installed apps.", tw: "不習慣嗎？可從工作列的右鍵功能表切換樣式，或透過 WinRust.exe 或「Windows 設定 → 已安裝的應用程式」解除安裝。")),
     ]
 }
@@ -32,10 +32,10 @@ pub(crate) fn size_of(dock: u8) -> usize {
 /// What a maximized window does, in the user's words.
 fn maximized(fill: usize, float: usize) -> &'static str {
     match (fill, float) {
-        (0, _) => t!("Развёрнутые окна останавливаются над доком, поэтому он всегда на виду.", "Windows you maximize stop above the dock, so it is always in view.", tw: "最大化視窗會停留在 Dock 上方，讓 Dock 始終保持可見。"),
-        (_, 0) => t!("Развёрнутые окна занимают весь экран. Док сворачивается в небольшой выступ у нижнего края: наведите на него, и док поднимется.", "Windows you maximize take the whole screen. The dock folds into a small notch on the bottom edge: point at it and the dock stands up.", tw: "最大化視窗會佔滿整個螢幕。Dock 會收合為螢幕底部的精簡底座：將游標移至上方即可展開 Dock。"),
-        (_, 1) => t!("Развёрнутые окна занимают весь экран. Док скрывается, пока курсор не коснётся нижнего края экрана.", "Windows you maximize take the whole screen. The dock hides until the pointer reaches the bottom edge.", tw: "最大化視窗會佔滿整個螢幕。Dock 會完全隱藏，直到游標移至螢幕底部邊緣時才顯示。"),
-        _ => t!("Развёрнутые окна занимают весь экран, а док остаётся поверх них.", "Windows you maximize take the whole screen, and the dock stays on top of them.", tw: "最大化視窗會佔滿整個螢幕，而 Dock 會持續顯示於上方。"),
+        (0, _) => t!("Развёрнутые окна останавливаются над доком, поэтому он всегда на виду.", "Windows you maximize stop above the dock, so it is always in view.", tw: "最大化視窗會停留在 Dock 上方，讓 Dock 始終保持可見。", ar: "النوافذ التي تكبّرها تتوقف فوق شريط الإرساء، فيبقى دائمًا في مرأى العين.", uk: "Розгорнуті вікна зупиняються над доком, тому він завжди на видноті.", pl: "Zmaksymalizowane okna kończą się nad dokiem, więc zawsze go widać."),
+        (_, 0) => t!("Развёрнутые окна занимают весь экран. Док сворачивается в небольшой выступ у нижнего края: наведите на него, и док поднимется.", "Windows you maximize take the whole screen. The dock folds into a small notch on the bottom edge: point at it and the dock stands up.", tw: "最大化視窗會佔滿整個螢幕。Dock 會收合為螢幕底部的精簡底座：將游標移至上方即可展開 Dock。", ar: "النوافذ التي تكبّرها تشغل الشاشة كلها. وينطوي شريط الإرساء إلى نتوء صغير عند الحافة السفلية: أشِر إليه فيظهر شريط الإرساء.", uk: "Розгорнуті вікна займають увесь екран. Док згортається у невеликий виступ біля нижнього краю: наведіть на нього — і док підніметься.", pl: "Zmaksymalizowane okna zajmują cały ekran. Dok zwija się do małego wcięcia przy dolnej krawędzi: wskaż je, a dok się rozwinie."),
+        (_, 1) => t!("Развёрнутые окна занимают весь экран. Док скрывается, пока курсор не коснётся нижнего края экрана.", "Windows you maximize take the whole screen. The dock hides until the pointer reaches the bottom edge.", tw: "最大化視窗會佔滿整個螢幕。Dock 會完全隱藏，直到游標移至螢幕底部邊緣時才顯示。", ar: "النوافذ التي تكبّرها تشغل الشاشة كلها. ويختفي شريط الإرساء حتى يصل المؤشر إلى الحافة السفلية.", uk: "Розгорнуті вікна займають увесь екран. Док ховається, доки курсор не торкнеться нижнього краю екрана.", pl: "Zmaksymalizowane okna zajmują cały ekran. Dok jest ukryty, dopóki wskaźnik nie dotknie dolnej krawędzi."),
+        _ => t!("Развёрнутые окна занимают весь экран, а док остаётся поверх них.", "Windows you maximize take the whole screen, and the dock stays on top of them.", tw: "最大化視窗會佔滿整個螢幕，而 Dock 會持續顯示於上方。", ar: "النوافذ التي تكبّرها تشغل الشاشة كلها، ويبقى شريط الإرساء فوقها.", uk: "Розгорнуті вікна займають увесь екран, а док залишається поверх них.", pl: "Zmaksymalizowane okna zajmują cały ekran, a dok pozostaje nad nimi."),
     }
 }
 
@@ -63,32 +63,32 @@ impl Glass {
                     let w = ui.available_width();
                     ui.vertical(w, |ui| {
                         ui.spacing = 2.0;
-                        ui.heading(t!("Добро пожаловать в Oxid", "Welcome to Oxid", tw: "歡迎使用 Oxid"));
-                        ui.secondary(t!("Пять настроек задают вид дока. Изменения применяются сразу.", "Five choices set up your dock. It changes as you pick.", tw: "五個選項即可設定您的 Dock，變更會即時套用。"));
+                        ui.heading(t!("Добро пожаловать в Oxid", "Welcome to Oxid", tw: "歡迎使用 Oxid", ar: "مرحبًا بك في Oxid", uk: "Ласкаво просимо до Oxid", pl: "Witamy w Oxid"));
+                        ui.secondary(t!("Пять настроек задают вид дока. Изменения применяются сразу.", "Five choices set up your dock. It changes as you pick.", tw: "五個選項即可設定您的 Dock，變更會即時套用。", ar: "خمسة خيارات تُعدّ شريط الإرساء. ويتغيّر أثناء اختيارك.", uk: "П'ять налаштувань визначають вигляд дока. Зміни застосовуються одразу.", pl: "Pięć wyborów ustawi Twój dok. Zmienia się na bieżąco."));
                     });
                 });
                 ui.space(4.0);
-                section(ui, t!("Внешний вид", "Look", tw: "外觀"), |ui| {
+                section(ui, t!("Внешний вид", "Look", tw: "外觀", ar: "المظهر", uk: "Зовнішній вигляд", pl: "Wygląd"), |ui| {
                     ui.spacing = 4.0;
-                    SettingsRow::new(t!("Тема", "Appearance", tw: "外觀")).icon(Icon::Moon, Color::PURPLE).show(ui, |ui| {
-                        ui.add(Segmented::new(&mut appearance, &[t!("Светлая", "Light", tw: "淺色"), t!("Тёмная", "Dark", tw: "深色"), t!("Авто", "Auto", tw: "自動")]).width(280.0));
+                    SettingsRow::new(t!("Тема", "Appearance", tw: "外觀", uk: "Вигляд", ar: "المظهر", pl: "Motyw")).icon(Icon::Moon, Color::PURPLE).show(ui, |ui| {
+                        ui.add(Segmented::new(&mut appearance, &[t!("Светлая", "Light", tw: "淺色", uk: "Світла", ar: "فاتح", pl: "Jasny"), t!("Тёмная", "Dark", tw: "深色", uk: "Темна", ar: "داكن", pl: "Ciemny"), t!("Авто", "Auto", tw: "自動", uk: "Авто", ar: "تلقائي", pl: "Auto")]).width(280.0));
                     });
-                    ui.caption(t!("Режим «Авто» следует светлой или тёмной теме Windows.", "Auto follows the light or dark mode of Windows.", tw: "「自動」會跟隨 Windows 的淺色或深色模式。"));
+                    ui.caption(t!("Режим «Авто» следует светлой или тёмной теме Windows.", "Auto follows the light or dark mode of Windows.", tw: "「自動」會跟隨 Windows 的淺色或深色模式。", ar: "يتبع الوضع التلقائي وضع Windows الفاتح أو الداكن.", uk: "Режим «Авто» дотримується світлої або темної теми Windows.", pl: "Auto dopasowuje się do jasnego lub ciemnego trybu Windows."));
                     ui.separator();
-                    SettingsRow::new(t!("Акцент", "Accent", tw: "強調色")).icon(Icon::Palette, Color::PINK).show(ui, |ui| swatches(ui, &mut accent));
+                    SettingsRow::new(t!("Акцент", "Accent", tw: "強調色", ar: "لون التمييز", uk: "Акцент", pl: "Akcent")).icon(Icon::Palette, Color::PINK).show(ui, |ui| swatches(ui, &mut accent));
                 });
-                section(ui, t!("Док", "Dock", tw: "Dock"), |ui| {
+                section(ui, t!("Док", "Dock", tw: "Dock", ar: "شريط الإرساء", uk: "Док", pl: "Dok"), |ui| {
                     ui.spacing = 4.0;
-                    SettingsRow::new(t!("Размер", "Size", tw: "大小")).icon(Icon::Grid, Color::BLUE).show(ui, |ui| {
-                        ui.add(Segmented::new(&mut size, &[t!("Маленький", "Small", tw: "小"), t!("Средний", "Medium", tw: "中"), t!("Большой", "Large", tw: "大")]).width(280.0));
+                    SettingsRow::new(t!("Размер", "Size", tw: "大小", ar: "الحجم", uk: "Розмір", pl: "Rozmiar")).icon(Icon::Grid, Color::BLUE).show(ui, |ui| {
+                        ui.add(Segmented::new(&mut size, &[t!("Маленький", "Small", tw: "小", ar: "صغير", uk: "Малий", pl: "Mały"), t!("Средний", "Medium", tw: "中", ar: "متوسط", uk: "Середній", pl: "Średni"), t!("Большой", "Large", tw: "大", ar: "كبير", uk: "Великий", pl: "Duży")]).width(280.0));
                     });
                     ui.separator();
-                    SettingsRow::new(t!("Поиск", "Search", tw: "搜尋")).icon(Icon::Search, Color::ORANGE).show(ui, |ui| {
-                        ui.add(Segmented::new(&mut search, &[t!("Выкл", "Off", tw: "關閉"), t!("Значок", "Icon", tw: "圖示"), t!("Поле", "Pill", tw: "搜尋列")]).width(280.0));
+                    SettingsRow::new(t!("Поиск", "Search", tw: "搜尋", ar: "البحث", uk: "Пошук", pl: "Szukaj")).icon(Icon::Search, Color::ORANGE).show(ui, |ui| {
+                        ui.add(Segmented::new(&mut search, &[t!("Выкл", "Off", tw: "關閉", ar: "إيقاف", uk: "Вимк", pl: "Wył."), t!("Значок", "Icon", tw: "圖示", ar: "الأيقونة", uk: "Значок", pl: "Ikona"), t!("Поле", "Pill", tw: "搜尋列", ar: "كبسولة", uk: "Поле", pl: "Pole")]).width(280.0));
                     });
                     ui.separator();
-                    SettingsRow::new(t!("Развёрнутые окна", "Maximized windows", tw: "最大化視窗")).icon(Icon::Window, Color::TEAL).show(ui, |ui| {
-                        ui.add(Segmented::new(&mut fill, &[t!("Над доком", "Above the dock", tw: "停留在 Dock 上方"), t!("Весь экран", "Whole screen", tw: "全螢幕")]).width(280.0));
+                    SettingsRow::new(t!("Развёрнутые окна", "Maximized windows", tw: "最大化視窗", ar: "النوافذ المكبّرة", uk: "Розгорнуті вікна", pl: "Zmaksymalizowane okna")).icon(Icon::Window, Color::TEAL).show(ui, |ui| {
+                        ui.add(Segmented::new(&mut fill, &[t!("Над доком", "Above the dock", tw: "停留在 Dock 上方", ar: "فوق شريط الإرساء", uk: "Над доком", pl: "Nad dokiem"), t!("Весь экран", "Whole screen", tw: "全螢幕", ar: "الشاشة كلها", uk: "Весь екран", pl: "Cały ekran")]).width(280.0));
                     });
                     ui.caption(maximized(fill, float));
                 });
@@ -97,7 +97,7 @@ impl Glass {
 
         let mut go = None; // Some(true): done, the window closes; Some(false): on to the settings
         Panel::new("welcome-tips", right).padding(18.0).show(ctx, |ui| {
-            ui.subheading(t!("Полезно знать", "Good to know", tw: "實用小提示"));
+            ui.subheading(t!("Полезно знать", "Good to know", tw: "實用小提示", ar: "من المفيد معرفته", uk: "Корисно знати", pl: "Warto wiedzieć"));
             ui.space(6.0);
             let w = ui.available_width();
             for (icon, color, text) in tips() {
@@ -118,10 +118,10 @@ impl Glass {
             let row = Rect { min: vec2(right.min.x + 18.0, right.max.y - 18.0 - 34.0), max: vec2(right.max.x - 18.0, right.max.y - 18.0) };
             let half = ((row.width() - 8.0) / 2.0).floor();
             ui.row_in_rect("go", row, |ui| {
-                if ui.add(Button::new(t!("Все настройки", "More settings", tw: "更多設定")).width(half)).clicked() {
+                if ui.add(Button::new(t!("Все настройки", "More settings", tw: "更多設定", ar: "المزيد من الإعدادات", uk: "Усі параметри", pl: "Więcej ustawień")).width(half)).clicked() {
                     go = Some(false);
                 }
-                if ui.add(Button::new(t!("Готово", "Done", tw: "完成")).prominent().width(half)).clicked() {
+                if ui.add(Button::new(t!("Готово", "Done", tw: "完成", ar: "تم", uk: "Готово", pl: "Gotowe")).prominent().width(half)).clicked() {
                     go = Some(true);
                 }
             });

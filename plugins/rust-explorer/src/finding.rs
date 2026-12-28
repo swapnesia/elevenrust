@@ -133,18 +133,6 @@ pub(super) fn map_drive_dialog(h: HWND) -> bool {
     }
 }
 
-/// Asks the rust-search service of drive `d` (see plugins/rust-search): terms in, one path per line out.
-/// None = no service for that drive or no access (its pipe is admin-only unless started with --allow).
-pub(super) fn ask(d: char, q: &str) -> Option<String> {
-    use std::{fs::OpenOptions, io::{Read, Write}};
-    let mut p = OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\rs-search-{d}")).ok()?;
-    p.write_all(q.as_bytes()).ok()?;
-    let (mut out, mut chunk) = (Vec::new(), [0u8; 1 << 16]);
-    // the server ends its reply by hanging up, which surfaces as a read error: treat any error as EOF
-    while let Ok(n @ 1..) = p.read(&mut chunk) { out.extend_from_slice(&chunk[..n]); }
-    Some(String::from_utf8_lossy(&out).into_owned())
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SearchScope {
     Folder,
@@ -206,27 +194,27 @@ pub(crate) fn search_hint(scope: SearchScope, dir: &Path) -> String {
         SearchScope::Folder => {
             let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             if name.is_empty() {
-                t!("Поиск в этой папке", "Search in this folder", ja: "このフォルダー内を検索", pt: "Pesquisar nesta pasta", zh: "在此文件夹中搜索", es: "Buscar en esta carpeta", de: "In diesem Ordner suchen", fr: "Rechercher dans ce dossier", tr: "Bu klasörde ara", tw: "在此資料夾中搜尋", ko: "이 폴더에서 검색").into()
+                t!("Поиск в этой папке", "Search in this folder", ja: "このフォルダー内を検索", pt: "Pesquisar nesta pasta", zh: "在此文件夹中搜索", es: "Buscar en esta carpeta", de: "In diesem Ordner suchen", fr: "Rechercher dans ce dossier", tr: "Bu klasörde ara", tw: "在此資料夾中搜尋", ko: "이 폴더에서 검색", ar: "البحث في هذا المجلد", uk: "Пошук у цій теці", pl: "Szukaj w tym folderze").into()
             } else {
-                tf!("Поиск в «{}»", "Search in {}", ja: "{} 内を検索", pt: "Pesquisar em {}", zh: "在 {} 中搜索", es: "Buscar en {}", de: "In {} suchen", fr: "Rechercher dans {}", tr: "{} içinde ara", tw: "在 {} 中搜尋", ko: "{}에서 검색", name)
+                tf!("Поиск в «{}»", "Search in {}", ja: "{} 内を検索", pt: "Pesquisar em {}", zh: "在 {} 中搜索", es: "Buscar en {}", de: "In {} suchen", fr: "Rechercher dans {}", tr: "{} içinde ara", tw: "在 {} 中搜尋", ko: "{}에서 검색", ar: "البحث في {}", uk: "Пошук у «{}»", pl: "Szukaj w {}", name)
             }
         }
         SearchScope::Drive => match drive_of(dir) {
-            Some(d) => tf!("Поиск на диске {}:", "Search on {}:", ja: "{}: を検索", pt: "Pesquisar em {}:", zh: "在 {}: 中搜索", es: "Buscar en {}:", de: "Auf {}: suchen", fr: "Rechercher sur {} :", tr: "{}: üzerinde ara", tw: "在 {}: 中搜尋", ko: "{}:에서 검색", d),
-            None => t!("Поиск на этом диске", "Search on this drive", ja: "このドライブを検索", pt: "Pesquisar nesta unidade", zh: "在此驱动器中搜索", es: "Buscar en esta unidad", de: "Auf diesem Laufwerk suchen", fr: "Rechercher sur ce lecteur", tr: "Bu sürücüde ara", tw: "在此磁碟機中搜尋", ko: "이 드라이브에서 검색").into(),
+            Some(d) => tf!("Поиск на диске {}:", "Search on {}:", ja: "{}: を検索", pt: "Pesquisar em {}:", zh: "在 {}: 中搜索", es: "Buscar en {}:", de: "Auf {}: suchen", fr: "Rechercher sur {} :", tr: "{}: üzerinde ara", tw: "在 {}: 中搜尋", ko: "{}:에서 검색", ar: "البحث في {}:", uk: "Пошук на диску {}:", pl: "Szukaj na {}:", d),
+            None => t!("Поиск на этом диске", "Search on this drive", ja: "このドライブを検索", pt: "Pesquisar nesta unidade", zh: "在此驱动器中搜索", es: "Buscar en esta unidad", de: "Auf diesem Laufwerk suchen", fr: "Rechercher sur ce lecteur", tr: "Bu sürücüde ara", tw: "在此磁碟機中搜尋", ko: "이 드라이브에서 검색", ar: "البحث في محرك الأقراص هذا", uk: "Пошук на цьому диску", pl: "Szukaj na tym dysku").into(),
         },
-        SearchScope::All => t!("Поиск файлов на всех дисках", "Search files on every drive", ja: "すべてのドライブのファイルを検索", pt: "Pesquisar arquivos em todas as unidades", zh: "在所有驱动器中搜索文件", es: "Buscar archivos en todas las unidades", de: "Dateien auf allen Laufwerken suchen", fr: "Rechercher des fichiers sur tous les lecteurs", tr: "Tüm sürücülerde dosya ara", tw: "在所有磁碟機中搜尋檔案", ko: "모든 드라이브에서 파일 검색").into(),
+        SearchScope::All => t!("Поиск файлов на всех дисках", "Search files on every drive", ja: "すべてのドライブのファイルを検索", pt: "Pesquisar arquivos em todas as unidades", zh: "在所有驱动器中搜索文件", es: "Buscar archivos en todas las unidades", de: "Dateien auf allen Laufwerken suchen", fr: "Rechercher des fichiers sur tous les lecteurs", tr: "Tüm sürücülerde dosya ara", tw: "在所有磁碟機中搜尋檔案", ko: "모든 드라이브에서 파일 검색", ar: "البحث عن الملفات في كل محرك أقراص", uk: "Пошук файлів на всіх дисках", pl: "Szukaj plików na wszystkich dyskach").into(),
     }
 }
 
 pub(crate) fn scope_chip_label(scope: SearchScope, dir: &Path) -> String {
     match effective_scope(scope, dir) {
-        SearchScope::Folder => t!("Эта папка", "This folder", ja: "このフォルダー", pt: "Esta pasta", zh: "当前文件夹", es: "Esta carpeta", de: "Dieser Ordner", fr: "Ce dossier", tr: "Bu klasör", tw: "目前資料夾", ko: "이 폴더").into(),
+        SearchScope::Folder => t!("Эта папка", "This folder", ja: "このフォルダー", pt: "Esta pasta", zh: "当前文件夹", es: "Esta carpeta", de: "Dieser Ordner", fr: "Ce dossier", tr: "Bu klasör", tw: "目前資料夾", ko: "이 폴더", ar: "هذا المجلد", uk: "Ця тека", pl: "Ten folder").into(),
         SearchScope::Drive => match drive_of(dir) {
-            Some(d) => tf!("Диск {}:", "{}: drive", ja: "{}: ドライブ", pt: "Unidade {}:", zh: "{}: 驱动器", es: "Unidad {}:", de: "Laufwerk {}:", fr: "Lecteur {} :", tr: "{}: sürücüsü", tw: "{}: 磁碟機", ko: "{}: 드라이브", d),
-            None => t!("Этот диск", "This drive", ja: "このドライブ", pt: "Esta unidade", zh: "当前驱动器", es: "Esta unidad", de: "Dieses Laufwerk", fr: "Ce lecteur", tr: "Bu sürücü", tw: "目前磁碟機", ko: "이 드라이브").into(),
+            Some(d) => tf!("Диск {}:", "{}: drive", ja: "{}: ドライブ", pt: "Unidade {}:", zh: "{}: 驱动器", es: "Unidad {}:", de: "Laufwerk {}:", fr: "Lecteur {} :", tr: "{}: sürücüsü", tw: "{}: 磁碟機", ko: "{}: 드라이브", ar: "{}: محرك أقراص", uk: "Диск {}:", pl: "Dysk {}:", d),
+            None => t!("Этот диск", "This drive", ja: "このドライブ", pt: "Esta unidade", zh: "当前驱动器", es: "Esta unidad", de: "Dieses Laufwerk", fr: "Ce lecteur", tr: "Bu sürücü", tw: "目前磁碟機", ko: "이 드라이브", ar: "محرك الأقراص هذا", uk: "Цей диск", pl: "Ten dysk").into(),
         },
-        SearchScope::All => t!("Все диски", "All drives", ja: "全ドライブ", pt: "Todas as unidades", zh: "所有驱动器", es: "Todas las unidades", de: "Alle Laufwerke", fr: "Tous les lecteurs", tr: "Tüm sürücüler", tw: "所有磁碟機", ko: "모든 드라이브").into(),
+        SearchScope::All => t!("Все диски", "All drives", ja: "全ドライブ", pt: "Todas as unidades", zh: "所有驱动器", es: "Todas las unidades", de: "Alle Laufwerke", fr: "Tous les lecteurs", tr: "Tüm sürücüler", tw: "所有磁碟機", ko: "모든 드라이브", ar: "كل محركات الأقراص", uk: "Усі диски", pl: "Wszystkie dyski").into(),
     }
 }
 
@@ -235,21 +223,21 @@ fn in_recycle_bin(path: &str) -> bool {
     path.split(['\\', '/']).any(|c| c.eq_ignore_ascii_case("$Recycle.Bin"))
 }
 
-fn query_pipes(drives: impl IntoIterator<Item = char>, q: &str) -> (Vec<Row>, String, bool) {
+fn indexed_replies(drives: &[char], q: &str, ask: impl Fn(char, &str) -> Option<String> + Sync) -> Vec<String> {
+    // Older indexes do not understand exclusions; retry them without the exclusion and filter the reply below.
+    let request = format!("{q}\n\\$Recycle.Bin");
+    winrust_common::search::drive_replies(drives, |d| {
+        let reply = ask(d, &request)?;
+        if reply.trim().is_empty() { ask(d, q) } else { Some(reply) }
+    })
+}
+
+fn query_pipes(drives: &[char], q: &str) -> (Vec<Row>, String, bool) {
     let mut rows = vec![];
     let mut more = String::new();
-    let mut indexed = false;
-    // Ask the service to drop the Recycle Bin itself (one exclusion line after the query, common/src/search.rs `request`),
-    // so deleted files cannot fill its 100-row cut. A service from before exclusions returns nothing for such a request:
-    // ask the plain query then and filter here.
-    let request = format!("{q}\n\\$Recycle.Bin");
-    for d in drives {
-        let reply = match ask(d, &request) {
-            Some(r) if !r.trim().is_empty() => r,
-            Some(_) => match ask(d, q) { Some(r) => r, None => continue },
-            None => continue,
-        };
-        indexed = true;
+    let replies = indexed_replies(drives, q, |d, q| winrust_common::search::ask(d, q).and_then(Result::ok));
+    let indexed = !replies.is_empty();
+    for reply in replies {
         for line in reply.lines() {
             if line.starts_with("... ") { more = format!(", {}", line.trim_start_matches("... ")); continue; }
             if in_recycle_bin(line) { continue; }
@@ -258,6 +246,19 @@ fn query_pipes(drives: impl IntoIterator<Item = char>, q: &str) -> (Vec<Row>, St
         }
     }
     (rows, more, indexed)
+}
+
+#[test]
+fn explorer_indexes_keep_order_empty_replies_and_legacy_retry() {
+    let hits = indexed_replies(&['C', 'D', 'E', 'F'], "x", |d, q| match (d, q) {
+        ('C', "x\n\\$Recycle.Bin") => Some("C: match".into()),
+        ('D' | 'F', "x\n\\$Recycle.Bin") => Some(String::new()),
+        ('D', "x") => Some("D: legacy".into()),
+        ('F', "x") => Some(String::new()),
+        ('E', _) => None,
+        _ => panic!("unexpected query {d}: {q}"),
+    });
+    assert_eq!(hits, ["C: match", "D: legacy", ""]);
 }
 
 static SEARCH_LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -300,14 +301,14 @@ pub(crate) fn find_pattern_wide(dir: &Path) -> Vec<u16> {
 fn search_title(q: &str, n: usize, where_: &str, more: &str, live: bool) -> String {
     if live {
         if n == 0 {
-            tf!("поиск: {} - выполняется…{}", "search: {} - searching…{}", ja: "検索: {} - 検索中…{}", pt: "pesquisa: {} - procurando…{}", zh: "搜索：{} - 正在搜索…{}", es: "búsqueda: {} - buscando…{}", de: "Suche: {} - wird gesucht…{}", fr: "recherche : {} — recherche en cours…{}", tr: "arama: {} - aranıyor…{}", tw: "搜尋：{} - 搜尋中…{}", ko: "검색: {} - 검색 중…{}", q, where_)
+            tf!("поиск: {} - выполняется…{}", "search: {} - searching…{}", ja: "検索: {} - 検索中…{}", pt: "pesquisa: {} - procurando…{}", zh: "搜索：{} - 正在搜索…{}", es: "búsqueda: {} - buscando…{}", de: "Suche: {} - wird gesucht…{}", fr: "recherche : {} — recherche en cours…{}", tr: "arama: {} - aranıyor…{}", tw: "搜尋：{} - 搜尋中…{}", ko: "검색: {} - 검색 중…{}", ar: "بحث: {} - جارٍ البحث…{}", uk: "пошук: {} - триває…{}", pl: "wyszukiwanie: {} – trwa…{}", q, where_)
         } else {
-            tf!("поиск: {} - выполняется… ({}){}", "search: {} - searching… ({} hits){}", ja: "検索: {} - 検索中… ({} 件){}", pt: "pesquisa: {} - procurando… ({} resultados){}", zh: "搜索：{} - 正在搜索… ({} 个结果){}", es: "búsqueda: {} - buscando… ({} resultados){}", de: "Suche: {} - wird gesucht… ({} Treffer){}", fr: "recherche : {} — recherche en cours… ({} résultats){}", tr: "arama: {} - aranıyor… ({} sonuç){}", tw: "搜尋：{} - 搜尋中… ({} 個結果){}", ko: "검색: {} - 검색 중… ({}개){}", q, n, where_)
+            tf!("поиск: {} - выполняется… ({}){}", "search: {} - searching… ({} hits){}", ja: "検索: {} - 検索中… ({} 件){}", pt: "pesquisa: {} - procurando… ({} resultados){}", zh: "搜索：{} - 正在搜索… ({} 个结果){}", es: "búsqueda: {} - buscando… ({} resultados){}", de: "Suche: {} - wird gesucht… ({} Treffer){}", fr: "recherche : {} — recherche en cours… ({} résultats){}", tr: "arama: {} - aranıyor… ({} sonuç){}", tw: "搜尋：{} - 搜尋中… ({} 個結果){}", ko: "검색: {} - 검색 중… ({}개){}", ar: "بحث: {} - جارٍ البحث… ({} نتيجة){}", uk: "пошук: {} - триває… ({} збігів){}", pl: "wyszukiwanie: {} – trwa… (wyniki: {}){}", q, n, where_)
         }
     } else if n == 0 {
-        tf!("поиск: {} - ничего не найдено{}{}", "search: {} - nothing{}{}", ja: "検索: {} - 見つかりません{}{}", pt: "pesquisa: {} - nada encontrado{}{}", zh: "搜索：{} - 无结果{}{}", es: "búsqueda: {} - nada{}{}", de: "Suche: {} - nichts gefunden{}{}", fr: "recherche : {} — aucun résultat{}{}", tr: "arama: {} - sonuç yok{}{}", tw: "搜尋：{} - 找不到結果{}{}", q, where_, more)
+        tf!("поиск: {} - ничего не найдено{}{}", "search: {} - nothing{}{}", ja: "検索: {} - 見つかりません{}{}", pt: "pesquisa: {} - nada encontrado{}{}", zh: "搜索：{} - 无结果{}{}", es: "búsqueda: {} - nada{}{}", de: "Suche: {} - nichts gefunden{}{}", fr: "recherche : {} — aucun résultat{}{}", tr: "arama: {} - sonuç yok{}{}", tw: "搜尋：{} - 找不到結果{}{}", ar: "بحث: {} - لا شيء{}{}", uk: "пошук: {} - нічого не знайдено{}{}", pl: "wyszukiwanie: {} – brak wyników{}{}", q, where_, more)
     } else {
-        tf!("поиск: {} - совпадений: {}{}{}", "search: {} - {} hits{}{}", ja: "検索: {} - {} 件{}{}", pt: "pesquisa: {} - {} resultados{}{}", zh: "搜索：{} - {} 个结果{}{}", es: "búsqueda: {} - {} resultados{}{}", de: "Suche: {} - {} Treffer{}{}", fr: "recherche : {} — {} résultats{}{}", tr: "arama: {} - {} sonuç{}{}", tw: "搜尋：{} - {} 個結果{}{}", q, n, where_, more)
+        tf!("поиск: {} - совпадений: {}{}{}", "search: {} - {} hits{}{}", ja: "検索: {} - {} 件{}{}", pt: "pesquisa: {} - {} resultados{}{}", zh: "搜索：{} - {} 个结果{}{}", es: "búsqueda: {} - {} resultados{}{}", de: "Suche: {} - {} Treffer{}{}", fr: "recherche : {} — {} résultats{}{}", tr: "arama: {} - {} sonuç{}{}", tw: "搜尋：{} - {} 個結果{}{}", ar: "بحث: {} - {} نتيجة{}{}", uk: "пошук: {} - збігів: {}{}{}", pl: "wyszukiwanie: {} – wyniki: {}{}{}", q, n, where_, more)
     }
 }
 
@@ -404,10 +405,10 @@ pub(super) fn on_search_step(h: HWND, step: SearchStep) {
 pub(super) fn search(h: HWND, q: &str) {
     let dir = cur_dir();
     let scope = effective_scope(ui::search_scope(), &dir);
-    let folder_where = || t!(" в этой папке", " in this folder", ja: "（このフォルダー内）", pt: " nesta pasta", zh: "（仅此文件夹）", es: " en esta carpeta", de: " in diesem Ordner", fr: " dans ce dossier", tr: "  bu klasörde", tw: "（僅此資料夾）", ko: " (이 폴더)").to_string();
+    let folder_where = || t!(" в этой папке", " in this folder", ja: "（このフォルダー内）", pt: " nesta pasta", zh: "（仅此文件夹）", es: " en esta carpeta", de: " in diesem Ordner", fr: " dans ce dossier", tr: "  bu klasörde", tw: "（僅此資料夾）", ko: " (이 폴더)", uk: " у цій теці", ar: " في هذا المجلد", pl: " w tym folderze").to_string();
     match scope {
         SearchScope::All => {
-            let (rows, more, indexed) = query_pipes('A'..='Z', q);
+            let (rows, more, indexed) = query_pipes(&('A'..='Z').collect::<Vec<_>>(), q);
             if indexed {
                 let title = search_title(q, rows.len(), "", &more, false);
                 prepare_search_list(h, q, rows, &title, false);
@@ -417,8 +418,8 @@ pub(super) fn search(h: HWND, q: &str) {
         }
         SearchScope::Drive => match drive_of(&dir) {
             Some(d) => {
-                let where_ = tf!(" на диске {}:", " on {}:", ja: "（{}: 内）", pt: " em {}:", zh: "（{}: 中）", es: " en {}:", de: " auf {}:", fr: " sur {} :", tr: " ({}:)", tw: "（{}: 中）", ko: " ({}:)", d);
-                let (rows, more, indexed) = query_pipes([d], q);
+                let where_ = tf!(" на диске {}:", " on {}:", ja: "（{}: 内）", pt: " em {}:", zh: "（{}: 中）", es: " en {}:", de: " auf {}:", fr: " sur {} :", tr: " ({}:)", tw: "（{}: 中）", ko: " ({}:)", uk: " на диску {}:", ar: " على {}:", pl: " na {}:", d);
+                let (rows, more, indexed) = query_pipes(&[d], q);
                 if indexed {
                     let title = search_title(q, rows.len(), &where_, &more, false);
                     prepare_search_list(h, q, rows, &title, false);
@@ -439,7 +440,7 @@ fn local_search_note(q: &str, cut: bool, flipped: bool) -> String {
         String::new()
     };
     if cut {
-        more += t!(", остановлено: уточните запрос", ", stopped early: narrow the search", ja: "、中断: 検索範囲を狭めてください", pt: ", interrompido: refine a pesquisa", zh: "，已提前停止：请缩小搜索范围", es: ", se detuvo antes: afina la búsqueda", de: ", vorzeitig beendet: Suche eingrenzen", fr: ", arrêtée prématurément : affinez la recherche", tr: " , erken durduruldu: aramayı daralt", tw: "，已提前停止：請縮小搜尋範圍");
+        more += t!(", остановлено: уточните запрос", ", stopped early: narrow the search", ja: "、中断: 検索範囲を狭めてください", pt: ", interrompido: refine a pesquisa", zh: "，已提前停止：请缩小搜索范围", es: ", se detuvo antes: afina la búsqueda", de: ", vorzeitig beendet: Suche eingrenzen", fr: ", arrêtée prématurément : affinez la recherche", tr: " , erken durduruldu: aramayı daralt", tw: "，已提前停止：請縮小搜尋範圍", ar: "، توقف مبكرًا: ضيّق البحث", uk: ", зупинено: уточніть запит", pl: ", zatrzymano wcześniej: zawęź wyszukiwanie");
     }
     more
 }

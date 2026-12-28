@@ -54,13 +54,25 @@ impl Drop for CachedLabel { fn drop(&mut self) { if !self.gp.is_null() { unsafe 
 #[derive(Clone)]
 struct ItemLayout { idx: usize, name: String, sys_idx: i32, thumb_path: Option<PathBuf>, cx: i32, iy: i32, lbl_top: i32, max_lbl_w: i32, tile: RECT, sel: bool, drop_lit: bool, clip: u8 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct DragGhostIcon {
+    pub sys_idx: i32,
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct DragGhost {
+    pub icons: Vec<DragGhostIcon>,
+}
+
 #[derive(Default)]
 struct DeskState {
     cutouts: Vec<RECT>,
     hot: isize,
     marquee: Option<(POINT, POINT)>,
     marquee_base: Vec<usize>,
-    drag_ghost: Option<(i32, i32, i32)>,
+    drag_ghost: Option<DragGhost>,
     pending: bool,
     items: Vec<ItemLayout>,
     icon_px: i32,
@@ -502,12 +514,24 @@ pub unsafe fn request_render(list: HWND) {
     if post { PostMessageW(list, WM_DESK_RENDER, 0, 0); }
 }
 
-pub unsafe fn set_drag_ghost(list: HWND, ghost: Option<(i32, i32, i32)>) {
-    let (old, px) = STATE.with_borrow_mut(|s| { let o = s.drag_ghost; s.drag_ghost = ghost; (o, s.icon_px.max(48)) });
-    let half = px / 2 + 8;
-    let mut dirty = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    for g in [old, ghost].into_iter().flatten() {
-        dirty = rect_union(dirty, RECT { left: g.1 - half, top: g.2 - half, right: g.1 + half, bottom: g.2 + half });
+fn drag_ghost_bounds(g: &DragGhost, px: i32) -> Option<RECT> {
+    let mut bounds = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    for icon in &g.icons {
+        let r = RECT { left: icon.x - 2, top: icon.y - 2, right: icon.x + px + 2, bottom: icon.y + px + 2 };
+        bounds = rect_union(bounds, r);
+    }
+    (!rect_empty(bounds)).then_some(bounds)
+}
+
+pub unsafe fn set_drag_ghost(list: HWND, ghost: Option<DragGhost>) {
+    let px = STATE.with_borrow(|s| s.icon_px.max(1));
+    let same = STATE.with_borrow(|s| s.drag_ghost == ghost);
+    if same { return; }
+    let new_rect = ghost.as_ref().and_then(|g| drag_ghost_bounds(g, px));
+    let old = STATE.with_borrow_mut(|s| std::mem::replace(&mut s.drag_ghost, ghost));
+    let mut dirty = new_rect.unwrap_or(RECT { left: 0, top: 0, right: 0, bottom: 0 });
+    if let Some(g) = old {
+        if let Some(r) = drag_ghost_bounds(&g, px) { dirty = rect_union(dirty, r); }
     }
     if !rect_empty(dirty) { render_core(list, Some(dirty), None); }
 }
@@ -619,7 +643,7 @@ unsafe fn fill_bg_dirty(surf: &mut Surface, dirty: RECT, live: bool, cutouts: &[
             let mem = CreateCompatibleDC(surf.dc);
             if !mem.is_null() {
                 let old = SelectObject(mem, bmp as HGDIOBJ);
-                BitBlt(surf.dc, x0, y0, x1 - x0, y1 - y0, mem, x0, y0, SRCCOPY);
+                BitBlt(surf.dc, x0, y0, x1 - x0, y1 - y0, mem, x0 + desk::list_offset().0, y0 + desk::list_offset().1, SRCCOPY);
                 SelectObject(mem, old); DeleteDC(mem);
             }
             let buf = std::slice::from_raw_parts_mut(surf.bits, (cw * ch) as usize);
@@ -667,7 +691,7 @@ unsafe fn render_core(list: HWND, dirty_opt: Option<RECT>, paint_dc: Option<HDC>
 
     let (items, cutouts, hot, marquee, drag_ghost, icon_px, font_px) = STATE.with_borrow_mut(|s| {
         if need_full { s.pending = false; }
-        (s.items.clone(), s.cutouts.clone(), s.hot, s.marquee, s.drag_ghost, s.icon_px.max(1), s.font_px.max(10.0))
+        (s.items.clone(), s.cutouts.clone(), s.hot, s.marquee, s.drag_ghost.clone(), s.icon_px.max(1), s.font_px.max(10.0))
     });
     let full = RECT { left: 0, top: 0, right: cw, bottom: ch };
     let dirty = if need_full || SURFACE_DIRTY.get() { full } else { rect_clamp(dirty_opt.unwrap_or(full), cw, ch) };
@@ -681,8 +705,10 @@ unsafe fn render_core(list: HWND, dirty_opt: Option<RECT>, paint_dc: Option<HDC>
             if let Some(p) = &it.thumb_path { crate::desk_thumbs::ensure(list, p, icon_px); }
         }
     }
-    if let Some((sys_idx, _, _)) = drag_ghost {
-        let _ = desk_icons::ensure_cached(sys_idx, icon_px);
+    if let Some(ghost) = &drag_ghost {
+        for icon in &ghost.icons {
+            let _ = desk_icons::ensure_cached(icon.sys_idx, icon_px);
+        }
     }
 
     let pre_dirty = SURFACE_DIRTY.replace(false);
@@ -727,13 +753,17 @@ unsafe fn render_core(list: HWND, dirty_opt: Option<RECT>, paint_dc: Option<HDC>
                     let mr = norm_rect(a, b);
                     if rects_intersect(rect_inflate(mr, 2), eff) { draw_crisp_marquee(g, mr, accent); }
                 }
-                if let Some((sys_idx, gx, gy)) = drag_ghost {
-                    let gp = desk_icons::get_cached(sys_idx, icon_px);
+                if let Some(ghost) = &drag_ghost {
                     let mut ia: *mut GpImageAttributes = ptr::null_mut();
-                    if !gp.is_null() && GdipCreateImageAttributes(&mut ia) == 0 && !ia.is_null() {
+                    if GdipCreateImageAttributes(&mut ia) == 0 && !ia.is_null() {
                         let cm = ColorMatrix { m: [1.0,0.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0,0.0, 0.0,0.0,1.0,0.0,0.0, 0.0,0.0,0.0,0.72,0.0, 0.0,0.0,0.0,0.0,1.0] };
                         GdipSetImageAttributesColorMatrix(ia, ColorAdjustTypeBitmap, 1, &cm, ptr::null(), ColorMatrixFlagsDefault);
-                        GdipDrawImageRectRectI(g, gp as *mut GpImage, gx - icon_px / 2, gy - icon_px / 2, icon_px, icon_px, 0, 0, icon_px, icon_px, UnitPixel, ia, 0, ptr::null_mut());
+                        for icon in ghost.icons.iter().rev() {
+                            let gp = desk_icons::get_cached(icon.sys_idx, icon_px);
+                            if !gp.is_null() {
+                                GdipDrawImageRectRectI(g, gp as *mut GpImage, icon.x, icon.y, icon_px, icon_px, 0, 0, icon_px, icon_px, UnitPixel, ia, 0, ptr::null_mut());
+                            }
+                        }
                         GdipDisposeImageAttributes(ia);
                     }
                 }
@@ -751,9 +781,11 @@ unsafe fn render_core(list: HWND, dirty_opt: Option<RECT>, paint_dc: Option<HDC>
             let (scr, pt0, sz) = (GetDC(ptr::null_mut()), POINT { x: 0, y: 0 }, SIZE { cx: cw, cy: ch });
             let bf = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
             let partial = was_ready && (eff.left > 0 || eff.top > 0 || eff.right < cw || eff.bottom < ch);
-            let ulwi = UPDATELAYEREDWINDOWINFO { cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32, hdcDst: scr, pptDst: &pt0, psize: &sz, hdcSrc: surf.dc, pptSrc: &pt0, crKey: 0, pblend: &bf, dwFlags: ULW_ALPHA, prcDirty: &eff };
+            let (x, y) = desk::list_offset();
+            let dst = POINT { x, y };
+            let ulwi = UPDATELAYEREDWINDOWINFO { cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32, hdcDst: scr, pptDst: &dst, psize: &sz, hdcSrc: surf.dc, pptSrc: &pt0, crKey: 0, pblend: &bf, dwFlags: ULW_ALPHA, prcDirty: &eff };
             if !partial || UpdateLayeredWindowIndirect(list, &ulwi) == 0 {
-                UpdateLayeredWindow(list, scr, &pt0, &sz, surf.dc, &pt0, 0, &bf, ULW_ALPHA);
+                UpdateLayeredWindow(list, scr, &dst, &sz, surf.dc, &pt0, 0, &bf, ULW_ALPHA);
             }
             ReleaseDC(ptr::null_mut(), scr);
         } else {
@@ -1100,6 +1132,18 @@ mod tests {
         assert_eq!((r.left, r.top, r.right, r.bottom), (50, 40, 200, 150));
         assert!(rects_intersect(r, RECT { left: 10, top: 10, right: 60, bottom: 50 }));
         assert!(!rects_intersect(r, RECT { left: 200, top: 150, right: 260, bottom: 210 }));
+    }
+
+    #[test]
+    fn drag_ghost_bounds_cover_every_preview_icon() {
+        let ghost = DragGhost { icons: vec![
+            DragGhostIcon { sys_idx: 1, x: 100, y: 100 },
+            DragGhostIcon { sys_idx: 2, x: 300, y: 50 },
+        ] };
+        let r = drag_ghost_bounds(&ghost, 48).unwrap();
+        assert!(r.left <= 98 && r.top <= 48);
+        assert!(r.right >= 350 && r.bottom >= 150);
+        assert!(drag_ghost_bounds(&DragGhost { icons: vec![] }, 48).is_none());
     }
 
     #[test]

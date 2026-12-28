@@ -23,11 +23,11 @@ fn utf16(s: &[u16]) -> String {
 pub const INET: &str = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
 
 pub fn proxy_text() -> String {
-    sys::string_long(HKEY_CURRENT_USER, INET, "ProxyServer").filter(|s| !s.is_empty()).unwrap_or_else(|| t!("не задан", "not set", ja: "未設定", pt: "não definido", zh: "未设置", es: "sin configurar", de: "nicht festgelegt", fr: "non défini", tr: "ayarlanmamış", tw: "未設定").into())
+    sys::string_long(HKEY_CURRENT_USER, INET, "ProxyServer").filter(|s| !s.is_empty()).unwrap_or_else(|| t!("не задан", "not set", ja: "未設定", pt: "não definido", zh: "未设置", es: "sin configurar", de: "nicht festgelegt", fr: "non défini", tr: "ayarlanmamış", tw: "未設定", ar: "غير معيّن", uk: "не задано", pl: "nie ustawiono").into())
 }
 
 pub fn pac_text() -> String {
-    sys::string_long(HKEY_CURRENT_USER, INET, "AutoConfigURL").filter(|s| !s.is_empty()).unwrap_or_else(|| t!("не задан", "not set", ja: "未設定", pt: "não definido", zh: "未设置", es: "sin configurar", de: "nicht festgelegt", fr: "non défini", tr: "ayarlanmamış", tw: "未設定").into())
+    sys::string_long(HKEY_CURRENT_USER, INET, "AutoConfigURL").filter(|s| !s.is_empty()).unwrap_or_else(|| t!("не задан", "not set", ja: "未設定", pt: "não definido", zh: "未设置", es: "sin configurar", de: "nicht festgelegt", fr: "non défini", tr: "ayarlanmamış", tw: "未設定", ar: "غير معيّن", uk: "не задано", pl: "nie ustawiono").into())
 }
 
 /// A proxy address as WinINet takes it: `host:port` or `http=h:p;https=h:p`. Empty clears it.
@@ -127,7 +127,7 @@ pub fn ras_error(code: u32) -> String {
             return s;
         }
     }
-    tf!("код {}", "code {}", ja: "コード {}", pt: "código {}", zh: "代码 {}", es: "código {}", de: "Code {}", tr: "kod {}", tw: "代碼 {}", code)
+    tf!("код {}", "code {}", ja: "コード {}", pt: "código {}", zh: "代码 {}", es: "código {}", de: "Code {}", tr: "kod {}", tw: "代碼 {}", ar: "الرمز {}", uk: "код {}", pl: "kod {}", code)
 }
 
 /// Dials a profile with the credentials Windows saved for it. Blocks until it is up or has failed: call from a thread.
@@ -152,7 +152,7 @@ pub fn dial(name: &str, pbk: Option<&str>) -> Result<(), String> {
             if !h.is_null() {
                 RasHangUpW(h);
             }
-            return Err(if rc == ERROR_AUTHENTICATION_FAILURE || saved == 0 { t!("Нет сохранённого пароля: введите его один раз в параметрах VPN Windows", "No saved password: enter it once in Windows' VPN settings", ja: "保存されたパスワードがありません。Windows の VPN 設定で一度入力してください", pt: "Nenhuma senha salva: digite-a uma vez nas configurações de VPN do Windows", zh: "没有保存的密码：请先在 Windows 的 VPN 设置中输入一次", es: "No hay contraseña guardada: introdúcela una vez en la configuración de VPN de Windows", de: "Kein gespeichertes Kennwort: Geben Sie es einmal in den VPN-Einstellungen von Windows ein", fr: "Aucun mot de passe enregistré : saisissez-le une fois dans les paramètres VPN de Windows", tr: "Kayıtlı parola yok: Windows VPN ayarlarından bir kez gir", tw: "沒有已儲存的密碼：請先在 Windows VPN 設定中輸入一次").into() } else { ras_error(rc) });
+            return Err(if rc == ERROR_AUTHENTICATION_FAILURE || saved == 0 { t!("Нет сохранённого пароля: введите его один раз в параметрах VPN Windows", "No saved password: enter it once in Windows' VPN settings", ja: "保存されたパスワードがありません。Windows の VPN 設定で一度入力してください", pt: "Nenhuma senha salva: digite-a uma vez nas configurações de VPN do Windows", zh: "没有保存的密码：请先在 Windows 的 VPN 设置中输入一次", es: "No hay contraseña guardada: introdúcela una vez en la configuración de VPN de Windows", de: "Kein gespeichertes Kennwort: Geben Sie es einmal in den VPN-Einstellungen von Windows ein", fr: "Aucun mot de passe enregistré : saisissez-le une fois dans les paramètres VPN de Windows", tr: "Kayıtlı parola yok: Windows VPN ayarlarından bir kez gir", tw: "沒有已儲存的密碼：請先在 Windows VPN 設定中輸入一次", ar: "لا توجد كلمة مرور محفوظة: أدخلها مرة واحدة في إعدادات VPN في Windows", uk: "Немає збереженого пароля: введіть його один раз у параметрах VPN Windows", pl: "Brak zapisanego hasła: wpisz je raz w ustawieniach VPN systemu Windows").into() } else { ras_error(rc) });
         }
         Ok(())
     }
@@ -233,12 +233,12 @@ pub fn clean_temp(done: impl FnOnce(String) + Send + 'static) {
     std::thread::spawn(move || {
         let (b, n) = clean_dir(&temp_dir(), TEMP_AGE);
         TEMP_BYTES.store(dir_bytes(&temp_dir(), TEMP_AGE), Relaxed);
-        done(tf!("Удалено файлов: {} ({})", "Files deleted: {} ({})", ja: "削除したファイル: {} ({})", pt: "Arquivos excluídos: {} ({})", zh: "已删除文件：{}（{}）", es: "Archivos eliminados: {} ({})", de: "Gelöschte Dateien: {} ({})", fr: "Fichiers supprimés : {} ({})", tr: "Silinen dosyalar: {} ({})", tw: "已刪除檔案：{}（{}）", n, crate::power::size(b)));
+        done(tf!("Удалено файлов: {} ({})", "Files deleted: {} ({})", ja: "削除したファイル: {} ({})", pt: "Arquivos excluídos: {} ({})", zh: "已删除文件：{}（{}）", es: "Archivos eliminados: {} ({})", de: "Gelöschte Dateien: {} ({})", fr: "Fichiers supprimés : {} ({})", tr: "Silinen dosyalar: {} ({})", tw: "已刪除檔案：{}（{}）", ar: "الملفات المحذوفة: {} ({})", uk: "Видалено файлів: {} ({})", pl: "Usunięte pliki: {} ({})", n, crate::power::size(b)));
     });
 }
 
 fn measuring_text() -> String {
-    t!("считаю…", "measuring…", ja: "測定中…", pt: "medindo…", zh: "正在计算…", es: "midiendo…", de: "wird gemessen …", fr: "mesure…", tr: "ölçülüyor…", tw: "正在計算…").into()
+    t!("считаю…", "measuring…", ja: "測定中…", pt: "medindo…", zh: "正在计算…", es: "midiendo…", de: "wird gemessen …", fr: "mesure…", tr: "ölçülüyor…", tw: "正在計算…", ar: "جارٍ القياس…", uk: "обчислюю…", pl: "obliczanie…").into()
 }
 
 pub fn temp_text() -> String {
@@ -280,7 +280,7 @@ pub fn measure_bin(done: impl FnOnce() + Send + 'static) {
 fn format_bin(raw: u64) -> String {
     match raw {
         BIN_UNSET | BIN_BUSY => measuring_text(),
-        0 => t!("пуста", "empty", ja: "空", pt: "vazia", zh: "空", es: "vacía", de: "leer", fr: "vide", tr: "boş", tw: "空白").into(),
+        0 => t!("пуста", "empty", ja: "空", pt: "vazia", zh: "空", es: "vacía", de: "leer", fr: "vide", tr: "boş", tw: "空白", ar: "فارغ", uk: "порожня", pl: "pusty").into(),
         b => crate::power::size(b),
     }
 }
@@ -315,7 +315,7 @@ pub fn night_kelvin() -> u32 {
 
 pub fn night_text() -> String {
     match night_kelvin() {
-        0 => t!("Выкл.", "Off", ja: "オフ", pt: "Desligado", zh: "关", es: "Desactivado", de: "Aus", fr: "Désactivé", tr: "Kapalı", tw: "關閉").into(),
+        0 => t!("Выкл.", "Off", ja: "オフ", pt: "Desligado", zh: "关", es: "Desactivado", de: "Aus", fr: "Désactivé", tr: "Kapalı", tw: "關閉", ar: "إيقاف", uk: "Вимк.", pl: "Wył.").into(),
         k => format!("{k} K"),
     }
 }
@@ -809,15 +809,60 @@ pub fn programs() -> Vec<App> {
     out
 }
 
+fn split_uninstall_cmd(cmd: &str) -> (String, String) {
+    let trimmed = cmd.trim();
+    if let Some(rest) = trimmed.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            return (rest[..end].to_string(), rest[end + 1..].trim().to_string());
+        }
+        return (rest.to_string(), String::new());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some((pos, _)) = lower.match_indices(".exe").find(|&(pos, _)| {
+        let end = pos + 4;
+        end == trimmed.len() || trimmed.as_bytes()[end].is_ascii_whitespace()
+    }) {
+        let end = pos + 4;
+        return (trimmed[..end].to_string(), trimmed[end..].trim().to_string());
+    }
+    match trimmed.split_once(char::is_whitespace) {
+        Some((exe, args)) => (exe.to_string(), args.trim().to_string()),
+        None => (trimmed.to_string(), String::new()),
+    }
+}
+
 /// Starts a program's own uninstaller (the command line it registered, as Windows' own list does).
 pub fn uninstall(cmd: &str) -> bool {
-    use windows_sys::Win32::System::Threading::*;
+    use windows_sys::Win32::{
+        Foundation::{ERROR_ELEVATION_REQUIRED, GetLastError},
+        System::Threading::*,
+        UI::{
+            Shell::{SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, ShellExecuteExW},
+            WindowsAndMessaging::SW_SHOWNORMAL,
+        },
+    };
     unsafe {
         let mut si: STARTUPINFOW = std::mem::zeroed();
         si.cb = size_of::<STARTUPINFOW>() as u32;
         let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
         let mut line = wide(cmd);
         if CreateProcessW(null(), line.as_mut_ptr(), null(), null(), 0, 0, null(), null(), &si, &mut pi) == 0 {
+            if GetLastError() == ERROR_ELEVATION_REQUIRED {
+                let (exe, args) = split_uninstall_cmd(cmd);
+                if !exe.is_empty() {
+                    let verb = wide("runas");
+                    let file = wide(&exe);
+                    let params = wide(&args);
+                    let mut sei: SHELLEXECUTEINFOW = std::mem::zeroed();
+                    sei.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
+                    sei.fMask = SEE_MASK_FLAG_NO_UI;
+                    sei.lpVerb = verb.as_ptr();
+                    sei.lpFile = file.as_ptr();
+                    sei.lpParameters = if args.is_empty() { null() } else { params.as_ptr() };
+                    sei.nShow = SW_SHOWNORMAL;
+                    return ShellExecuteExW(&mut sei) != 0;
+                }
+            }
             return false;
         }
         CloseHandle(pi.hThread);
@@ -899,6 +944,30 @@ mod tests {
         assert_eq!(uninstaller_exe("MsiExec.exe /X{1D8E6291-B0D5-35EC-8441-6616F567A0F7}"), None);
         assert_eq!(uninstaller_exe(r"rundll32.exe C:\x.dll,Uninstall"), None);
         assert_eq!(uninstaller_exe("uninstall"), None);
+    }
+
+    #[test]
+    fn split_uninstall_cmd_handles_quotes_spaces_and_unicode() {
+        assert_eq!(
+            split_uninstall_cmd(r#"  "C:\Program Files\App\unins000.exe" /VERYSILENT /NORESTART  "#),
+            (r"C:\Program Files\App\unins000.exe".to_string(), "/VERYSILENT /NORESTART".to_string())
+        );
+        assert_eq!(
+            split_uninstall_cmd(r"C:\Program Files\App\unins000.exe /SILENT"),
+            (r"C:\Program Files\App\unins000.exe".to_string(), "/SILENT".to_string())
+        );
+        assert_eq!(
+            split_uninstall_cmd("msiexec.exe /X{90120000-0030-0000-0000-0000000FF1CE}"),
+            ("msiexec.exe".to_string(), "/X{90120000-0030-0000-0000-0000000FF1CE}".to_string())
+        );
+        assert_eq!(
+            split_uninstall_cmd("C:\\Users\\\u{0130}lker\\App\\uninstall.EXE /q"),
+            ("C:\\Users\\\u{0130}lker\\App\\uninstall.EXE".to_string(), "/q".to_string())
+        );
+        assert_eq!(
+            split_uninstall_cmd(r"C:\Tools\uninstall.exe"),
+            (r"C:\Tools\uninstall.exe".to_string(), String::new())
+        );
     }
 
     #[test]

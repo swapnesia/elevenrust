@@ -48,7 +48,7 @@ impl Handle {
             }
             if Instant::now() >= deadline {
                 return Err(tf!("{name}: служба не достигла нужного состояния (код {state})",
-                    "{name}: service did not reach the expected state (status {state})", es: "{name}: el servicio no llegó al estado esperado (estado {state})", de: "{name}: Der Dienst hat den erwarteten Zustand nicht erreicht (Status {state})", fr: "{name} : le service n’a pas atteint l’état attendu (état {state})", tr: "{name}: hizmet beklenen duruma ulaşmadı (durum {state})", tw: "{name}：服務未達到預期狀態（狀態 {state}）"));
+                    "{name}: service did not reach the expected state (status {state})", es: "{name}: el servicio no llegó al estado esperado (estado {state})", de: "{name}: Der Dienst hat den erwarteten Zustand nicht erreicht (Status {state})", fr: "{name} : le service n’a pas atteint l’état attendu (état {state})", tr: "{name}: hizmet beklenen duruma ulaşmadı (durum {state})", tw: "{name}：服務未達到預期狀態（狀態 {state}）", ar: "{name}: لم تصل الخدمة إلى الحالة المتوقعة (الحالة {state})", uk: "{name}: служба не досягла очікуваного стану (код {state})", pl: "{name}: usługa nie osiągnęła oczekiwanego stanu (stan {state})"));
             }
             thread::sleep(Duration::from_millis(250));
         }

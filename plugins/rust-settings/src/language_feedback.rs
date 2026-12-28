@@ -16,6 +16,9 @@ pub fn save_message(lang: Lang, saved: bool) -> &'static str {
             Fr => "La langue préférée a été enregistrée. Les textes non traduits s’affichent en anglais.",
             Tr => "Dil tercihi kaydedildi. Çevrilmemiş metinler İngilizce gösterilir.",
             ZhTw => "已儲存語言偏好。未翻譯的文字會以英文顯示。",
+            Uk => "Мову збережено. Для неперекладеного тексту використовується англійська.",
+            Ar => "تم حفظ اللغة. يظهر النص غير المترجم بالإنجليزية.",
+            Pl => "Zapisano język. Brakujące tłumaczenia pojawią się po angielsku.",
             Ko => "언어 설정을 저장했습니다. 번역되지 않은 텍스트는 영어로 표시됩니다.",
         }
     } else {
@@ -31,6 +34,9 @@ pub fn save_message(lang: Lang, saved: bool) -> &'static str {
             Fr => "Impossible d’enregistrer la langue. Les autres applications ElevenRust conservent leur langue précédente.",
             Tr => "Dil tercihi kaydedilemedi. Diğer ElevenRust uygulamaları önceki dili kullanmaya devam edecek.",
             ZhTw => "無法儲存語言偏好。其他 ElevenRust 應用程式會繼續使用原本的語言。",
+            Uk => "Не вдалося зберегти мову. Інші програми збережуть попередню мову.",
+            Ar => "تعذّر حفظ اللغة. ستحتفظ التطبيقات الأخرى بلغتها السابقة.",
+            Pl => "Nie udało się zapisać języka. Inne aplikacje zachowają poprzedni język.",
             Ko => "언어 설정을 저장하지 못했습니다. 다른 ElevenRust 앱은 기존 언어를 계속 사용합니다.",
         }
     }
@@ -50,7 +56,7 @@ mod tests {
 
     #[test]
     fn every_selectable_language_has_its_own_save_and_error_message() {
-        let languages = [Lang::En, Lang::Ru, Lang::Ja, Lang::Pt, Lang::Zh, Lang::Cs, Lang::Es, Lang::De, Lang::Fr, Lang::Tr, Lang::ZhTw, Lang::Ko];
+        let languages = [Lang::En, Lang::Ru, Lang::Ja, Lang::Pt, Lang::Zh, Lang::Cs, Lang::Es, Lang::De, Lang::Fr, Lang::Tr, Lang::ZhTw, Lang::Ko, Lang::Uk, Lang::Ar, Lang::Pl];
         for saved in [false, true] {
             let labels: HashSet<_> = languages.iter().map(|&lang| save_message(lang, saved)).collect();
             assert_eq!(labels.len(), languages.len());

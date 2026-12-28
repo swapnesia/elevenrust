@@ -226,7 +226,7 @@ unsafe fn capture(r: Rt, sound: bool, path: &Path, until: &AtomicBool, gpu: bool
     let _ = CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
     SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED); // ends with the thread
     let Some(mf) = mp4::Mf::load() else {
-        return Err(t!("В этой Windows нет Media Foundation: установите Media Feature Pack", "This Windows has no Media Foundation: install the Media Feature Pack", ja: "この Windows には Media Foundation がありません。Media Feature Pack をインストールしてください", pt: "Este Windows não tem o Media Foundation: instale o Media Feature Pack", zh: "此 Windows 缺少 Media Foundation：请安装媒体功能包", tw: "此 Windows 缺少 Media Foundation：請安裝媒體功能套件").into());
+        return Err(t!("В этой Windows нет Media Foundation: установите Media Feature Pack", "This Windows has no Media Foundation: install the Media Feature Pack", ja: "この Windows には Media Foundation がありません。Media Feature Pack をインストールしてください", pt: "Este Windows não tem o Media Foundation: instale o Media Feature Pack", zh: "此 Windows 缺少 Media Foundation：请安装媒体功能包", tw: "此 Windows 缺少 Media Foundation：請安裝媒體功能套件", ar: "لا يحتوي Windows هذا على Media Foundation: ثبّت Media Feature Pack", uk: "У цій Windows немає Media Foundation: установіть Media Feature Pack", pl: "Ten Windows nie ma Media Foundation: zainstaluj Media Feature Pack").into());
     };
     let result = open(&mf, r, sound, path, gpu).and_then(|(mut source, out)| {
         #[cfg(test)]
@@ -296,7 +296,7 @@ thread_local! {
 }
 
 pub(crate) fn stop_text() -> &'static str {
-    t!("Стоп", "Stop", ja: "停止", pt: "Parar", zh: "停止", cs: "Zastavit", es: "Detener", de: "Stopp", fr: "Arrêter", tr: "Durdur", tw: "停止", ko: "중지")
+    t!("Стоп", "Stop", ja: "停止", pt: "Parar", zh: "停止", cs: "Zastavit", es: "Detener", de: "Stopp", fr: "Arrêter", tr: "Durdur", tw: "停止", ko: "중지", ar: "إيقاف", uk: "Стоп", pl: "Zatrzymaj")
 }
 
 unsafe fn font(dpi: i32) -> HFONT {
@@ -399,7 +399,7 @@ unsafe fn draw_pill(dc: HDC, c: RECT, pill: Pill, time: i64, saving: bool) {
     SetTextColor(dc, p.text);
     let one = DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX;
     if saving || time == 0 {
-        let s = if !saving { t!("Запуск…", "Starting…", ja: "開始中…", pt: "Iniciando…", zh: "正在启动…", cs: "Spouštění…", es: "Iniciando…", de: "Startet…", fr: "Démarrage…", tr: "Başlatılıyor…", tw: "正在啟動…", ko: "시작 중…") } else { t!("Сохранение…", "Saving…", ja: "保存中…", pt: "Salvando…", zh: "正在保存…", cs: "Ukládání…", es: "Guardando…", de: "Wird gespeichert…", fr: "Enregistrement…", tr: "Kaydediliyor…", tw: "正在儲存…", ko: "저장 중…") };
+        let s = if !saving { t!("Запуск…", "Starting…", ja: "開始中…", pt: "Iniciando…", zh: "正在启动…", cs: "Spouštění…", es: "Iniciando…", de: "Startet…", fr: "Démarrage…", tr: "Başlatılıyor…", tw: "正在啟動…", ko: "시작 중…", ar: "جارٍ البدء…", uk: "Запуск…", pl: "Uruchamianie…") } else { t!("Сохранение…", "Saving…", ja: "保存中…", pt: "Salvando…", zh: "正在保存…", cs: "Ukládání…", es: "Guardando…", de: "Wird gespeichert…", fr: "Enregistrement…", tr: "Kaydediliyor…", tw: "正在儲存…", ko: "저장 중…", ar: "جارٍ الحفظ…", uk: "Збереження…", pl: "Zapisywanie…") };
         let mut tr = c;
         DrawTextW(dc, wide(s).as_ptr(), -1, &mut tr, one | DT_CENTER);
     } else {
@@ -583,7 +583,10 @@ mod tests {
                 }
                 out.finish().unwrap();
                 let film = mp4::play(&mf, &path, 5_000_000).unwrap();
+                let file = std::fs::read(&path).unwrap();
                 let _ = std::fs::remove_file(&path);
+                let header = file.windows(4).rposition(|b| b == b"avcC").unwrap() + 4;
+                assert_eq!(file[header + 1], 77, "the encoder must take the Main profile (#2391)");
                 assert_eq!((film.size, film.frames), ((w, h), 30));
                 // everywhere but close to the borders between the colours: rows read at a wrong width would come out slanted
                 for (x, y) in (0..h).step_by(7).flat_map(|y| (0..w).step_by(7).map(move |x| (x, y))) {

@@ -15,10 +15,26 @@ pub(crate) enum Arrow {
 pub(crate) enum Slot {
     Left,
     Right,
+    Top,
+    Bottom,
     TopLeft,
     TopRight,
     BottomLeft,
     BottomRight,
+}
+
+pub(crate) fn is_portrait(work: [i32; 4]) -> bool {
+    (work[3] - work[1]) > (work[2] - work[0])
+}
+
+pub(crate) fn slot_for_monitor(slot: Slot, portrait: bool) -> Slot {
+    match (slot, portrait) {
+        (Slot::Left, true) => Slot::Top,
+        (Slot::Right, true) => Slot::Bottom,
+        (Slot::Top, false) => Slot::Left,
+        (Slot::Bottom, false) => Slot::Right,
+        (s, _) => s,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -33,7 +49,7 @@ pub(crate) enum State {
 pub(crate) enum Step {
     /// snap on the window's own monitor
     Snap(Slot),
-    /// snap on the next monitor in the arrow's direction; with none there, nothing happens
+    /// snap on the next monitor in the arrow's direction (wrapping around across monitors; with only one, nothing happens)
     SnapNext(Slot),
     Maximize,
     /// back to the size and place it had before it was snapped or maximized
@@ -42,17 +58,30 @@ pub(crate) enum Step {
     Nothing,
 }
 
-/// One press of Win+`key` on a window in `state`.
+/// One press of Win+`key` on a window in `state` on a landscape monitor.
+#[cfg(test)]
 pub(crate) fn step(state: State, key: Arrow) -> Step {
+    step_for(state, key, false)
+}
+
+/// One press of Win+`key` on a window in `state`, using top/bottom halves on portrait monitors.
+pub(crate) fn step_for(state: State, key: Arrow, portrait: bool) -> Step {
     use {Arrow as A, Slot as S, Step::*};
     match (state, key) {
-        (State::Normal | State::Maximized, A::Left) => Snap(S::Left),
-        (State::Normal | State::Maximized, A::Right) => Snap(S::Right),
+        (State::Normal | State::Maximized, A::Left) => Snap(if portrait { S::Top } else { S::Left }),
+        (State::Normal | State::Maximized, A::Right) => Snap(if portrait { S::Bottom } else { S::Right }),
         (State::Normal, A::Up) => Maximize,
         (State::Normal, A::Down) => Minimize,
         (State::Maximized, A::Up) => Nothing,
         (State::Maximized, A::Down) => Restore,
         (State::Snapped(s), k) => match (s, k) {
+            (S::Top, A::Up) => Maximize,
+            (S::Top, A::Down) | (S::Bottom, A::Up) => Restore,
+            (S::Top, A::Left) => Snap(S::TopLeft),
+            (S::Top, A::Right) => Snap(S::TopRight),
+            (S::Bottom, A::Down) => Minimize,
+            (S::Bottom, A::Left) => Snap(S::BottomLeft),
+            (S::Bottom, A::Right) => Snap(S::BottomRight),
             (S::Left, A::Left) => SnapNext(S::Right),
             (S::Left, A::Right) | (S::Right, A::Left) => Restore,
             (S::Left, A::Up) => Snap(S::TopLeft),
@@ -60,9 +89,15 @@ pub(crate) fn step(state: State, key: Arrow) -> Step {
             (S::Right, A::Right) => SnapNext(S::Left),
             (S::Right, A::Up) => Snap(S::TopRight),
             (S::Right, A::Down) => Snap(S::BottomRight),
+            (S::TopLeft | S::TopRight, A::Up) if portrait => Snap(S::Top),
             (S::TopLeft | S::TopRight, A::Up) => Maximize,
+            (S::TopLeft, A::Down) if portrait => Snap(S::BottomLeft),
+            (S::BottomLeft, A::Up) if portrait => Snap(S::TopLeft),
             (S::TopLeft, A::Down) | (S::BottomLeft, A::Up) => Snap(S::Left),
+            (S::TopRight, A::Down) if portrait => Snap(S::BottomRight),
+            (S::BottomRight, A::Up) if portrait => Snap(S::TopRight),
             (S::TopRight, A::Down) | (S::BottomRight, A::Up) => Snap(S::Right),
+            (S::BottomLeft | S::BottomRight, A::Down) if portrait => Snap(S::Bottom),
             (S::BottomLeft | S::BottomRight, A::Down) => Minimize,
             (S::TopLeft, A::Right) => Snap(S::TopRight),
             (S::TopRight, A::Left) => Snap(S::TopLeft),
@@ -82,6 +117,8 @@ pub(crate) fn slot_rect(slot: Slot, [l, t, r, b]: [i32; 4]) -> [i32; 4] {
     match slot {
         Slot::Left => [l, t, mx, b],
         Slot::Right => [mx, t, r, b],
+        Slot::Top => [l, t, r, my],
+        Slot::Bottom => [l, my, r, b],
         Slot::TopLeft => [l, t, mx, my],
         Slot::TopRight => [mx, t, r, my],
         Slot::BottomLeft => [l, my, mx, b],
@@ -92,7 +129,7 @@ pub(crate) fn slot_rect(slot: Slot, [l, t, r, b]: [i32; 4]) -> [i32; 4] {
 /// The slot a window's visible `frame` fills, each edge within `tol` px (a window snapped by mouse or by another tool counts).
 pub(crate) fn slot_of(frame: [i32; 4], work: [i32; 4], tol: i32) -> Option<Slot> {
     use Slot::*;
-    [Left, Right, TopLeft, TopRight, BottomLeft, BottomRight]
+    [Left, Right, Top, Bottom, TopLeft, TopRight, BottomLeft, BottomRight]
         .into_iter()
         .find(|&s| slot_rect(s, work).iter().zip(frame).all(|(a, b)| (a - b).abs() <= tol))
 }
@@ -105,17 +142,24 @@ pub(crate) fn state_of(maximized: bool, frame: [i32; 4], work: [i32; 4], tol: i3
     slot_of(frame, work, tol).map_or(State::Normal, State::Snapped)
 }
 
-/// The monitor (index into `all`, work areas) next to `cur` in the arrow's direction: the nearest one whose centre lies
-/// that way. Only Left and Right have a neighbour here.
-pub(crate) fn neighbour(cur: [i32; 4], all: &[[i32; 4]], key: Arrow) -> Option<usize> {
-    let cx = |r: &[i32; 4]| r[0] + (r[2] - r[0]) / 2;
-    let me = cx(&cur);
-    let side = all.iter().enumerate().filter(|(_, r)| **r != cur);
-    match key {
-        Arrow::Left => side.filter(|(_, r)| cx(r) < me).max_by_key(|(_, r)| cx(r)).map(|(i, _)| i),
-        Arrow::Right => side.filter(|(_, r)| cx(r) > me).min_by_key(|(_, r)| cx(r)).map(|(i, _)| i),
-        Arrow::Up | Arrow::Down => None,
-    }
+/// Does `r` cover the whole work area, as a maximized window does?
+pub(crate) fn covers(r: [i32; 4], work: [i32; 4]) -> bool {
+    r[0] <= work[0] && r[1] <= work[1] && r[2] >= work[2] && r[3] >= work[3]
+}
+
+/// The previous or next monitor, left to right then top to bottom, and round again as Windows does
+/// (used by Win+Left/Right across monitors and Win+Shift+Left/Right).
+pub(crate) fn cycle(cur: [i32; 4], all: &[[i32; 4]], key: Arrow) -> Option<usize> {
+    let mut order: Vec<usize> = (0..all.len()).collect();
+    order.sort_by_key(|&i| (all[i][0] + all[i][2], all[i][1] + all[i][3]));
+    let at = order.iter().position(|&i| all[i] == cur)?;
+    let n = order.len();
+    let to = match key {
+        Arrow::Left => (at + n - 1) % n,
+        Arrow::Right => (at + 1) % n,
+        Arrow::Up | Arrow::Down => return None,
+    };
+    (to != at).then(|| order[to])
 }
 
 /// The window rectangle that puts the visible frame at `target`: Windows 10/11 windows carry invisible resize borders
@@ -140,6 +184,18 @@ pub(crate) fn move_to(r: [i32; 4], from: [i32; 4], to: [i32; 4]) -> [i32; 4] {
     let left = left.clamp(to[0], to[2] - w);
     let top = top.clamp(to[1], to[3] - h);
     [left, top, left + w, top + h]
+}
+
+/// The rectangle a snapped window restores to on `cur_work`: its saved place on the same monitor,
+/// or mapped proportionally into `cur_work` (scaled for DPI) when snapped across to another monitor.
+pub(crate) fn restore_rect(saved: [i32; 4], saved_work: [i32; 4], cur_work: [i32; 4], saved_dpi: i32, cur_dpi: i32) -> [i32; 4] {
+    if saved_work == cur_work && saved_dpi == cur_dpi {
+        return saved;
+    }
+    let (sw, sh) = ((saved[2] - saved[0]).max(1), (saved[3] - saved[1]).max(1));
+    let (sd, cd) = (saved_dpi.max(96) as i64, cur_dpi.max(96) as i64);
+    let (rw, rh) = ((sw as i64 * cd / sd).max(1) as i32, (sh as i64 * cd / sd).max(1) as i32);
+    move_to([saved[0], saved[1], saved[0] + rw, saved[1] + rh], saved_work, cur_work)
 }
 
 #[cfg(test)]
@@ -192,15 +248,48 @@ mod tests {
     #[test]
     fn every_state_and_key_has_an_answer_and_snapping_twice_the_same_way_moves_on() {
         let states = [State::Normal, State::Maximized].into_iter().chain(
-            [Slot::Left, Slot::Right, Slot::TopLeft, Slot::TopRight, Slot::BottomLeft, Slot::BottomRight].map(State::Snapped),
+            [Slot::Left, Slot::Right, Slot::Top, Slot::Bottom, Slot::TopLeft, Slot::TopRight, Slot::BottomLeft, Slot::BottomRight].map(State::Snapped),
         );
-        for s in states {
-            for k in [Left, Right, Up, Down] {
-                if let Step::Snap(slot) = step(s, k) {
-                    assert_ne!(State::Snapped(slot), s, "{s:?} + {k:?} must not stay where it is");
+        for portrait in [false, true] {
+            for s in states.clone() {
+                for k in [Left, Right, Up, Down] {
+                    if let Step::Snap(slot) = step_for(s, k, portrait) {
+                        assert_ne!(State::Snapped(slot), s, "{s:?} + {k:?} (portrait={portrait}) must not stay where it is");
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn portrait_orientation_maps_halves_and_transitions_vertically() {
+        assert!(!is_portrait(MAIN));
+        assert!(is_portrait(SIDE));
+        assert_eq!(slot_for_monitor(Slot::Left, true), Slot::Top);
+        assert_eq!(slot_for_monitor(Slot::Right, true), Slot::Bottom);
+        assert_eq!(slot_for_monitor(Slot::Top, false), Slot::Left);
+        assert_eq!(slot_for_monitor(Slot::Bottom, false), Slot::Right);
+        assert_eq!(slot_for_monitor(Slot::TopLeft, true), Slot::TopLeft);
+        assert_eq!(slot_rect(Slot::Top, SIDE), [2560, -820, 3640, 418]);
+        assert_eq!(slot_rect(Slot::Bottom, SIDE), [2560, 418, 3640, 1656]);
+        assert_eq!(slot_of([2560, -820, 3640, 418], SIDE, 16), Some(Slot::Top));
+        assert_eq!(slot_of([2560, 418, 3640, 1656], SIDE, 16), Some(Slot::Bottom));
+        assert_eq!(step_for(State::Normal, Left, true), Step::Snap(Slot::Top));
+        assert_eq!(step_for(State::Normal, Right, true), Step::Snap(Slot::Bottom));
+        assert_eq!(step_for(State::Snapped(Slot::Top), Up, true), Step::Maximize);
+        assert_eq!(step_for(State::Snapped(Slot::Top), Down, true), Step::Restore);
+        assert_eq!(step_for(State::Snapped(Slot::Bottom), Up, true), Step::Restore);
+        assert_eq!(step_for(State::Snapped(Slot::Bottom), Down, true), Step::Minimize);
+        assert_eq!(step_for(State::Snapped(Slot::TopLeft), Up, true), Step::Snap(Slot::Top));
+        assert_eq!(step_for(State::Snapped(Slot::TopLeft), Down, true), Step::Snap(Slot::BottomLeft));
+        assert_eq!(step_for(State::Snapped(Slot::BottomRight), Up, true), Step::Snap(Slot::TopRight));
+        assert_eq!(step_for(State::Snapped(Slot::BottomRight), Down, true), Step::Snap(Slot::Bottom));
+        // On portrait, Left/Right split a Top/Bottom half horizontally into quarters whilst Up/Down handle max/restore/min.
+        assert_eq!(step_for(State::Snapped(Slot::Top), Left, true), Step::Snap(Slot::TopLeft));
+        assert_eq!(step_for(State::Snapped(Slot::Top), Right, true), Step::Snap(Slot::TopRight));
+        assert_eq!(step_for(State::Snapped(Slot::Bottom), Left, true), Step::Snap(Slot::BottomLeft));
+        assert_eq!(step_for(State::Snapped(Slot::Bottom), Right, true), Step::Snap(Slot::BottomRight));
+        assert_eq!(step_for(State::Snapped(Slot::TopLeft), Left, true), Step::SnapNext(Slot::TopRight));
     }
 
     #[test]
@@ -223,15 +312,89 @@ mod tests {
     }
 
     #[test]
-    fn the_neighbour_is_the_nearest_monitor_on_that_side() {
+    fn cycle_wraps_across_monitors_and_handles_single_or_stacked() {
         let all = [MAIN, SIDE];
-        assert_eq!(neighbour(MAIN, &all, Right), Some(1));
-        assert_eq!(neighbour(MAIN, &all, Left), None);
-        assert_eq!(neighbour(SIDE, &all, Left), Some(0));
-        assert_eq!(neighbour(SIDE, &all, Right), None);
-        assert_eq!(neighbour(MAIN, &all, Up), None);
+        assert_eq!(cycle(MAIN, &all, Right), Some(1));
+        assert_eq!(cycle(SIDE, &all, Right), Some(0));
+        assert_eq!(cycle(SIDE, &all, Left), Some(0));
+        assert_eq!(cycle(MAIN, &all, Left), Some(1));
+        assert_eq!(cycle(MAIN, &all, Up), None);
+        assert_eq!(cycle(MAIN, &[MAIN], Right), None);
         let far = [3640, 0, 5560, 1080];
-        assert_eq!(neighbour(MAIN, &[far, SIDE, MAIN], Right), Some(1));
+        assert_eq!(cycle(MAIN, &[far, SIDE, MAIN], Right), Some(1));
+        assert_eq!(cycle(far, &[far, SIDE, MAIN], Right), Some(2));
+        let top = [0, -1080, 1920, 0];
+        let bot = [0, 0, 1920, 1040];
+        assert_eq!(cycle(top, &[top, bot], Right), Some(1));
+        assert_eq!(cycle(bot, &[top, bot], Right), Some(0));
+    }
+
+    #[test]
+    fn restore_rect_keeps_same_monitor_and_projects_across_monitors() {
+        let m1 = [0, 0, 1920, 1040];
+        let m2 = [1920, 0, 3840, 1040];
+        let saved = [100, 100, 900, 700];
+        assert_eq!(restore_rect(saved, m1, m1, 96, 96), saved);
+        assert_eq!(restore_rect(saved, m1, m2, 96, 96), [2020, 100, 2820, 700]);
+        // DPI scaling and clamping when moving from a wider HiDPI monitor to a narrower 100% monitor
+        let wide = [100, 100, 1500, 900];
+        let projected = restore_rect(wide, MAIN, SIDE, 144, 96);
+        assert_eq!(projected[2] - projected[0], 933);
+        assert_eq!(projected[3] - projected[1], 533);
+        assert!(projected[0] >= SIDE[0] && projected[2] <= SIDE[2] && projected[1] >= SIDE[1] && projected[3] <= SIDE[3]);
+    }
+
+    #[test]
+    fn restore_uses_the_work_area_and_dpi_saved_before_a_display_change() {
+        let old = [-1920, 0, 0, 1040];
+        let current = [0, 0, 1920, 1040];
+        let saved = [-1820, 100, -1020, 700];
+        // Removing the source monitor must not reinterpret the old negative coordinates as current.
+        assert_eq!(restore_rect(saved, old, current, 144, 96), [100, 100, 633, 500]);
+        // A scale change does not necessarily change the physical work area.
+        assert_eq!(restore_rect([100, 100, 900, 700], current, current, 96, 144), [100, 100, 1300, 1000]);
+    }
+
+    #[test]
+    fn win_right_and_left_loop_through_all_halves_of_two_monitors() {
+        let works = [[0, 0, 1920, 1040], [1920, 0, 3840, 1040]];
+        let mut mon = 0usize;
+        let mut rect = [100, 100, 900, 700];
+        let mut saved = None;
+        let mut visited = Vec::new();
+        for _ in 0..7 {
+            let st = state_of(false, rect, works[mon], 16);
+            match step_for(st, Right, false) {
+                Step::Snap(slot) => {
+                    if st == State::Normal {
+                        saved = Some((rect, works[mon]));
+                    }
+                    rect = slot_rect(slot, works[mon]);
+                }
+                Step::SnapNext(slot) => {
+                    mon = cycle(works[mon], &works, Right).unwrap();
+                    rect = slot_rect(slot, works[mon]);
+                }
+                Step::Restore => {
+                    let (r, sw) = saved.take().unwrap();
+                    rect = restore_rect(r, sw, works[mon], 96, 96);
+                }
+                other => panic!("unexpected step: {other:?}"),
+            }
+            visited.push((mon, state_of(false, rect, works[mon], 16)));
+        }
+        assert_eq!(
+            visited,
+            [
+                (0, State::Snapped(Slot::Right)),
+                (1, State::Snapped(Slot::Left)),
+                (1, State::Normal),
+                (1, State::Snapped(Slot::Right)),
+                (0, State::Snapped(Slot::Left)),
+                (0, State::Normal),
+                (0, State::Snapped(Slot::Right)),
+            ]
+        );
     }
 
     #[test]

@@ -115,6 +115,7 @@ struct Surface {
     display: Display,
     video: String,
     engine: IMFMediaEngine,
+    paused: std::cell::Cell<bool>, // what was asked for last
 }
 
 impl Surface {
@@ -124,7 +125,7 @@ impl Surface {
             let mut at = POINT { x: l, y: t };
             ScreenToClient(host, &mut at);
             let class = wide("WinRustWallpaper");
-            let hwnd = CreateWindowExW(0, class.as_ptr(), null(), WS_CHILD | WS_VISIBLE, at.x, at.y, r - l, b - t, host, null_mut(), GetModuleHandleW(null()), null());
+            let hwnd = CreateWindowExW(0, class.as_ptr(), null(), WS_CHILD, at.x, at.y, r - l, b - t, host, null_mut(), GetModuleHandleW(null()), null());
             if hwnd.is_null() {
                 return Err(windows_core::Error::from_thread());
             }
@@ -143,7 +144,7 @@ impl Surface {
                 Ok::<_, windows_core::Error>(engine)
             })();
             match made {
-                Ok(engine) => Ok(Surface { hwnd, display, video, engine }),
+                Ok(engine) => Ok(Surface { hwnd, display, video, engine, paused: Default::default() }),
                 Err(e) => {
                     DestroyWindow(hwnd);
                     Err(e)
@@ -165,6 +166,7 @@ impl Surface {
             if e.GetNativeVideoSize(Some(&mut vw), Some(&mut vh)).is_err() || vw == 0 || vh == 0 {
                 return; // not loaded yet: WM_LOADED brings us back
             }
+            ShowWindow(self.hwnd, SW_SHOWNA); // only now: a video that cannot be played must not cover the wallpaper with black
             let (l, t, r, b) = self.display.rect;
             let (x, y, w, h) = if live.fit { (0, 0, vw as i32, vh as i32) } else { fill_crop(vw as i32, vh as i32, r - l, b - t) };
             let src = MFVideoNormalizedRect { left: x as f32 / vw as f32, top: y as f32 / vh as f32, right: (x + w) as f32 / vw as f32, bottom: (y + h) as f32 / vh as f32 };
@@ -175,8 +177,14 @@ impl Surface {
         }
     }
 
+    /// The file is missing or Windows cannot play it.
+    fn failed(&self) -> bool {
+        unsafe { self.engine.GetError() }.is_ok()
+    }
+
     /// Asks the engine, not a flag of ours: autoplay starts a video that was paused before it had loaded.
     fn pause(&self, on: bool) {
+        self.paused.set(on);
         unsafe {
             if self.engine.IsPaused().as_bool() != on {
                 let _ = if on { self.engine.Pause() } else { self.engine.Play() };
@@ -222,9 +230,15 @@ fn sync(surfaces: &mut Vec<Surface>, live: &Live) -> bool {
 }
 
 fn apply_all(surfaces: &[Surface], live: &Live) {
-    for (i, s) in surfaces.iter().enumerate() {
-        s.apply(live, !surfaces[..i].iter().any(|o| o.video == s.video));
+    for (s, sound) in surfaces.iter().zip(heard(surfaces)) {
+        s.apply(live, sound);
     }
+}
+
+/// Which surfaces are heard: of those that play the same video the first one that is not paused.
+fn heard(surfaces: &[Surface]) -> Vec<bool> {
+    let plays = |s: &Surface| !s.paused.get();
+    surfaces.iter().enumerate().map(|(i, s)| plays(s) && !surfaces[..i].iter().any(|o| plays(o) && o.video == s.video)).collect()
 }
 
 fn main() -> windows_core::Result<()> {
@@ -243,6 +257,7 @@ fn main() -> windows_core::Result<()> {
 
         let mut surfaces = vec![];
         let (mut live, mut stamp) = (Live::load(), modified());
+        let mut ticks = 0u32;
         SetTimer(null_mut(), 0, 500, None);
         let mut m: MSG = std::mem::zeroed();
         // one pass before the first tick
@@ -258,6 +273,10 @@ fn main() -> windows_core::Result<()> {
                     if !live.active() {
                         break;
                     }
+                    ticks = ticks.wrapping_add(1);
+                    if ticks.is_multiple_of(60) {
+                        surfaces.retain(|s: &Surface| !s.failed()); // tried again every 30 s: its drive may be back
+                    }
                     if sync(&mut surfaces, &live) || edited {
                         apply_all(&surfaces, &live);
                     }
@@ -265,6 +284,9 @@ fn main() -> windows_core::Result<()> {
                     let game = winrust_common::eco::game_on();
                     for s in &surfaces {
                         s.pause(live.pause && (game || front.iter().any(|&w| covers(w, s.display.rect))));
+                    }
+                    for (s, sound) in surfaces.iter().zip(heard(&surfaces)) {
+                        let _ = s.engine.SetMuted(!sound || live.volume == 0); // a covered display hands the sound on
                     }
                 }
                 WM_LOADED if m.hwnd.is_null() => apply_all(&surfaces, &live),

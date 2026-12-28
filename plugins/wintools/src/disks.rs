@@ -124,7 +124,7 @@ fn load() {
         let Some(h) = device(&format!(r"\\.\PhysicalDrive{n}")) else { continue };
         let size = ioctl(h, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, &[]).map_or(0, |b| unsafe { (*(b.as_ptr() as *const DISK_GEOMETRY_EX)).DiskSize } as u64);
         heads.push((at, n));
-        add([&tf!("Диск {n}: {}", "Disk {n}: {}", tw: "磁碟 {n}: {}", model(h)), "", "", "", &size_text(size), ""], None);
+        add([&tf!("Диск {n}: {}", "Disk {n}: {}", tw: "磁碟 {n}: {}", ar: "القرص {n}: {}", uk: "Диск {n}: {}", pl: "Dysk {n}: {}", model(h)), "", "", "", &size_text(size), ""], None);
         at += 1;
         if let Some(b) = ioctl(h, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, &[]) {
             let layout = b.as_ptr() as *const DRIVE_LAYOUT_INFORMATION_EX;
@@ -137,7 +137,7 @@ fn load() {
                 }
                 let v = volumes.iter().position(|v| v.disk == Some((n, p.StartingOffset))).map(|i| volumes.remove(i));
                 let (mount, label, fs, free) = v.as_ref().map(volume_cells).unwrap_or_default();
-                add([&format!("    {} {}", t!("Раздел", "Partition", tw: "磁碟分割"), p.PartitionNumber), &mount, &label, &fs, &size_text(p.PartitionLength as u64), &free], v);
+                add([&format!("    {} {}", t!("Раздел", "Partition", tw: "磁碟分割", ar: "القسم", uk: "Розділ", pl: "Partycja"), p.PartitionNumber), &mount, &label, &fs, &size_text(p.PartitionLength as u64), &free], v);
                 at += 1;
             }
         }
@@ -146,7 +146,7 @@ fn load() {
     // optical drives, RAM disks: volumes on no listed disk
     for v in volumes {
         let (mount, label, fs, free) = volume_cells(&v);
-        add([t!("Другой том", "Other volume", tw: "其他磁碟區"), &mount, &label, &fs, "", &free], Some(v));
+        add([t!("Другой том", "Other volume", tw: "其他磁碟區", ar: "وحدة تخزين أخرى", uk: "Інший том", pl: "Inny wolumin"), &mount, &label, &fs, "", &free], Some(v));
     }
     ROWS.set(rows);
     HEADS.set(heads);
@@ -155,19 +155,19 @@ fn load() {
 fn current(h: HWND) -> Option<Volume> {
     let v = selected(list_h()).and_then(|i| ROWS.with_borrow(|r| r.get(i).cloned().flatten()));
     if v.is_none() {
-        info(h, t!("Выберите том", "Select a volume", tw: "請選擇磁碟區"));
+        info(h, t!("Выберите том", "Select a volume", tw: "請選擇磁碟區", ar: "تحديد وحدة تخزين", uk: "Виберіть том", pl: "Wybierz wolumin"));
     }
     v
 }
 
 fn denied(h: HWND) {
     let e = std::io::Error::last_os_error();
-    info(h, &format!("{e}\n\n{}", t!("Нужны права администратора: меню «Действие».", "Administrator rights are needed: see the Action menu.", tw: "需要系統管理員權限：請見「動作」選單。")));
+    info(h, &format!("{e}\n\n{}", t!("Нужны права администратора: меню «Действие».", "Administrator rights are needed: see the Action menu.", tw: "需要系統管理員權限：請見「動作」選單。", uk: "Потрібні права адміністратора: меню «Дія».", ar: "حقوق المسؤول مطلوبة: راجع قائمة الإجراء.", pl: "Wymagane są uprawnienia administratora: zobacz menu Akcja.")));
 }
 
 fn rename(h: HWND) {
     let Some(v) = current(h) else { return };
-    let Some(label) = prompt(h, t!("Новая метка тома", "New volume label", tw: "新磁碟區標籤"), &v.label) else { return };
+    let Some(label) = prompt(h, t!("Новая метка тома", "New volume label", tw: "新磁碟區標籤", ar: "تسمية وحدة التخزين الجديدة", uk: "Нова мітка тома", pl: "Nowa etykieta woluminu"), &v.label) else { return };
     if unsafe { SetVolumeLabelW(w(&v.guid).as_ptr(), w(&label).as_ptr()) } == 0 {
         denied(h);
     }
@@ -185,21 +185,21 @@ fn letter(h: HWND) {
     let Some(v) = current(h) else { return };
     let system = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()) + "\\";
     if v.mount.eq_ignore_ascii_case(&system) {
-        return info(h, t!("Букву системного диска менять нельзя", "The system drive keeps its letter", tw: "無法變更系統磁碟機的代號"));
+        return info(h, t!("Букву системного диска менять нельзя", "The system drive keeps its letter", tw: "無法變更系統磁碟機的代號", ar: "يحتفظ محرك أقراص النظام بحرفه", uk: "Літеру системного диска змінювати не можна", pl: "Dysk systemowy zachowuje swoją literę"));
     }
     if !v.mount.is_empty() && v.mount.len() != 3 {
-        return info(h, t!("Том подключён в папку, здесь его не переназначить", "The volume is mounted in a folder; it cannot be changed here", tw: "此磁碟區已掛接至資料夾，無法在此變更"));
+        return info(h, t!("Том подключён в папку, здесь его не переназначить", "The volume is mounted in a folder; it cannot be changed here", tw: "此磁碟區已掛接至資料夾，無法在此變更", ar: "وحدة التخزين مثبّتة في مجلد؛ لا يمكن تغييرها هنا", uk: "Том підключено до теки, тут його не перепризначити", pl: "Wolumin jest zamontowany w folderze; nie można go tu zmienić"));
     }
-    let Some(s) = prompt(h, t!("Новая буква (пусто — убрать)", "New letter (empty removes it)", tw: "新磁碟機代號 (留空以移除)"), v.mount.get(..1).unwrap_or("")) else { return };
+    let Some(s) = prompt(h, t!("Новая буква (пусто — убрать)", "New letter (empty removes it)", tw: "新磁碟機代號 (留空以移除)", ar: "الحرف الجديد (الفارغ يزيله)", uk: "Нова літера (порожньо — прибрати)", pl: "Nowa litera (puste usuwa ją)"), v.mount.get(..1).unwrap_or("")) else { return };
     let new = if s.trim().is_empty() {
         None
     } else {
         match mount_point(&s) {
             Some(m) if unsafe { GetLogicalDrives() } & (1 << (m.as_bytes()[0] - b'A')) == 0 => Some(m),
-            _ => return info(h, t!("Эта буква занята или не подходит", "That letter is taken or not valid", tw: "此磁碟機代號已被使用或無效")),
+            _ => return info(h, t!("Эта буква занята или не подходит", "That letter is taken or not valid", tw: "此磁碟機代號已被使用或無效", ar: "هذا الحرف مستخدم أو غير صالح", uk: "Ця літера зайнята або не підходить", pl: "Ta litera jest zajęta lub nieprawidłowa")),
         }
     };
-    if !v.mount.is_empty() && !confirm(h, &tf!("Программы, которые обращаются к {}, перестанут находить файлы. Продолжить?", "Programs that use {} will no longer find their files. Continue?", tw: "使用 {} 的程式將無法再找到檔案。確定要繼續嗎？", v.mount)) {
+    if !v.mount.is_empty() && !confirm(h, &tf!("Программы, которые обращаются к {}, перестанут находить файлы. Продолжить?", "Programs that use {} will no longer find their files. Continue?", tw: "使用 {} 的程式將無法再找到檔案。確定要繼續嗎？", ar: "لن تعثر البرامج التي تستخدم {} على ملفاتها بعد الآن. متابعة؟", uk: "Програми, які звертаються до {}, перестануть знаходити файли. Продовжити?", pl: "Programy korzystające z {} nie znajdą już swoich plików. Kontynuować?", v.mount)) {
         return;
     }
     if !v.mount.is_empty() && !still_there(h, &v) {
@@ -242,7 +242,7 @@ fn target(h: HWND) -> Option<(Volume, char)> {
     match destructible(&v.mount, &system, &exe) {
         Some(c) => Some((v, c)),
         None => {
-            info(h, t!("Здесь можно менять только тома с буквой, кроме системного", "Only lettered volumes other than the system one can be changed here", tw: "此處僅能變更系統磁碟區以外、具有磁碟機代號的磁碟區"));
+            info(h, t!("Здесь можно менять только тома с буквой, кроме системного", "Only lettered volumes other than the system one can be changed here", tw: "此處僅能變更系統磁碟區以外、具有磁碟機代號的磁碟區", ar: "يمكن تغيير وحدات التخزين ذات الحروف فقط بخلاف وحدة النظام هنا", uk: "Тут можна змінювати лише томи з літерою, окрім системного", pl: "Tu można zmieniać tylko woluminy z literą, inne niż systemowy"));
             None
         }
     }
@@ -253,7 +253,7 @@ fn still_there(h: HWND, v: &Volume) -> bool {
     let mut guid = [0u16; 64];
     let same = unsafe { GetVolumeNameForVolumeMountPointW(w(&v.mount).as_ptr(), guid.as_mut_ptr(), 64) } != 0 && from_w(&guid).eq_ignore_ascii_case(&v.guid);
     if !same {
-        info(h, &tf!("Диск {} сменился, список обновлён. Ничего не изменено.", "Drive {} has changed, the list was refreshed. Nothing was done.", tw: "磁碟機 {} 已變更，清單已重新整理。未進行任何修改。", v.mount));
+        info(h, &tf!("Диск {} сменился, список обновлён. Ничего не изменено.", "Drive {} has changed, the list was refreshed. Nothing was done.", tw: "磁碟機 {} 已變更，清單已重新整理。未進行任何修改。", ar: "تغيّر محرك الأقراص {}، وتم تحديث القائمة. لم يُنفّذ شيء.", uk: "Диск {} змінився, список оновлено. Нічого не змінено.", pl: "Dysk {} zmienił się, lista została odświeżona. Nic nie zrobiono.", v.mount));
         load();
     }
     same
@@ -276,7 +276,7 @@ fn storage(h: HWND, command: String) {
         .output();
     match out {
         Ok(o) if o.status.success() => {}
-        Ok(o) => info(h, &format!("{}\n\n{}", String::from_utf8_lossy(&o.stdout).trim(), t!("Возможно, нужны права администратора: меню «Действие».", "Administrator rights may be needed: see the Action menu.", tw: "可能需要系統管理員權限：請見「動作」選單。"))),
+        Ok(o) => info(h, &format!("{}\n\n{}", String::from_utf8_lossy(&o.stdout).trim(), t!("Возможно, нужны права администратора: меню «Действие».", "Administrator rights may be needed: see the Action menu.", tw: "可能需要系統管理員權限：請見「動作」選單。", uk: "Можливо, потрібні права адміністратора: див. меню «Дія».", ar: "قد تكون حقوق المسؤول مطلوبة: راجع قائمة الإجراء.", pl: "Mogą być wymagane uprawnienia administratora: zobacz menu Akcja."))),
         Err(e) => info(h, &e.to_string()),
     }
     load();
@@ -290,14 +290,14 @@ fn format_volume(h: HWND) {
     // Windows' own dialog: it shows what will be lost and asks again
     let code = unsafe { SHFormatDrive(h, (c as u8 - b'A') as u32, SHFMT_ID_DEFAULT, 0) };
     if code == SHFMT_ERROR || code == SHFMT_NOFORMAT {
-        info(h, t!("Форматирование не выполнено (нужны права администратора?)", "Not formatted (administrator rights needed?)", tw: "未完成格式化 (是否需要系統管理員權限？)"));
+        info(h, t!("Форматирование не выполнено (нужны права администратора?)", "Not formatted (administrator rights needed?)", tw: "未完成格式化 (是否需要系統管理員權限？)", ar: "غير مهيأ (حقوق المسؤول مطلوبة؟)", uk: "Форматування не виконано (потрібні права адміністратора?)", pl: "Nie sformatowano (wymagane uprawnienia administratora?)"));
     }
     load();
 }
 
 fn delete(h: HWND) {
     let Some((v, c)) = target(h) else { return };
-    let what = tf!("Удалить раздел {c}: «{}» и все файлы на нём? Это не отменить.", "Delete partition {c}: '{}' and every file on it? This cannot be undone.", tw: "要刪除磁碟分割 {c}:「{}」及其上的所有檔案嗎？此操作無法復原。", v.label);
+    let what = tf!("Удалить раздел {c}: «{}» и все файлы на нём? Это не отменить.", "Delete partition {c}: '{}' and every file on it? This cannot be undone.", tw: "要刪除磁碟分割 {c}:「{}」及其上的所有檔案嗎？此操作無法復原。", ar: "حذف القسم {c}: '{}' وكل ملف عليه؟ لا يمكن التراجع عن هذا.", uk: "Видалити розділ {c}: «{}» і всі файли на ньому? Цю дію не можна скасувати.", pl: "Usunąć partycję {c}: „{}” i wszystkie pliki na niej? Tego nie można cofnąć.", v.label);
     if confirm(h, &what) && typed_letter(h, &what, c) && still_there(h, &v) {
         storage(h, format!("Remove-Partition -DriveLetter {c} -Confirm:$false"));
     }
@@ -311,9 +311,9 @@ pub fn gigabytes(s: &str) -> Option<u64> {
 
 fn resize(h: HWND) {
     let Some((v, c)) = target(h) else { return };
-    let Some(s) = prompt(h, &tf!("Новый размер {c}: в гигабайтах", "New size of {c}: in gigabytes", tw: "{c}: 的新大小 (GB)"), "") else { return };
-    let Some(bytes) = gigabytes(&s) else { return info(h, t!("Это не размер", "That is not a size", tw: "這不是有效的大小")) };
-    let what = tf!("Изменить размер {c}: на {s} ГБ?", "Resize {c}: to {s} GB?", tw: "要將 {c}: 調整大小為 {s} GB 嗎？");
+    let Some(s) = prompt(h, &tf!("Новый размер {c}: в гигабайтах", "New size of {c}: in gigabytes", tw: "{c}: 的新大小 (GB)", ar: "الحجم الجديد لـ {c}: بالغيغابايت", uk: "Новий розмір {c}: у гігабайтах", pl: "Nowy rozmiar {c}: w gigabajtach"), "") else { return };
+    let Some(bytes) = gigabytes(&s) else { return info(h, t!("Это не размер", "That is not a size", tw: "這不是有效的大小", ar: "هذا ليس حجمًا", uk: "Це не розмір", pl: "To nie jest rozmiar")) };
+    let what = tf!("Изменить размер {c}: на {s} ГБ?", "Resize {c}: to {s} GB?", tw: "要將 {c}: 調整大小為 {s} GB 嗎？", ar: "تغيير حجم {c}: إلى {s} GB؟", uk: "Змінити розмір {c}: на {s} ГБ?", pl: "Zmienić rozmiar {c}: na {s} GB?");
     if confirm(h, &what) && typed_letter(h, &what, c) && still_there(h, &v) {
         storage(h, format!("Resize-Partition -DriveLetter {c} -Size {bytes}"));
     }
@@ -323,18 +323,18 @@ fn resize(h: HWND) {
 fn create(h: HWND) {
     let row = selected(list_h());
     let Some(n) = HEADS.with_borrow(|v| v.iter().find(|d| Some(d.0) == row).map(|d| d.1)) else {
-        return info(h, t!("Выберите строку диска", "Select a disk line", tw: "請選擇磁碟列"));
+        return info(h, t!("Выберите строку диска", "Select a disk line", tw: "請選擇磁碟列", ar: "تحديد سطر قرص", uk: "Виберіть рядок диска", pl: "Wybierz wiersz dysku"));
     };
-    let Some(s) = prompt(h, t!("Размер в гигабайтах (пусто — всё свободное)", "Size in gigabytes (empty = all free space)", tw: "大小 (GB，留空代表使用全部可用空間)"), "") else { return };
+    let Some(s) = prompt(h, t!("Размер в гигабайтах (пусто — всё свободное)", "Size in gigabytes (empty = all free space)", tw: "大小 (GB，留空代表使用全部可用空間)", ar: "الحجم بالغيغابايت (فارغ = كل المساحة الحرة)", uk: "Розмір у гігабайтах (порожньо — усе вільне)", pl: "Rozmiar w gigabajtach (puste = całe wolne miejsce)"), "") else { return };
     let size = if s.trim().is_empty() {
         "-UseMaximumSize".to_string()
     } else {
         match gigabytes(&s) {
             Some(b) => format!("-Size {b}"),
-            None => return info(h, t!("Это не размер", "That is not a size", tw: "這不是有效的大小")),
+            None => return info(h, t!("Это не размер", "That is not a size", tw: "這不是有效的大小", ar: "هذا ليس حجمًا", uk: "Це не розмір", pl: "To nie jest rozmiar")),
         }
     };
-    if confirm(h, &tf!("Создать новый том NTFS на диске {n}?", "Create a new NTFS volume on disk {n}?", tw: "要在磁碟 {n} 上建立新的 NTFS 磁碟區嗎？")) {
+    if confirm(h, &tf!("Создать новый том NTFS на диске {n}?", "Create a new NTFS volume on disk {n}?", tw: "要在磁碟 {n} 上建立新的 NTFS 磁碟區嗎？", ar: "إنشاء وحدة تخزين NTFS جديدة على القرص {n}؟", uk: "Створити новий том NTFS на диску {n}?", pl: "Utworzyć nowy wolumin NTFS na dysku {n}?")) {
         // only the partition made here is formatted
         storage(h, format!("New-Partition -DiskNumber {n} {size} -AssignDriveLetter | Format-Volume -FileSystem NTFS -Confirm:$false"));
     }
@@ -343,19 +343,19 @@ fn create(h: HWND) {
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_CREATE => {
-            LIST.set(list(h, 1, &[(t!("Диск / раздел", "Disk / partition", tw: "磁碟 / 磁碟分割"), 260), (t!("Буква", "Letter", tw: "代號"), 60), (t!("Метка", "Label", tw: "標籤"), 150), (t!("Файловая система", "File system", tw: "檔案系統"), 110), (t!("Размер", "Size", tw: "大小"), 90), (t!("Свободно", "Free", tw: "可用空間"), 90)]) as isize);
-            menu(h, &[(t!("Действие", "Action", tw: "動作"), &[
-                (1, t!("Открыть", "Open", tw: "開啟")),
-                (2, t!("Изменить метку…", "Change label…", tw: "變更標籤…")),
-                (3, t!("Изменить букву…", "Change letter…", tw: "變更磁碟機代號…")),
+            LIST.set(list(h, 1, &[(t!("Диск / раздел", "Disk / partition", tw: "磁碟 / 磁碟分割", ar: "القرص / القسم", uk: "Диск / розділ", pl: "Dysk / partycja"), 260), (t!("Буква", "Letter", tw: "代號", ar: "الحرف", uk: "Літера", pl: "Litera"), 60), (t!("Метка", "Label", tw: "標籤", ar: "التسمية", uk: "Мітка", pl: "Etykieta"), 150), (t!("Файловая система", "File system", tw: "檔案系統", ar: "نظام الملفات", uk: "Файлова система", pl: "System plików"), 110), (t!("Размер", "Size", tw: "大小", ar: "الحجم", uk: "Розмір", pl: "Rozmiar"), 90), (t!("Свободно", "Free", tw: "可用空間", ar: "حر", uk: "Вільно", pl: "Wolne"), 90)]) as isize);
+            menu(h, &[(t!("Действие", "Action", tw: "動作", ar: "الإجراء", uk: "Дія", pl: "Akcja"), &[
+                (1, t!("Открыть", "Open", tw: "開啟", ar: "فتح", uk: "Відкрити", pl: "Otwórz")),
+                (2, t!("Изменить метку…", "Change label…", tw: "變更標籤…", ar: "تغيير التسمية…", uk: "Змінити мітку…", pl: "Zmień etykietę…")),
+                (3, t!("Изменить букву…", "Change letter…", tw: "變更磁碟機代號…", ar: "تغيير الحرف…", uk: "Змінити літеру…", pl: "Zmień literę…")),
                 (0, ""),
-                (6, t!("Форматировать…", "Format…", tw: "格式化…")),
-                (7, t!("Изменить размер…", "Resize…", tw: "調整大小…")),
-                (8, t!("Создать том на диске…", "New volume on disk…", tw: "在磁碟上建立新磁碟區…")),
-                (9, t!("Удалить раздел…", "Delete partition…", tw: "刪除磁碟分割…")),
+                (6, t!("Форматировать…", "Format…", tw: "格式化…", ar: "تهيئة…", uk: "Форматувати…", pl: "Formatuj…")),
+                (7, t!("Изменить размер…", "Resize…", tw: "調整大小…", ar: "تغيير الحجم…", uk: "Змінити розмір…", pl: "Zmień rozmiar…")),
+                (8, t!("Создать том на диске…", "New volume on disk…", tw: "在磁碟上建立新磁碟區…", ar: "وحدة تخزين جديدة على القرص…", uk: "Створити том на диску…", pl: "Nowy wolumin na dysku…")),
+                (9, t!("Удалить раздел…", "Delete partition…", tw: "刪除磁碟分割…", ar: "حذف القسم…", uk: "Видалити розділ…", pl: "Usuń partycję…")),
                 (0, ""),
-                (4, t!("Обновить\tF5", "Refresh\tF5", tw: "重新整理\tF5")),
-                (5, t!("Перезапустить от администратора", "Restart as administrator", tw: "以系統管理員身分重新啟動")),
+                (4, t!("Обновить\tF5", "Refresh\tF5", tw: "重新整理\tF5", ar: "تحديث\tF5", uk: "Оновити\tF5", pl: "Odśwież\tF5")),
+                (5, t!("Перезапустить от администратора", "Restart as administrator", tw: "以系統管理員身分重新啟動", ar: "إعادة التشغيل كمسؤول", uk: "Перезапустити від адміністратора", pl: "Uruchom ponownie jako administrator")),
             ])]);
             load();
         }
@@ -389,7 +389,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
 }
 
 pub fn run() {
-    let h = window("wintools-disks", t!("Управление дисками", "Disk Management", tw: "磁碟管理"), 840, 480, proc, MAIN, 0);
+    let h = window("wintools-disks", t!("Управление дисками", "Disk Management", tw: "磁碟管理", ar: "إدارة الأقراص", uk: "Керування дисками", pl: "Zarządzanie dyskami"), 840, 480, proc, MAIN, 0);
     crate::gui::run(h, &[(false, VK_F5, 4)]);
 }
 

@@ -46,6 +46,9 @@ mod tests {
     fn capability_upgrade_respects_localization_and_user_names() {
         assert_eq!(migrated_label("WinRust Notepad", "Блокнот WinRust").as_deref(), Some("Блокнот ElevenRust"));
         assert_eq!(migrated_label("WinRust Player", "WinRust 媒體播放器").as_deref(), Some("ElevenRust 媒體播放器"));
+        assert_eq!(migrated_label("WinRust Notepad", "مفكرة WinRust").as_deref(), Some("مفكرة ElevenRust"));
+        assert_eq!(migrated_label("WinRust Player", "مشغّل WinRust").as_deref(), Some("مشغّل ElevenRust"));
+        assert_eq!(migrated_label("WinRust Player", "مشغّل WinRust المخصص"), None);
         assert_eq!(migrated_label("WinRust Photo Viewer", "WinRust Photo Viewer").as_deref(), Some("ElevenRust Photo Viewer"));
         assert_eq!(migrated_label("WinRust Notepad", "My editor (WinRust)"), None);
         assert_eq!(migrated_label("WinRust Notepad", "ElevenRust Notepad"), None);

@@ -1,6 +1,6 @@
 [package]
 name = "plugin-launcher"
-version = "0.8.25"
+version = "0.8.26"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -35,6 +35,10 @@ path = "src/update/swap.rs"
 [[test]]
 name = "install-put"
 path = "src/install/put.rs"
+
+[[test]]
+name = "search-journal-retry"
+path = "src/install/journal/search_retry.rs"
 
 [[test]]
 name = "explorer-folder-backups"

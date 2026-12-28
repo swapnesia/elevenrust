@@ -565,8 +565,8 @@ fn date_reference() -> (String, String) {
 fn friendly_date_at(ft: u64, (today, yest): &(String, String)) -> String {
     let s = date_text(ft);
     match s.get(..10) {
-        Some(d) if s.len() >= 16 && today.get(..10) == Some(d) => tf!("Сегодня, {}", "Today, {}", ja: "今日 {}", pt: "Hoje, {}", zh: "今天 {}", es: "Hoy, {}", de: "Heute, {}", fr: "Aujourd’hui, {}", tr: "Bugün, {}", tw: "今天 {}", &s[11..]),
-        Some(d) if s.len() >= 16 && yest.get(..10) == Some(d) => tf!("Вчера, {}", "Yesterday, {}", ja: "昨日 {}", pt: "Ontem, {}", zh: "昨天 {}", es: "Ayer, {}", de: "Gestern, {}", fr: "Hier, {}", tr: "Dün, {}", tw: "昨天 {}", &s[11..]),
+        Some(d) if s.len() >= 16 && today.get(..10) == Some(d) => tf!("Сегодня, {}", "Today, {}", ja: "今日 {}", pt: "Hoje, {}", zh: "今天 {}", es: "Hoy, {}", de: "Heute, {}", fr: "Aujourd’hui, {}", tr: "Bugün, {}", tw: "今天 {}", ar: "اليوم، {}", uk: "Сьогодні, {}", pl: "Dzisiaj, {}", &s[11..]),
+        Some(d) if s.len() >= 16 && yest.get(..10) == Some(d) => tf!("Вчера, {}", "Yesterday, {}", ja: "昨日 {}", pt: "Ontem, {}", zh: "昨天 {}", es: "Ayer, {}", de: "Gestern, {}", fr: "Hier, {}", tr: "Dün, {}", tw: "昨天 {}", ar: "أمس، {}", uk: "Учора, {}", pl: "Wczoraj, {}", &s[11..]),
         _ => s,
     }
 }
@@ -584,6 +584,9 @@ fn items_text(k: usize) -> String {
         Lang::Zh => format!("{k} 个项目"),
         Lang::ZhTw => format!("{k} 個項目"),
         Lang::Tr => format!("{k} öğe"),
+        Lang::Uk => format!("Елементів: {k}"),
+        Lang::Pl => format!("Elementy: {k}"),
+        Lang::Ar => format!("العناصر: {k}"),
         Lang::Ko => format!("{k}개 항목"),
         Lang::Fr => format!("{k} élément{}", if k == 1 { "" } else { "s" }),
         Lang::De => format!("{k} Element{}", if k == 1 { "" } else { "e" }),
@@ -687,12 +690,12 @@ pub unsafe fn list_draw(lp: LPARAM) -> LRESULT {
                 SelectObject(dc, f_txt);
                 let msg = if SEARCHING.with_borrow(|s| s.is_some()) {
                     if crate::finding::search_live() {
-                        t!("Поиск…", "Searching…", ja: "検索中…", pt: "Procurando…", zh: "正在搜索…", es: "Buscando…", de: "Suche…", fr: "Recherche en cours…", tr: "Aranıyor…", tw: "搜尋中…", ko: "검색 중…")
+                        t!("Поиск…", "Searching…", ja: "検索中…", pt: "Procurando…", zh: "正在搜索…", es: "Buscando…", de: "Suche…", fr: "Recherche en cours…", tr: "Aranıyor…", tw: "搜尋中…", ko: "검색 중…", ar: "جارٍ البحث…", uk: "Пошук…", pl: "Wyszukiwanie…")
                     } else {
-                        t!("Ничего не найдено", "Nothing found", ja: "何も見つかりません", pt: "Nada encontrado", zh: "未找到任何内容", es: "No se encontró nada", de: "Nichts gefunden", fr: "Aucun résultat", tr: "Bir şey bulunamadı", tw: "找不到任何項目", ko: "검색 결과가 없습니다")
+                        t!("Ничего не найдено", "Nothing found", ja: "何も見つかりません", pt: "Nada encontrado", zh: "未找到任何内容", es: "No se encontró nada", de: "Nichts gefunden", fr: "Aucun résultat", tr: "Bir şey bulunamadı", tw: "找不到任何項目", ko: "검색 결과가 없습니다", uk: "Нічого не знайдено", ar: "لم يتم العثور على شيء", pl: "Nic nie znaleziono")
                     }
                 } else {
-                    t!("Эта папка пуста", "This folder is empty", ja: "このフォルダーは空です", pt: "Esta pasta está vazia", zh: "此文件夹为空", es: "Esta carpeta está vacía", de: "Dieser Ordner ist leer", fr: "Ce dossier est vide", tr: "Bu klasör boş", tw: "此資料夾是空的", ko: "이 폴더는 비어 있습니다")
+                    t!("Эта папка пуста", "This folder is empty", ja: "このフォルダーは空です", pt: "Esta pasta está vazia", zh: "此文件夹为空", es: "Esta carpeta está vacía", de: "Dieser Ordner ist leer", fr: "Ce dossier est vide", tr: "Bu klasör boş", tw: "此資料夾是空的", ko: "이 폴더는 비어 있습니다", ar: "هذا المجلد فارغ", uk: "Ця тека порожня", pl: "Ten folder jest pusty")
                 };
                 text(dc, msg, rc(0, mid + sc(14), cr.right, mid + sc(40)), pal().dim, DT_CENTER);
                 SelectObject(dc, of);
@@ -1187,10 +1190,10 @@ pub unsafe fn folder_size_fits(list: HWND, size: u64) {
 
 /// This PC shows free and total space where a folder shows date and size.
 pub fn drive_columns(list: HWND, drives: bool) {
-    let date = t!("Дата изменения", "Date modified", ja: "更新日時", pt: "Data de modificação", zh: "修改日期", es: "Fecha de modificación", de: "Änderungsdatum", fr: "Date de modification", tr: "Değiştirilme tarihi", tw: "修改日期");
-    let free = t!("Свободно", "Free space", ja: "空き領域", pt: "Espaço livre", zh: "可用空间", tw: "可用空間");
-    let size = t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小", es: "Tamaño", de: "Größe", fr: "Taille", tr: "Boyut", tw: "大小", ko: "크기");
-    let cap = t!("Ёмкость", "Capacity", ja: "容量", pt: "Capacidade", zh: "容量", tw: "容量");
+    let date = t!("Дата изменения", "Date modified", ja: "更新日時", pt: "Data de modificação", zh: "修改日期", es: "Fecha de modificación", de: "Änderungsdatum", fr: "Date de modification", tr: "Değiştirilme tarihi", tw: "修改日期", ar: "تاريخ التعديل", uk: "Дата змінення", pl: "Data modyfikacji");
+    let free = t!("Свободно", "Free space", ja: "空き領域", pt: "Espaço livre", zh: "可用空间", tw: "可用空間", uk: "Вільно", pl: "Wolne miejsce");
+    let size = t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小", es: "Tamaño", de: "Größe", fr: "Taille", tr: "Boyut", tw: "大小", ko: "크기", ar: "الحجم", uk: "Розмір", pl: "Rozmiar");
+    let cap = t!("Ёмкость", "Capacity", ja: "容量", pt: "Capacidade", zh: "容量", tw: "容量", ar: "السعة", uk: "Місткість", pl: "Pojemność");
     for (i, txt) in [(1, if drives { free } else { date }), (3, if drives { cap } else { size })] {
         let mut text = w(txt);
         let col = LVCOLUMNW { mask: LVCF_TEXT, pszText: text.as_mut_ptr(), ..Default::default() };
@@ -1710,7 +1713,7 @@ unsafe extern "system" fn list_sub(h: HWND, m: u32, wp: WPARAM, lp: LPARAM, _id:
 
 struct Layout { tabs: Vec<RECT>, close: Vec<RECT>, plus: RECT, back: RECT, fwd: RECT, up: RECT, reload: RECT, new: RECT, sort: RECT, pill: RECT, search: RECT, view: RECT, side: RECT, more: RECT, cmds: Vec<RECT> }
 
-fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT { RECT { left: l, top: t, right: r, bottom: b } }
+pub(super) fn rc(l: i32, t: i32, r: i32, b: i32) -> RECT { RECT { left: l, top: t, right: r, bottom: b } }
 
 /// Width of the New button: glyph, the translated label and the drop-down chevron at the window DPI.
 fn new_button_w() -> i32 {
@@ -2054,7 +2057,7 @@ unsafe fn paint_chrome(hwnd: HWND) {
     text(dc, "\u{E72C}", reload_glyph, pal().text, DT_CENTER);
     if labelled {
         SelectObject(dc, f_txt);
-        text(dc, t!("Обновить", "Refresh"), RECT { left: reload_glyph.right, right: l.reload.right - sc(6), ..l.reload }, pal().text, DT_LEFT);
+        text(dc, t!("Обновить", "Refresh", ar: "التحديث", uk: "Оновити", pl: "Odśwież"), RECT { left: reload_glyph.right, right: l.reload.right - sc(6), ..l.reload }, pal().text, DT_LEFT);
         SelectObject(dc, f_glyph);
     }
     if l.sort.right > l.sort.left {
@@ -2063,7 +2066,7 @@ unsafe fn paint_chrome(hwnd: HWND) {
         glow(dc, SORT_NAME, l.sort, pal().bg, pal().hover, sc(8), hot == SORT_NAME);
         text(dc, "\u{E8CB}", RECT { right: l.sort.left + sc(30), ..l.sort }, color, DT_CENTER);
         SelectObject(dc, f_txt);
-        let label = t!("Имя", "Name");
+        let label = t!("Имя", "Name", ar: "الاسم", uk: "Ім'я", pl: "Nazwa");
         let caption = if name_sort { format!("{label} {}", if SORT_ASC.load(Relaxed) { "↑" } else { "↓" }) } else { label.into() };
         text(dc, &caption, RECT { left: l.sort.left + sc(34), right: l.sort.right - sc(6), ..l.sort }, color, DT_LEFT);
         SelectObject(dc, f_glyph);
@@ -2234,19 +2237,19 @@ pub unsafe fn paint_status(h: HWND) {
         })
     });
     if let Some((n, sel, bytes, drives)) = snap {
-        let selected = |s: usize| tf!("выбрано: {}", "{} selected", ja: "{} 個選択", pt: "{} selecionado(s)", zh: "已选择 {} 项", es: "{} seleccionados", de: "{} ausgewählt", fr: "{} élément(s) sélectionné(s)", tr: "{} seçili", tw: "已選取 {} 個項目", s);
+        let selected = |s: usize| tf!("выбрано: {}", "{} selected", ja: "{} 個選択", pt: "{} selecionado(s)", zh: "已选择 {} 项", es: "{} seleccionados", de: "{} ausgewählt", fr: "{} élément(s) sélectionné(s)", tr: "{} seçili", tw: "已選取 {} 個項目", ar: "تم تحديد {}", uk: "вибрано: {}", pl: "zaznaczono: {}", s);
         let left = match (sel, bytes) {
-            (0, _) if crate::folder_open::pending() => t!("Загрузка…", "Loading…", ja: "読み込み中…", pt: "Carregando…", zh: "正在加载…", es: "Cargando…", de: "Wird geladen …", fr: "Chargement…", tr: "Yükleniyor…", tw: "載入中…", cs: "Načítání…", ko: "불러오는 중…").into(),
+            (0, _) if crate::folder_open::pending() => t!("Загрузка…", "Loading…", ja: "読み込み中…", pt: "Carregando…", zh: "正在加载…", es: "Cargando…", de: "Wird geladen …", fr: "Chargement…", tr: "Yükleniyor…", tw: "載入中…", cs: "Načítání…", ko: "불러오는 중…", uk: "Завантаження…", ar: "جارٍ التحميل…", pl: "Ładowanie…").into(),
             (0, _) => items_text(n),
             (s, 0) => format!("{}  \u{00B7}  {}", items_text(n), selected(s)),
             (s, b) => format!("{}  \u{00B7}  {}  \u{00B7}  {}", items_text(n), selected(s), size_text(b)),
         };
         let left = crate::jobs::status_text().unwrap_or(left); // a copy, packing or unpacking in progress
         let by = [
-            t!("Имя", "Name", ja: "名前", pt: "Nome", zh: "名称", es: "Nombre", fr: "Nom", tr: "Ad", tw: "名稱", ko: "이름"),
-            t!("Дата", "Date", ja: "日付", pt: "Data", zh: "日期", es: "Fecha", de: "Datum", tr: "Tarih", tw: "日期", ko: "날짜"),
-            t!("Тип", "Type", ja: "種類", pt: "Tipo", zh: "类型", es: "Tipo", de: "Typ", tr: "Tür", tw: "類型", ko: "유형"),
-            t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小", es: "Tamaño", de: "Größe", fr: "Taille", tr: "Boyut", tw: "大小", ko: "크기"),
+            t!("Имя", "Name", ja: "名前", pt: "Nome", zh: "名称", es: "Nombre", fr: "Nom", tr: "Ad", tw: "名稱", ko: "이름", ar: "الاسم", uk: "Ім'я", pl: "Nazwa"),
+            t!("Дата", "Date", ja: "日付", pt: "Data", zh: "日期", es: "Fecha", de: "Datum", tr: "Tarih", tw: "日期", ko: "날짜", ar: "التاريخ", uk: "Дата", pl: "Data"),
+            t!("Тип", "Type", ja: "種類", pt: "Tipo", zh: "类型", es: "Tipo", de: "Typ", tr: "Tür", tw: "類型", ko: "유형", ar: "النوع", uk: "Тип", pl: "Typ"),
+            t!("Размер", "Size", ja: "サイズ", pt: "Tamanho", zh: "大小", es: "Tamaño", de: "Größe", fr: "Taille", tr: "Boyut", tw: "大小", ko: "크기", ar: "الحجم", uk: "Розмір", pl: "Rozmiar"),
         ][SORT_COL.load(Relaxed).min(3)];
         let right = format!("{by} {}", if SORT_ASC.load(Relaxed) { "\u{2191}" } else { "\u{2193}" });
         let f = font(12, 400, ui_face()) as HFONT;
@@ -2279,23 +2282,23 @@ const TIP_GAP: i32 = 6;
 fn tip_text(k: i32) -> &'static str {
     match k {
         SORT_NAME => t!("Сортировать по имени", "Sort by name"),
-        BACK => t!("Назад", "Back", ja: "戻る", pt: "Voltar", zh: "后退", es: "Atrás", de: "Zurück", fr: "Précédent", tr: "Geri", tw: "上一頁"),
-        FWD => t!("Вперёд", "Forward", ja: "進む", pt: "Avançar", zh: "前进", es: "Adelante", de: "Vorwärts", fr: "Suivant", tr: "İleri", tw: "下一頁"),
-        UP => t!("Вверх", "Up", ja: "上へ", pt: "Acima", zh: "向上一级", es: "Subir", de: "Nach oben", fr: "Monter", tr: "Yukarı", tw: "上一層"),
-        RELOAD => t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新", es: "Actualizar", de: "Aktualisieren", fr: "Actualiser", tr: "Yenile", tw: "重新整理"),
+        BACK => t!("Назад", "Back", ja: "戻る", pt: "Voltar", zh: "后退", es: "Atrás", de: "Zurück", fr: "Précédent", tr: "Geri", tw: "上一頁", ar: "رجوع", uk: "Назад", pl: "Wstecz"),
+        FWD => t!("Вперёд", "Forward", ja: "進む", pt: "Avançar", zh: "前进", es: "Adelante", de: "Vorwärts", fr: "Suivant", tr: "İleri", tw: "下一頁", ar: "إلى الأمام", uk: "Уперед", pl: "Dalej"),
+        UP => t!("Вверх", "Up", ja: "上へ", pt: "Acima", zh: "向上一级", es: "Subir", de: "Nach oben", fr: "Monter", tr: "Yukarı", tw: "上一層", ar: "إلى الأعلى", uk: "Угору", pl: "W górę"),
+        RELOAD => t!("Обновить", "Refresh", ja: "最新の情報に更新", pt: "Atualizar", zh: "刷新", es: "Actualizar", de: "Aktualisieren", fr: "Actualiser", tr: "Yenile", tw: "重新整理", ar: "التحديث", uk: "Оновити", pl: "Odśwież"),
         NEW => new_label(),
-        SEARCH => t!("Поиск", "Search", ja: "検索", pt: "Pesquisar", zh: "搜索", es: "Buscar", de: "Suchen", fr: "Rechercher", tr: "Ara", tw: "搜尋"),
+        SEARCH => t!("Поиск", "Search", ja: "検索", pt: "Pesquisar", zh: "搜索", es: "Buscar", de: "Suchen", fr: "Rechercher", tr: "Ara", tw: "搜尋", ar: "البحث", uk: "Пошук", pl: "Szukaj"),
         VIEW => viewmode::title(),
-        MORE => t!("Меню папки", "Folder menu", ja: "フォルダー メニュー", pt: "Menu da pasta", zh: "文件夹菜单", es: "Menú de carpeta", de: "Ordner-Menü", fr: "Menu du dossier", tr: "Klasör menüsü", tw: "資料夾功能表"),
-        SCOPE => t!("Область поиска (нажмите для смены)", "Search scope (click to switch)", ja: "検索範囲（クリックして切替）", pt: "Escopo da pesquisa (clique para alternar)", zh: "搜索范围（点击切换）", es: "Ámbito de búsqueda (clic para cambiar)", de: "Suchbereich (Klick zum Wechseln)", fr: "Portée de recherche (cliquer pour changer)", tr: "Arama kapsamı (değiştirmek için tıkla)", tw: "搜尋範圍（點擊切換）", ko: "검색 범위 (클릭하여 전환)"),
-        SIDE => t!("Панель сведений", "Details pane", ja: "詳細ウィンドウ", pt: "Painel de detalhes", zh: "详细信息窗格", es: "Panel de detalles", de: "Detailbereich", fr: "Volet Détails", tr: "Ayrıntılar bölmesi", tw: "詳細資料窗格", ko: "세부 정보 창"),
-        PLUS => t!("Новая вкладка", "New tab", ja: "新しいタブ", pt: "Nova guia", zh: "新建标签页", es: "Nueva pestaña", de: "Neuer Tab", fr: "Nouvel onglet", tr: "Yeni sekme", tw: "新增分頁"),
+        MORE => t!("Меню папки", "Folder menu", ja: "フォルダー メニュー", pt: "Menu da pasta", zh: "文件夹菜单", es: "Menú de carpeta", de: "Ordner-Menü", fr: "Menu du dossier", tr: "Klasör menüsü", tw: "資料夾功能表", uk: "Меню теки", ar: "قائمة المجلد", pl: "Menu folderu"),
+        SCOPE => t!("Область поиска (нажмите для смены)", "Search scope (click to switch)", ja: "検索範囲（クリックして切替）", pt: "Escopo da pesquisa (clique para alternar)", zh: "搜索范围（点击切换）", es: "Ámbito de búsqueda (clic para cambiar)", de: "Suchbereich (Klick zum Wechseln)", fr: "Portée de recherche (cliquer pour changer)", tr: "Arama kapsamı (değiştirmek için tıkla)", tw: "搜尋範圍（點擊切換）", ko: "검색 범위 (클릭하여 전환)", uk: "Область пошуку (натисніть для зміни)", ar: "نطاق البحث (انقر للتبديل)", pl: "Zakres wyszukiwania (kliknij, aby zmienić)"),
+        SIDE => t!("Панель сведений", "Details pane", ja: "詳細ウィンドウ", pt: "Painel de detalhes", zh: "详细信息窗格", es: "Panel de detalles", de: "Detailbereich", fr: "Volet Détails", tr: "Ayrıntılar bölmesi", tw: "詳細資料窗格", ko: "세부 정보 창", uk: "Панель відомостей", ar: "جزء التفاصيل", pl: "Okienko szczegółów"),
+        PLUS => t!("Новая вкладка", "New tab", ja: "新しいタブ", pt: "Nova guia", zh: "新建标签页", es: "Nueva pestaña", de: "Neuer Tab", fr: "Nouvel onglet", tr: "Yeni sekme", tw: "新增分頁", uk: "Нова вкладка", ar: "علامة تبويب جديدة", pl: "Nowa karta"),
         k if (CMD..CMD + 5).contains(&k) => [
-            t!("Вырезать", "Cut", ja: "切り取り", pt: "Recortar", zh: "剪切", es: "Cortar", de: "Ausschneiden", fr: "Couper", tw: "剪下"),
-            t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製"),
-            t!("Вставить", "Paste", ja: "貼り付け", pt: "Colar", zh: "粘贴", es: "Pegar", de: "Einfügen", fr: "Coller", tr: "Yapıştır", tw: "貼上"),
-            t!("Переименовать", "Rename", ja: "名前の変更", pt: "Renomear", zh: "重命名", es: "Cambiar nombre", de: "Umbenennen", fr: "Renommer", tr: "Yeniden adlandır", tw: "重新命名", ko: "이름 바꾸기"),
-            t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除"),
+            t!("Вырезать", "Cut", ja: "切り取り", pt: "Recortar", zh: "剪切", es: "Cortar", de: "Ausschneiden", fr: "Couper", tw: "剪下", ar: "قص", uk: "Вирізати", pl: "Wytnij"),
+            t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製", ar: "نسخ", uk: "Копіювати", pl: "Kopiuj"),
+            t!("Вставить", "Paste", ja: "貼り付け", pt: "Colar", zh: "粘贴", es: "Pegar", de: "Einfügen", fr: "Coller", tr: "Yapıştır", tw: "貼上", ar: "لصق", uk: "Вставити", pl: "Wklej"),
+            t!("Переименовать", "Rename", ja: "名前の変更", pt: "Renomear", zh: "重命名", es: "Cambiar nombre", de: "Umbenennen", fr: "Renommer", tr: "Yeniden adlandır", tw: "重新命名", ko: "이름 바꾸기", ar: "إعادة تسمية", uk: "Перейменувати", pl: "Zmień nazwę"),
+            t!("Удалить", "Delete", ja: "削除", pt: "Excluir", zh: "删除", es: "Eliminar", de: "Löschen", fr: "Supprimer", tr: "Sil", tw: "刪除", ar: "حذف", uk: "Видалити", pl: "Usuń"),
         ][(k - CMD) as usize],
         _ => "",
     }
@@ -2478,10 +2481,10 @@ pub unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> L
                     TABDRAG.set(Some(d));
                     if d.outside {
                         if !d.target.is_null() {
-                            let hint = t!("Отпустите, чтобы перенести в это окно", "Release to move to this window", ja: "離すとこのウィンドウに移動します", pt: "Solte para mover para esta janela", zh: "松开以移动到该窗口", es: "Suelta para mover a esta ventana", de: "Loslassen, um in dieses Fenster zu verschieben", fr: "Relâchez pour déplacer dans cette fenêtre", tr: "Bırakınca bu pencereye taşınır", tw: "放開即可移到此視窗", ko: "놓으면 이 창으로 이동합니다");
+                            let hint = t!("Отпустите, чтобы перенести в это окно", "Release to move to this window", ja: "離すとこのウィンドウに移動します", pt: "Solte para mover para esta janela", zh: "松开以移动到该窗口", es: "Suelta para mover a esta ventana", de: "Loslassen, um in dieses Fenster zu verschieben", fr: "Relâchez pour déplacer dans cette fenêtre", tr: "Bırakınca bu pencereye taşınır", tw: "放開即可移到此視窗", ko: "놓으면 이 창으로 이동합니다", ar: "أفلت للنقل إلى هذه النافذة", uk: "Відпустіть, щоб перемістити в це вікно", pl: "Upuść, aby przenieść do tego okna");
                             show_drag_hint(h, x, y, hint);
                         } else if l.tabs.len() > 1 {
-                            let hint = t!("Отпустите, чтобы открыть в новом окне", "Release to open in a new window", ja: "離すと新しいウィンドウで開きます", pt: "Solte para abrir em uma nova janela", zh: "松开以在新窗口中打开", es: "Suelta para abrir en una ventana nueva", de: "Loslassen, um in einem neuen Fenster zu öffnen", fr: "Relâchez pour ouvrir dans une nouvelle fenêtre", tr: "Bırakınca yeni bir pencerede açılır", tw: "放開即可在新視窗中開啟", ko: "놓으면 새 창에서 열립니다");
+                            let hint = t!("Отпустите, чтобы открыть в новом окне", "Release to open in a new window", ja: "離すと新しいウィンドウで開きます", pt: "Solte para abrir em uma nova janela", zh: "松开以在新窗口中打开", es: "Suelta para abrir en una ventana nueva", de: "Loslassen, um in einem neuen Fenster zu öffnen", fr: "Relâchez pour ouvrir dans une nouvelle fenêtre", tr: "Bırakınca yeni bir pencerede açılır", tw: "放開即可在新視窗中開啟", ko: "놓으면 새 창에서 열립니다", ar: "أفلت للفتح في نافذة جديدة", uk: "Відпустіть, щоб відкрити в новому вікні", pl: "Upuść, aby otworzyć w nowym oknie");
                             show_drag_hint(h, x, y, hint);
                         } else {
                             hide_tip(h);
@@ -2868,11 +2871,11 @@ fn drive_inventory() -> Vec<Drive> {
             let root = format!("{letter}:\\");
             let path = w(&root);
             let (kind, icon) = match GetDriveTypeW(path.as_ptr()) {
-                2 => (t!("Съёмный диск", "Removable drive", ja: "リムーバブル ドライブ", pt: "Unidade removível", zh: "可移动驱动器", tw: "卸除式磁碟機"), SIID_DRIVEREMOVE),
-                3 => (t!("Локальный диск", "Local disk", ja: "ローカル ディスク", pt: "Disco local", zh: "本地磁盘", es: "Disco local", de: "Lokaler Datenträger", fr: "Disque local", tr: "Yerel disk", tw: "本機磁碟"), SIID_DRIVEFIXED),
-                4 => (t!("Сетевой диск", "Network drive", ja: "ネットワーク ドライブ", pt: "Unidade de rede", zh: "网络驱动器", tw: "網路磁碟機"), SIID_DRIVENET),
-                5 => (t!("Оптический диск", "Optical drive", ja: "光学ドライブ", pt: "Unidade ótica", zh: "光驱", tw: "光碟機"), SIID_DRIVECD),
-                6 => (t!("RAM-диск", "RAM disk", ja: "RAM ディスク", pt: "Disco RAM", zh: "内存盘", tw: "RAM 磁碟"), SIID_DRIVEFIXED),
+                2 => (t!("Съёмный диск", "Removable drive", ja: "リムーバブル ドライブ", pt: "Unidade removível", zh: "可移动驱动器", tw: "卸除式磁碟機", ar: "محرك أقراص قابل للإزالة", uk: "Знімний диск", pl: "Dysk wymienny"), SIID_DRIVEREMOVE),
+                3 => (t!("Локальный диск", "Local disk", ja: "ローカル ディスク", pt: "Disco local", zh: "本地磁盘", es: "Disco local", de: "Lokaler Datenträger", fr: "Disque local", tr: "Yerel disk", tw: "本機磁碟", uk: "Локальний диск", pl: "Dysk lokalny", ar: "قرص محلي"), SIID_DRIVEFIXED),
+                4 => (t!("Сетевой диск", "Network drive", ja: "ネットワーク ドライブ", pt: "Unidade de rede", zh: "网络驱动器", tw: "網路磁碟機", ar: "محرك أقراص الشبكة", uk: "Мережевий диск", pl: "Dysk sieciowy"), SIID_DRIVENET),
+                5 => (t!("Оптический диск", "Optical drive", ja: "光学ドライブ", pt: "Unidade ótica", zh: "光驱", tw: "光碟機", ar: "محرك الأقراص الضوئية", uk: "Оптичний дисковод", pl: "Napęd optyczny"), SIID_DRIVECD),
+                6 => (t!("RAM-диск", "RAM disk", ja: "RAM ディスク", pt: "Disco RAM", zh: "内存盘", tw: "RAM 磁碟", ar: "قرص RAM", uk: "RAM-диск", pl: "Dysk RAM"), SIID_DRIVEFIXED),
                 _ => continue,
             };
             // Do not query a network share's metadata: an unavailable share can stall the UI.
@@ -2970,7 +2973,8 @@ pub fn drive_text(root: &str, column: i32) -> String {
 const WM_PORTABLE_READY: u32 = WM_APP + 76;
 thread_local! {
     static DEVICE_SCAN: Cell<DeviceScan> = const { Cell::new(DeviceScan::Idle) };
-    static HAS_PORTABLE: Cell<bool> = const { Cell::new(false) };
+    static DEVICES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static SCAN_REPLY: RefCell<Option<std::sync::mpsc::Receiver<Vec<String>>>> = const { RefCell::new(None) };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2987,11 +2991,12 @@ fn scan_devices(h: HWND) {
     DEVICE_SCAN.set(state.request());
     if state != DeviceScan::Idle { return; }
     let target = h as isize;
+    let (tx, rx) = std::sync::mpsc::channel();
     let worker = std::thread::Builder::new().spawn(move || {
         let found = crate::sh::probe_portable_devices();
-        unsafe { PostMessageW(target as HWND, WM_PORTABLE_READY, found as usize, 0); }
+        if tx.send(found).is_ok() { unsafe { PostMessageW(target as HWND, WM_PORTABLE_READY, 0, 0); } }
     });
-    if worker.is_err() { DEVICE_SCAN.set(DeviceScan::Idle); }
+    if worker.is_ok() { SCAN_REPLY.set(Some(rx)); } else { DEVICE_SCAN.set(DeviceScan::Idle); }
 }
 
 #[test]
@@ -3002,8 +3007,23 @@ fn repeated_device_refreshes_coalesce_until_the_worker_finishes() {
     assert_eq!(running.request().request(), DeviceScan::Pending);
 }
 
-fn append_portable(v: &mut Vec<NavItem>) {
-    v.push(NavItem { title: crate::sh::PORTABLE.into(), path: PathBuf::from(crate::sh::PORTABLE), glyph: "\u{E8EA}", cap: None }); // cell phone glyph
+fn append_portable(v: &mut Vec<NavItem>, devices: &[String]) {
+    if devices.is_empty() { return; }
+    let title = t!("Устройства", "Devices", ar: "الأجهزة", ja: "デバイス", pt: "Dispositivos", zh: "设备", es: "Dispositivos", de: "Geräte", fr: "Appareils", tr: "Cihazlar", tw: "裝置", ko: "장치", uk: "Пристрої", pl: "Urządzenia");
+    v.push(NavItem { title: title.into(), path: PathBuf::new(), glyph: "", cap: None });
+    v.extend(devices.iter().map(|name| NavItem { title: name.clone(), path: Path::new(crate::sh::PORTABLE).join(name), glyph: "\u{E8EA}", cap: None }));
+}
+
+#[test]
+fn devices_section_contains_only_present_devices_and_their_virtual_targets() {
+    let mut nav = vec![];
+    append_portable(&mut nav, &[]);
+    assert!(nav.is_empty());
+    append_portable(&mut nav, &["Phone".into(), "Tablet".into()]);
+    assert!(nav[0].path.as_os_str().is_empty());
+    assert_eq!(nav[1].title, "Phone");
+    assert_eq!(nav[2].path, Path::new(crate::sh::PORTABLE).join("Tablet"));
+    assert!(nav[1].cap.is_none() && nav[2].cap.is_none());
 }
 
 pub fn nav_init(h: HWND) {
@@ -3011,26 +3031,26 @@ pub fn nav_init(h: HWND) {
     NAVPINHOT.set(false);
     let home = PathBuf::from(env::var_os("USERPROFILE").unwrap_or_default());
     let head = |lbl: &str| NavItem { title: lbl.into(), path: PathBuf::new(), glyph: "", cap: None };
-    let mut v = vec![head(t!("Быстрый доступ", "Quick access", ja: "クイック アクセス", pt: "Acesso rápido", zh: "快速访问", es: "Acceso rápido", de: "Schnellzugriff", fr: "Accès rapide", tr: "Hızlı erişim", tw: "快速存取", ko: "빠른 액세스")), NavItem { title: t!("Главная", "Home", ja: "ホーム", pt: "Início", zh: "主页", es: "Inicio", de: "Start", fr: "Accueil", tr: "Ana sayfa", tw: "首頁", ko: "홈").into(), path: home.clone(), glyph: "\u{E80F}", cap: None }];
+    let mut v = vec![head(t!("Быстрый доступ", "Quick access", ja: "クイック アクセス", pt: "Acesso rápido", zh: "快速访问", es: "Acceso rápido", de: "Schnellzugriff", fr: "Accès rapide", tr: "Hızlı erişim", tw: "快速存取", ko: "빠른 액세스", ar: "الوصول السريع", uk: "Швидкий доступ", pl: "Szybki dostęp")), NavItem { title: t!("Главная", "Home", ja: "ホーム", pt: "Início", zh: "主页", es: "Inicio", de: "Start", fr: "Accueil", tr: "Ana sayfa", tw: "首頁", ko: "홈", ar: "الرئيسية", uk: "Головна", pl: "Strona główna").into(), path: home.clone(), glyph: "\u{E80F}", cap: None }];
     let rows = pin_rows();
     let pin_count = rows.len();
     v.extend(rows);
     if let Some(p) = onedrive().filter(|_| !onedrive_hidden()) {
         v.push(NavItem { title: "OneDrive".into(), path: p, glyph: ONEDRIVE_GLYPH, cap: None });
     }
-    v.push(NavItem { title: t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통").into(), path: PathBuf::from(crate::BIN), glyph: "\u{E74D}", cap: None });
+    v.push(NavItem { title: t!("Корзина", "Recycle Bin", ja: "ごみ箱", pt: "Lixeira", zh: "回收站", es: "Papelera de reciclaje", de: "Papierkorb", fr: "Corbeille", tr: "Geri Dönüşüm Kutusu", tw: "資源回收筒", ko: "휴지통", ar: "سلة المحذوفات", uk: "Кошик", pl: "Kosz").into(), path: PathBuf::from(crate::BIN), glyph: "\u{E74D}", cap: None });
     v.push(NavItem { title: pc_label().into(), path: THIS_PC.into(), glyph: "\u{E7F4}", cap: None });
     let drives = drive_inventory();
     v.extend(drives.iter().map(|d| NavItem {
         title: d.title.clone(), path: PathBuf::from(&d.root), glyph: if d.icon == SIID_DRIVENET { "\u{E8CE}" } else { "\u{EDA2}" }, cap: d.cap,
     }));
     DRIVES.set(drives);
-    v.push(NavItem { title: t!("Подключить сетевой диск…", "Map network drive…", ja: "ネットワーク ドライブの割り当て…", pt: "Mapear unidade de rede…", zh: "映射网络驱动器…", es: "Conectar a unidad de red…", fr: "Connecter un lecteur réseau…", ko: "네트워크 드라이브 연결…", tw: "連線網路磁碟機…").into(), path: PathBuf::from(MAPDRIVE), glyph: "\u{E710}", cap: None });
+    v.push(NavItem { title: t!("Подключить сетевой диск…", "Map network drive…", ja: "ネットワーク ドライブの割り当て…", pt: "Mapear unidade de rede…", zh: "映射网络驱动器…", es: "Conectar a unidad de red…", fr: "Connecter un lecteur réseau…", ko: "네트워크 드라이브 연결…", tw: "連線網路磁碟機…", ar: "تعيين محرك أقراص الشبكة…", uk: "Підключити мережевий диск…", pl: "Mapuj dysk sieciowy…").into(), path: PathBuf::from(MAPDRIVE), glyph: "\u{E710}", cap: None });
     for d in wsl_distros() {
         v.push(NavItem { path: PathBuf::from(format!(r"\\wsl.localhost\{d}\")), title: d, glyph: "\u{E756}", cap: None });
     }
     // The shell may wake device providers. Never wait for them before showing a folder.
-    if HAS_PORTABLE.get() { append_portable(&mut v); }
+    DEVICES.with_borrow(|devices| append_portable(&mut v, devices));
     scan_devices(h);
     NAV.with_borrow_mut(|n| *n = v);
     PIN_COUNT.set(pin_count);
@@ -3234,7 +3254,7 @@ unsafe fn paint_nav(hwnd: HWND) {
                 fill(dc, rc(bar.left, bar.top, bar.left + fw.max(sc(4)), bar.bottom), if used > 0.9 { winrust_common::style::BAD } else { pal().accent }, sc(4));
                 SelectObject(dc, f_small);
                 let gb = |b: u64| b as f64 / 1_073_741_824.0;
-                text(dc, &tf!("Свободно {} ГБ из {} ГБ", "{} GB free of {} GB", ja: "空き {} GB / {} GB", pt: "{} GB livres de {} GB", zh: "可用 {} GB，共 {} GB", es: "{} GB libres de {} GB", de: "{} GB frei von {} GB", fr: "{} Go libres sur {} Go", tr: "{} GB boş / {} GB", tw: "可用 {} GB，共 {} GB", format!("{:.0}", gb(free)), format!("{:.0}", gb(total))), rc(bar.left, bar.bottom + sc(1), r.right - sc(8), y + hgt - sc(2)), pal().dim, DT_LEFT);
+                text(dc, &tf!("Свободно {} ГБ из {} ГБ", "{} GB free of {} GB", ja: "空き {} GB / {} GB", pt: "{} GB livres de {} GB", zh: "可用 {} GB，共 {} GB", es: "{} GB libres de {} GB", de: "{} GB frei von {} GB", fr: "{} Go libres sur {} Go", tr: "{} GB boş / {} GB", tw: "可用 {} GB，共 {} GB", ar: "{} GB حرة من {} GB", uk: "Вільно {} ГБ із {} ГБ", pl: "{} GB wolne z {} GB", format!("{:.0}", gb(free)), format!("{:.0}", gb(total))), rc(bar.left, bar.bottom + sc(1), r.right - sc(8), y + hgt - sc(2)), pal().dim, DT_LEFT);
             }
             if is_pin(i) && gap == Some(i - FIRST_PIN) { gap_line(dc, y); }
             if is_pin(i) && gap == Some(i + 1 - FIRST_PIN) && !is_pin(i + 1) { gap_line(dc, y + hgt); } // below the last pin
@@ -3286,15 +3306,19 @@ pub unsafe extern "system" fn nav_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) 
     let y = ((lp >> 16) & 0xFFFF) as i16 as i32;
     match m {
         WM_PORTABLE_READY => {
+            let Some(found) = SCAN_REPLY.with_borrow(|r| r.as_ref().and_then(|r| r.try_recv().ok())) else { return 0; };
+            SCAN_REPLY.take();
             let previous = DEVICE_SCAN.replace(DeviceScan::Idle);
             if previous == DeviceScan::Pending { scan_devices(h); return 0; }
-            let found = wp != 0;
-            if previous == DeviceScan::Running && HAS_PORTABLE.replace(found) != found {
+            if previous == DeviceScan::Running && DEVICES.with_borrow(|d| *d != found) {
+                crate::sh::forget_gone_devices(&found);
+                let old = DEVICES.replace(found);
                 NAV.with_borrow_mut(|items| {
-                    if found { append_portable(items); }
-                    else if items.last().is_some_and(|row| row.path == Path::new(crate::sh::PORTABLE)) { items.pop(); }
+                    if !old.is_empty() { items.truncate(items.len().saturating_sub(old.len() + 1)); }
+                    DEVICES.with_borrow(|devices| append_portable(items, devices));
                 });
                 NAVHOT.set(-1);
+                nav_scroll(h, 0);
                 nav_dirty();
             }
             return 0;
@@ -3621,8 +3645,19 @@ mod heading_tests {
             SendMessageW(list, LVM_SCROLL, 0, 900);
             let was = origin();
             assert!(was > 0);
+            let mark = |set: Option<isize>| {
+                let mut it: LVITEMW = std::mem::zeroed();
+                (it.mask, it.iItem) = (LVIF_PARAM, 5);
+                if let Some(v) = set { it.lParam = v; SendMessageW(list, LVM_SETITEMW, 0, &it as *const _ as isize); }
+                SendMessageW(list, LVM_GETITEMW, 0, &mut it as *mut _ as isize);
+                it.lParam
+            };
+            mark(Some(7));
             fill_icon_groups(list, true);
-            assert_eq!(origin(), was);
+            assert_eq!((origin(), mark(None)), (was, 7), "the same items stay");
+            ST.with_borrow_mut(|st| st.rows[399].name = "new".into());
+            fill_icon_groups(list, true);
+            assert_eq!((origin(), mark(None)), (was, 0), "a changed folder is filled again, in place");
             fill_icon_groups(list, false);
             assert_eq!(origin(), 0);
             DestroyWindow(h);

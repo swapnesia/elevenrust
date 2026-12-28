@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod group;
+
 /// Starts the disk cleaner (rs-du, installed next to the task manager) elevated: it reads the raw volume.
 /// Right-click menu of an app button, like the Windows taskbar's jump list: pin / unpin, close, end process.
 pub(super) fn wstr_of(w: &[u16]) -> String {
@@ -19,6 +21,9 @@ pub(super) fn windows_ru(n: usize) -> String {
         Lang::Zh => "个窗口",
         Lang::ZhTw => "個視窗",
         Lang::Tr => "pencere",
+        Lang::Uk => match (n % 10, n % 100) { (1, x) if x != 11 => "вікно", (2..=4, x) if !(12..=14).contains(&x) => "вікна", _ => "вікон" },
+        Lang::Pl => if n == 1 { "okno" } else if (2..=4).contains(&(n % 10)) && !(12..=14).contains(&(n % 100)) { "okna" } else { "okien" },
+        Lang::Ar => "نوافذ",
         Lang::Ko => "개 창",
         Lang::Fr => if n == 1 { "fenêtre" } else { "fenêtres" },
         Lang::De => "Fenster",
@@ -35,12 +40,12 @@ pub(super) fn windows_ru(n: usize) -> String {
 /// Right-click menu of the clock: the date and time and the notification settings (#126), opening at screen x `cx`.
 pub(super) unsafe fn clock_menu(cx: i32) {
     let mut items = vec![
-        fly::MItem::new(t!("Настройка даты и времени", "Adjust date and time", ja: "日付と時刻を調整する", pt: "Ajustar data e hora", es: "Ajustar fecha y hora", de: "Datum und Uhrzeit anpassen", fr: "Régler la date et l’heure", tr: "Tarih ve saati ayarla", tw: "調整日期和時間")),
-        fly::MItem::new(t!("Параметры уведомлений", "Notification settings", ja: "通知の設定", pt: "Configurações de notificação", es: "Configuración de notificaciones", de: "Benachrichtigungseinstellungen", fr: "Paramètres des notifications", tr: "Bildirim ayarları", tw: "通知設定")),
+        fly::MItem::new(t!("Настройка даты и времени", "Adjust date and time", ja: "日付と時刻を調整する", pt: "Ajustar data e hora", es: "Ajustar fecha y hora", de: "Datum und Uhrzeit anpassen", fr: "Régler la date et l’heure", tr: "Tarih ve saati ayarla", tw: "調整日期和時間", ar: "ضبط التاريخ والوقت", uk: "Налаштування дати й часу", pl: "Dostosuj datę i godzinę")),
+        fly::MItem::new(t!("Параметры уведомлений", "Notification settings", ja: "通知の設定", pt: "Configurações de notificação", es: "Configuración de notificaciones", de: "Benachrichtigungseinstellungen", fr: "Paramètres des notifications", tr: "Bildirim ayarları", tw: "通知設定", ar: "إعدادات الإشعارات", uk: "Параметри сповіщень", pl: "Ustawienia powiadomień")),
         fly::MItem::new(t!("Центр уведомлений", "Notification center", ja: "通知センター", pt: "Centro de notificações", zh: "通知中心", es: "Centro de notificaciones", de: "Benachrichtigungszentrale", fr: "Centre de notifications", tr: "Bildirim merkezi", tw: "通知中心", ko: "알림 센터")),
     ];
     if !mac() {
-        items.push(fly::MItem::new(t!("Показывать секунды", "Show seconds", ja: "秒を表示", pt: "Mostrar segundos", zh: "显示秒数", es: "Mostrar segundos", de: "Sekunden anzeigen", fr: "Afficher les secondes", tr: "Saniyeleri göster", tw: "顯示秒數", ko: "초 표시")).on(SHOW_SECONDS.get()));
+        items.push(fly::MItem::new(t!("Показывать секунды", "Show seconds", ja: "秒を表示", pt: "Mostrar segundos", zh: "显示秒数", es: "Mostrar segundos", de: "Sekunden anzeigen", fr: "Afficher les secondes", tr: "Saniyeleri göster", tw: "顯示秒數", ko: "초 표시", ar: "إظهار الثواني", uk: "Показувати секунди", pl: "Pokaż sekundy")).on(SHOW_SECONDS.get()));
     }
     fly::menu(cx, None, items, |i| {
         if i == 0 {
@@ -74,7 +79,7 @@ pub(super) unsafe fn choose_overflow_app(hwnd: HWND, (at, len): (i32, i32), vert
         let Some(key) = button_key(i as i32) else { continue };
         let name = tip_text(i as i32);
         let name = if name.trim().is_empty() { mac::label(i as i32) } else { name };
-        let name = if name.trim().is_empty() { t!("Приложение", "Application").into() } else { name };
+        let name = if name.trim().is_empty() { t!("Приложение", "Application", ar: "التطبيق", uk: "Програма", pl: "Aplikacja").into() } else { name };
         let label: String = name.chars().take(100).map(|c| if c.is_control() { ' ' } else { c }).collect();
         if AppendMenuW(menu, MF_STRING, keys.len() + 1, wide(&label.replace('&', "&&")).as_ptr()) != 0 { keys.push(key); }
     }
@@ -128,6 +133,8 @@ pub(super) unsafe fn app_menu_on(hwnd: HWND, h: i32, on: Option<(i32, HWND, bool
         Right,
         Start,
         Monitor,
+        MinimizeAll,
+        RestoreAll,
         Close,
         Kill,
         Color,
@@ -156,9 +163,9 @@ pub(super) unsafe fn app_menu_on(hwnd: HWND, h: i32, on: Option<(i32, HWND, bool
         stem.chars().take(1).flat_map(char::to_uppercase).chain(stem.chars().skip(1)).collect()
     };
     let sub = match (wins.len(), pin.is_some()) {
-        (0, _) => t!("Закреплено · не запущено", "Pinned · not running", ja: "固定済み · 未起動", pt: "Fixado · não está em execução", zh: "已固定 · 未运行", es: "Anclado · sin ejecutar", de: "Angeheftet · nicht gestartet", fr: "Épinglé · inactif", tr: "Sabitlenmiş · çalışmıyor", tw: "已釘選 · 未執行").to_string(),
-        (n, true) => tf!("Закреплено · {}", "Pinned · {}", ja: "固定済み · {}", pt: "Fixado · {}", zh: "已固定 · {}", es: "Anclado · {}", de: "Angeheftet · {}", fr: "Épinglé · {}", tr: "Sabitlenmiş · {}", tw: "已釘選 · {}", windows_ru(n)),
-        (n, false) => tf!("Запущено · {}", "Running · {}", ja: "実行中 · {}", pt: "Em execução · {}", zh: "运行中 · {}", es: "En ejecución · {}", de: "Aktiv · {}", fr: "En cours · {}", tr: "Çalışıyor · {}", tw: "執行中 · {}", windows_ru(n)),
+        (0, _) => t!("Закреплено · не запущено", "Pinned · not running", ja: "固定済み · 未起動", pt: "Fixado · não está em execução", zh: "已固定 · 未运行", es: "Anclado · sin ejecutar", de: "Angeheftet · nicht gestartet", fr: "Épinglé · inactif", tr: "Sabitlenmiş · çalışmıyor", tw: "已釘選 · 未執行", ar: "مثبّت · غير قيد التشغيل", uk: "Закріплено · не запущено", pl: "Przypięte · nieuruchomione").to_string(),
+        (n, true) => tf!("Закреплено · {}", "Pinned · {}", ja: "固定済み · {}", pt: "Fixado · {}", zh: "已固定 · {}", es: "Anclado · {}", de: "Angeheftet · {}", fr: "Épinglé · {}", tr: "Sabitlenmiş · {}", tw: "已釘選 · {}", ar: "مثبّت · {}", uk: "Закріплено · {}", pl: "Przypięte · {}", windows_ru(n)),
+        (n, false) => tf!("Запущено · {}", "Running · {}", ja: "実行中 · {}", pt: "Em execução · {}", zh: "运行中 · {}", es: "En ejecución · {}", de: "Aktiv · {}", fr: "En cours · {}", tr: "Çalışıyor · {}", tw: "執行中 · {}", ar: "قيد التشغيل · {}", uk: "Запущено · {}", pl: "Uruchomione · {}", windows_ru(n)),
     };
     let icon = if picon.is_null() { bicon } else { picon };
     let admin = if !lnk.is_empty() {
@@ -176,7 +183,7 @@ pub(super) unsafe fn app_menu_on(hwnd: HWND, h: i32, on: Option<(i32, HWND, bool
     let mut jumps: Vec<(String, String)> = Vec::new();
     if !jexe.is_empty() {
         for g in jump::for_exe(&jexe) {
-            let caption = g.name.clone().unwrap_or_else(|| t!("Задачи", "Tasks", ja: "タスク", pt: "Tarefas", zh: "任务", es: "Tareas", de: "Aufgaben", fr: "Tâches", tr: "Görevler", tw: "工作", ko: "작업").to_string());
+            let caption = g.name.clone().unwrap_or_else(|| t!("Задачи", "Tasks", ja: "タスク", pt: "Tarefas", zh: "任务", es: "Tareas", de: "Aufgaben", fr: "Tâches", tr: "Görevler", tw: "工作", ko: "작업", ar: "المهام", uk: "Завдання", pl: "Zadania").to_string());
             let head = fly::MItem::head(caption);
             items.push((if items.is_empty() { head } else { head.sep() }, A::Caption));
             for it in g.items.into_iter().take(if g.name.is_some() { 5 } else { 8 }) {
@@ -189,47 +196,54 @@ pub(super) unsafe fn app_menu_on(hwnd: HWND, h: i32, on: Option<(i32, HWND, bool
         fly::widen_next_menu(48);
     }
     if !launch.is_empty() {
-        let it = fly::MItem::new(if wins.is_empty() { t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开", es: "Abrir", de: "Öffnen", fr: "Ouvrir", tr: "Aç", tw: "開啟", ko: "열기") } else { t!("Новое окно", "New window", ja: "新しいウィンドウ", pt: "Nova janela", zh: "新建窗口", es: "Nueva ventana", de: "Neues Fenster", fr: "Nouvelle fenêtre", tr: "Yeni pencere", tw: "開啟新視窗") });
+        let it = fly::MItem::new(if wins.is_empty() { t!("Открыть", "Open", ja: "開く", pt: "Abrir", zh: "打开", es: "Abrir", de: "Öffnen", fr: "Ouvrir", tr: "Aç", tw: "開啟", ko: "열기", ar: "فتح", uk: "Відкрити", pl: "Otwórz") } else { t!("Новое окно", "New window", ja: "新しいウィンドウ", pt: "Nova janela", zh: "新建窗口", es: "Nueva ventana", de: "Neues Fenster", fr: "Nouvelle fenêtre", tr: "Yeni pencere", tw: "開啟新視窗", ar: "نافذة جديدة", uk: "Нове вікно", pl: "Nowe okno") });
         items.push((if items.is_empty() { it } else { it.sep() }, A::Open));
         if admin.is_some() {
             items.push((fly::MItem::new(fly::admin_label()), A::Admin));
         }
     }
     if has_target || (lnk.is_empty() && !launch.is_empty()) {
-        items.push((fly::MItem::new(t!("Копировать путь", "Copy path", ja: "パスをコピー", pt: "Copiar caminho", zh: "复制路径", es: "Copiar ruta", de: "Pfad kopieren", fr: "Copier le chemin", tr: "Yolu kopyala", tw: "複製路徑", ko: "경로 복사")), A::CopyPath));
+        items.push((fly::MItem::new(t!("Копировать путь", "Copy path", ja: "パスをコピー", pt: "Copiar caminho", zh: "复制路径", es: "Copiar ruta", de: "Pfad kopieren", fr: "Copier le chemin", tr: "Yolu kopyala", tw: "複製路徑", ko: "경로 복사", ar: "نسخ المسار", uk: "Копіювати шлях", pl: "Kopiuj ścieżkę")), A::CopyPath));
     }
     if pin.is_some() {
-        items.push((fly::MItem::new(t!("Открепить от панели", "Unpin from the bar", ja: "バーから固定を外す", pt: "Desafixar da barra", zh: "从任务栏取消固定", es: "Desanclar de la barra", de: "Von Leiste lösen", fr: "Désépingler de la barre", tr: "Çubuktan kaldır", tw: "從工作列取消釘選")), A::Pin));
+        items.push((fly::MItem::new(t!("Открепить от панели", "Unpin from the bar", ja: "バーから固定を外す", pt: "Desafixar da barra", zh: "从任务栏取消固定", es: "Desanclar de la barra", de: "Von Leiste lösen", fr: "Désépingler de la barre", tr: "Çubuktan kaldır", tw: "從工作列取消釘選", ar: "إلغاء التثبيت من الشريط", uk: "Відкріпити від панелі", pl: "Odepnij od paska")), A::Pin));
     } else if !exe.is_empty() {
-        items.push((fly::MItem::new(t!("Закрепить на панели", "Pin to the bar", ja: "バーに固定する", pt: "Fixar na barra", zh: "固定到任务栏", es: "Anclar a la barra", de: "An Leiste anheften", fr: "Épingler à la barre", tr: "Çubuğa sabitle", tw: "釘選到工作列")), A::Pin));
+        items.push((fly::MItem::new(t!("Закрепить на панели", "Pin to the bar", ja: "バーに固定する", pt: "Fixar na barra", zh: "固定到任务栏", es: "Anclar a la barra", de: "An Leiste anheften", fr: "Épingler à la barre", tr: "Çubuğa sabitle", tw: "釘選到工作列", ar: "تثبيت على الشريط", uk: "Закріпити на панелі", pl: "Przypnij do paska")), A::Pin));
     }
     if let Some(p) = pin.filter(|_| !lnk.is_empty()) {
         let n = PINS.with_borrow(|p| p.len());
         let movable = !crate::arrange::locked(); // locked: the pins stand where they stand
         if p > 0 && movable {
-            items.push((fly::MItem::new(if vert() { t!("Выше", "Move up", ja: "上へ移動", pt: "Mover para cima", zh: "上移", es: "Mover arriba", de: "Nach oben", fr: "Déplacer vers le haut", tr: "Yukarı taşı", tw: "上移") } else { t!("Сдвинуть влево", "Move left", ja: "左へ移動", pt: "Mover para a esquerda", zh: "左移", es: "Mover a la izquierda", de: "Nach links verschieben", fr: "Déplacer vers la gauche", tr: "Sola taşı", tw: "左移") }), A::Left));
+            items.push((fly::MItem::new(if vert() { t!("Выше", "Move up", ja: "上へ移動", pt: "Mover para cima", zh: "上移", es: "Mover arriba", de: "Nach oben", fr: "Déplacer vers le haut", tr: "Yukarı taşı", tw: "上移", ar: "نقل إلى أعلى", uk: "Угору", pl: "Przenieś w górę") } else { t!("Сдвинуть влево", "Move left", ja: "左へ移動", pt: "Mover para a esquerda", zh: "左移", es: "Mover a la izquierda", de: "Nach links verschieben", fr: "Déplacer vers la gauche", tr: "Sola taşı", tw: "左移", ar: "نقل إلى اليسار", uk: "Зсунути ліворуч", pl: "Przenieś w lewo") }), A::Left));
         }
         if p + 1 < n && movable {
-            items.push((fly::MItem::new(if vert() { t!("Ниже", "Move down", ja: "下へ移動", pt: "Mover para baixo", zh: "下移", es: "Mover abajo", de: "Nach unten", fr: "Déplacer vers le bas", tr: "Aşağı taşı", tw: "下移") } else { t!("Сдвинуть вправо", "Move right", ja: "右へ移動", pt: "Mover para a direita", zh: "右移", es: "Mover a la derecha", de: "Nach rechts verschieben", fr: "Déplacer vers la droite", tr: "Sağa taşı", tw: "右移") }), A::Right));
+            items.push((fly::MItem::new(if vert() { t!("Ниже", "Move down", ja: "下へ移動", pt: "Mover para baixo", zh: "下移", es: "Mover abajo", de: "Nach unten", fr: "Déplacer vers le bas", tr: "Aşağı taşı", tw: "下移", ar: "نقل إلى أسفل", uk: "Нижче", pl: "Przenieś w dół") } else { t!("Сдвинуть вправо", "Move right", ja: "右へ移動", pt: "Mover para a direita", zh: "右移", es: "Mover a la derecha", de: "Nach rechts verschieben", fr: "Déplacer vers la droite", tr: "Sağa taşı", tw: "右移", ar: "نقل إلى اليمين", uk: "Зсунути праворуч", pl: "Przenieś w prawo") }), A::Right));
         }
     }
     if !launch.is_empty() {
         let s = fly::start_pinned(&launch);
-        items.push((fly::MItem::new(if s { t!("Убрать из Пуска", "Remove from Start", ja: "スタートから削除", pt: "Remover do Iniciar", zh: "从开始菜单移除", es: "Quitar de Inicio", de: "Aus Start entfernen", fr: "Retirer de Démarrer", tr: "Başlat'tan kaldır", tw: "從開始功能表移除") } else { t!("Добавить в Пуск", "Add to Start", ja: "スタートに追加", pt: "Adicionar ao Iniciar", zh: "添加到开始菜单", es: "Agregar a Inicio", de: "Zu Start hinzufügen", fr: "Ajouter à Démarrer", tr: "Başlat'a ekle", tw: "新增至開始功能表", ko: "시작 메뉴에 추가") }), A::Start));
+        items.push((fly::MItem::new(if s { t!("Убрать из Пуска", "Remove from Start", ja: "スタートから削除", pt: "Remover do Iniciar", zh: "从开始菜单移除", es: "Quitar de Inicio", de: "Aus Start entfernen", fr: "Retirer de Démarrer", tr: "Başlat'tan kaldır", tw: "從開始功能表移除", ar: "الإزالة من ابدأ", pl: "Usuń z menu Start") } else { t!("Добавить в Пуск", "Add to Start", ja: "スタートに追加", pt: "Adicionar ao Iniciar", zh: "添加到开始菜单", es: "Agregar a Inicio", de: "Zu Start hinzufügen", fr: "Ajouter à Démarrer", tr: "Başlat'a ekle", tw: "新增至開始功能表", ko: "시작 메뉴에 추가", ar: "الإضافة إلى ابدأ", uk: "Додати до Пуску", pl: "Dodaj do menu Start") }), A::Start));
     }
     if !exe.is_empty() && opt(Opt::IndicatorStyle) < 3 {
-        items.push((fly::MItem::new(t!("Цвет метки…", "Mark colour…", ja: "印の色…", pt: "Cor da marca…", zh: "标记颜色…", tw: "標記色彩…")), A::Color));
+        items.push((fly::MItem::new(t!("Цвет метки…", "Mark colour…", ja: "印の色…", pt: "Cor da marca…", zh: "标记颜色…", tw: "標記色彩…", ar: "لون العلامة…", uk: "Колір позначки…", pl: "Kolor znacznika…")), A::Color));
         if mark_colors(|m| m.contains_key(&exe)) {
-            items.push((fly::MItem::new(t!("Обычный цвет метки", "Default mark colour", ja: "印の色を既定に戻す", pt: "Cor padrão da marca", zh: "默认标记颜色", tw: "預設標記色彩")), A::NoColor));
+            items.push((fly::MItem::new(t!("Обычный цвет метки", "Default mark colour", ja: "印の色を既定に戻す", pt: "Cor padrão da marca", zh: "默认标记颜色", tw: "預設標記色彩", ar: "لون العلامة الافتراضي", uk: "Типовий колір мітки", pl: "Domyślny kolor znacznika")), A::NoColor));
         }
     }
     if !wins.is_empty() {
-        if GetSystemMetrics(SM_CMONITORS) > 1 {
-            items.push((fly::MItem::new(t!("На следующий монитор", "Move to the next monitor", ja: "次のモニターへ移動", pt: "Mover para o próximo monitor", zh: "移到下一个显示器", es: "Mover al siguiente monitor", de: "Auf den nächsten Monitor", fr: "Déplacer vers l’écran suivant", tr: "Sonraki ekrana taşı", tw: "移至下一個顯示器")), A::Monitor));
+        let (show_min, show_restore) = group::window_actions(&wins);
+        if show_min {
+            items.push((fly::MItem::new(t!("Свернуть все окна", "Minimize all windows", ja: "すべてのウィンドウを最小化", pt: "Minimizar todas as janelas", zh: "最小化所有窗口", es: "Minimizar todas las ventanas", de: "Alle Fenster minimieren", fr: "Réduire toutes les fenêtres", tr: "Tüm pencereleri küçült", tw: "將所有視窗最小化", cs: "Minimalizovat všechna okna", ko: "모든 창 최소화", ar: "تصغير كل النوافذ", uk: "Згорнути всі вікна", pl: "Zminimalizuj wszystkie okna")), A::MinimizeAll));
         }
-        items.push((fly::MItem::new(if wins.len() > 1 { t!("Закрыть все окна", "Close all windows", ja: "すべてのウィンドウを閉じる", pt: "Fechar todas as janelas", zh: "关闭所有窗口", es: "Cerrar todas las ventanas", de: "Alle Fenster schließen", fr: "Fermer toutes les fenêtres", tr: "Tüm pencereleri kapat", tw: "關閉所有視窗") } else { t!("Закрыть окно", "Close window", ja: "ウィンドウを閉じる", pt: "Fechar janela", zh: "关闭窗口", es: "Cerrar ventana", de: "Fenster schließen", fr: "Fermer la fenêtre", tr: "Pencereyi kapat", tw: "關閉視窗") }).hint("Alt+F4").sep(), A::Close));
+        if show_restore {
+            items.push((fly::MItem::new(t!("Восстановить все окна", "Restore all windows", ja: "すべてのウィンドウを元に戻す", pt: "Restaurar todas as janelas", zh: "还原所有窗口", es: "Restaurar todas las ventanas", de: "Alle Fenster wiederherstellen", fr: "Restaurer toutes les fenêtres", tr: "Tüm pencereleri geri yükle", tw: "還原所有視窗", cs: "Obnovit všechna okna", ko: "모든 창 복원", ar: "استعادة كل النوافذ", uk: "Відновити всі вікна", pl: "Przywróć wszystkie okna")), A::RestoreAll));
+        }
+        if GetSystemMetrics(SM_CMONITORS) > 1 {
+            items.push((fly::MItem::new(t!("На следующий монитор", "Move to the next monitor", ja: "次のモニターへ移動", pt: "Mover para o próximo monitor", zh: "移到下一个显示器", es: "Mover al siguiente monitor", de: "Auf den nächsten Monitor", fr: "Déplacer vers l’écran suivant", tr: "Sonraki ekrana taşı", tw: "移至下一個顯示器", ar: "نقل إلى الشاشة التالية", uk: "На наступний монітор", pl: "Przenieś na następny monitor")), A::Monitor));
+        }
+        items.push((fly::MItem::new(if wins.len() > 1 { t!("Закрыть все окна", "Close all windows", ja: "すべてのウィンドウを閉じる", pt: "Fechar todas as janelas", zh: "关闭所有窗口", es: "Cerrar todas las ventanas", de: "Alle Fenster schließen", fr: "Fermer toutes les fenêtres", tr: "Tüm pencereleri kapat", tw: "關閉所有視窗", ar: "إغلاق كل النوافذ", uk: "Закрити всі вікна", pl: "Zamknij wszystkie okna") } else { t!("Закрыть окно", "Close window", ja: "ウィンドウを閉じる", pt: "Fechar janela", zh: "关闭窗口", es: "Cerrar ventana", de: "Fenster schließen", fr: "Fermer la fenêtre", tr: "Pencereyi kapat", tw: "關閉視窗", ar: "إغلاق النافذة", uk: "Закрити вікно", pl: "Zamknij okno") }).hint("Alt+F4").sep(), A::Close));
         if opt(Opt::NoKill) == 0 {
-            items.push((fly::MItem::new(t!("Завершить процесс", "End process", ja: "プロセスを終了", pt: "Finalizar processo", zh: "结束进程", es: "Finalizar proceso", de: "Prozess beenden", fr: "Terminer le processus", tr: "İşlemi sonlandır", tw: "結束處理程序")).danger(), A::Kill));
+            items.push((fly::MItem::new(t!("Завершить процесс", "End process", ja: "プロセスを終了", pt: "Finalizar processo", zh: "结束进程", es: "Finalizar proceso", de: "Prozess beenden", fr: "Terminer le processus", tr: "İşlemi sonlandır", tw: "結束處理程序", ar: "إنهاء العملية", uk: "Завершити процес", pl: "Zakończ proces")).danger(), A::Kill));
         }
     }
     let acts: Vec<A> = items.iter().map(|x| x.1).collect();
@@ -305,6 +319,8 @@ pub(super) unsafe fn app_menu_on(hwnd: HWND, h: i32, on: Option<(i32, HWND, bool
                 }
             }
             Some(A::Caption) => {}
+            Some(A::MinimizeAll) => group::minimize_all(&wins),
+            Some(A::RestoreAll) => group::restore_all(&wins),
             Some(A::Close) => wins.iter().for_each(|&w| close_window(w)),
             Some(A::Kill) => end_app(&wins, false),
             None => {}

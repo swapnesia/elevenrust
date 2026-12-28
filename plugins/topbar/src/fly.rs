@@ -68,7 +68,7 @@ enum Act {
     BtDev(usize),
     BtOff(usize),
     Net(usize),
-    NetOff, // the connected network's Disconnect button (shown on hover)
+    NetOff(usize), // Disconnect of network i (shown on the connected row's hover)
     Ctx(u8), // an item of the Wi-Fi panel's right-click menu
     Settings(&'static str),
     Appearance,
@@ -106,7 +106,8 @@ enum Act {
 }
 
 struct Net {
-    ssid: String,
+    ssid: String, // the label shown: unique per SSID, see ssid_label
+    raw: Vec<u8>, // the SSID bytes themselves: identity, and what a new profile's SSID block needs
     q: i32,
     secure: bool,
     profile: Option<String>,
@@ -115,8 +116,15 @@ struct Net {
     g: windows_sys::core::GUID, // the adapter that sees it
 }
 
+/// The adapter to disconnect for the Disconnect action on network `i`: only that network's adapter,
+/// never every Wi-Fi adapter (a second adapter may carry another connection, #1335).
+fn disconnect_target(nets: &[Net], i: usize) -> Option<windows_sys::core::GUID> {
+    nets.get(i).map(|n| n.g)
+}
+
 struct Conn {
     ssid: String,
+    raw: Vec<u8>,
     auth: i32,
     q: i32,
     rx: u32, // Mbps
@@ -135,6 +143,7 @@ static READ_TARGET: AtomicIsize = AtomicIsize::new(0);
 const ROWS: usize = 10;
 const WM_APP_ICON: u32 = WM_APP + 20;
 const ICON_TIMER: usize = 7; // icons that finished loading are shown together, not with a repaint each
+const RECLAIM_TIMER: usize = 8; // reclaims focus from stock Start when it briefly steals activation
 const WM_APP_APPS: u32 = WM_APP + 21;
 
 /// Start's height below its app list: the gap and the power buttons.
@@ -154,7 +163,6 @@ thread_local! {
     static CAL: Cell<(i32, i32)> = const { Cell::new((2026, 1)) };
     static SELDAY: Cell<(i32, i32, i32)> = const { Cell::new((0, 0, 0)) }; // the day clicked in the month; 0 = today
     static REM_TEXT: RefCell<String> = const { RefCell::new(String::new()) }; // the reminder being typed
-    static REM_PAST: Cell<bool> = const { Cell::new(false) }; // the last Add was refused: that time has passed
     static NETS: RefCell<Vec<Net>> = const { RefCell::new(Vec::new()) };
     static CONN: RefCell<Option<Conn>> = const { RefCell::new(None) };
     static NO_ACCESS: Cell<bool> = const { Cell::new(false) };
@@ -536,7 +544,7 @@ fn rects(k: Kind) -> Vec<(RECT, Act)> {
             let mut v: Vec<_> = rows.iter().enumerate().map(|(i, &(t, b))| (r(12, t, w - 12, b), Act::Net(i))).collect();
             if let Some(i) = NETS.with_borrow(|n| n.iter().position(|n| n.connected)) {
                 let (t, b) = rows[i];
-                v.push((r(w - 12 - 108, t + 14, w - 24, b - 14), Act::NetOff));
+                v.push((r(w - 12 - 108, t + 14, w - 24, b - 14), Act::NetOff(i)));
             }
             v.push((r(w - 58, 18, w - 16, 42), Act::WifiSwitch));
             if NETS.with_borrow(|n| !n.is_empty()) || WIFI.get() >= 0 {
@@ -1210,7 +1218,7 @@ fn open_panel(k: Kind, catalog: Option<std::thread::JoinHandle<()>>) {
         }
         SELDAY.set((0, 0, 0)); // each opening starts on today
         REM_TEXT.set(String::new());
-        REM_PAST.set(false);
+        rem_reset_feedback();
         match k {
             Kind::Wifi => {
                 // Until the first reply, do not offer an adapter/network from a previous opening.
@@ -1533,7 +1541,7 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
                 None => {
                     // no answer from the radio list (still reading, or Windows hides it from us): do not sit silent, show Windows' page
                     crate::quick::refresh();
-                    NOTE.set(t!("Нет данных о Bluetooth, открываю параметры", "No Bluetooth state, opening Settings", ja: "Bluetooth の状態を取得できません。設定を開きます", pt: "Sem estado do Bluetooth, abrindo as Configurações", zh: "无法获取蓝牙状态，正在打开设置", es: "Sin estado de Bluetooth; abriendo Configuración", de: "Kein Bluetooth-Status, Einstellungen werden geöffnet", fr: "État Bluetooth indisponible, ouverture des Paramètres", tr: "Bluetooth durumu alınamadı, Ayarlar açılıyor", tw: "無法取得藍牙狀態，正在開啟設定").into());
+                    NOTE.set(t!("Нет данных о Bluetooth, открываю параметры", "No Bluetooth state, opening Settings", ja: "Bluetooth の状態を取得できません。設定を開きます", pt: "Sem estado do Bluetooth, abrindo as Configurações", zh: "无法获取蓝牙状态，正在打开设置", es: "Sin estado de Bluetooth; abriendo Configuración", de: "Kein Bluetooth-Status, Einstellungen werden geöffnet", fr: "État Bluetooth indisponible, ouverture des Paramètres", tr: "Bluetooth durumu alınamadı, Ayarlar açılıyor", tw: "無法取得藍牙狀態，正在開啟設定", ar: "لا توجد حالة Bluetooth، جارٍ فتح الإعدادات", uk: "Немає даних про Bluetooth, відкриваю параметри", pl: "Brak informacji o stanie Bluetooth, otwieranie Ustawień").into());
                     open(&wide("ms-settings:bluetooth"));
                     close();
                 }
@@ -1548,10 +1556,10 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
                 let (nar, mag) = (crate::quick::running("Narrator.exe"), crate::quick::running("Magnify.exe"));
                 let (sticky, filter) = (crate::quick::sticky_keys(), crate::quick::filter_keys());
                 let items = vec![
-                    MItem::new(t!("Экранный диктор", "Narrator", ja: "ナレーター", pt: "Narrador", zh: "讲述人", es: "Narrador", de: "Sprachausgabe", fr: "Narrateur", tr: "Ekran Okuyucusu", tw: "朗讀程式")).hint("Win+Ctrl+Enter").on(nar),
-                    MItem::new(t!("Экранная лупа", "Magnifier", ja: "拡大鏡", pt: "Lupa", zh: "放大镜", es: "Lupa", de: "Bildschirmlupe", fr: "Loupe", tr: "Büyüteç", tw: "放大鏡")).hint("Win +/Esc").on(mag),
-                    MItem::new(t!("Залипание клавиш", "Sticky keys", ja: "固定キー機能", pt: "Teclas de Aderência", zh: "粘滞键", es: "Teclas especiales", de: "Einrastfunktion", fr: "Touches rémanentes", tr: "Yapışkan Tuşlar", tw: "相黏鍵")).on(sticky).sep(),
-                    MItem::new(t!("Фильтрация ввода", "Filter keys", ja: "フィルター キー機能", pt: "Teclas de Filtro", zh: "筛选键", es: "Teclas filtro", de: "Anschlagverzögerung", fr: "Touches filtres", tr: "Filtre Tuşları", tw: "篩選鍵")).on(filter),
+                    MItem::new(t!("Экранный диктор", "Narrator", ja: "ナレーター", pt: "Narrador", zh: "讲述人", es: "Narrador", de: "Sprachausgabe", fr: "Narrateur", tr: "Ekran Okuyucusu", tw: "朗讀程式", ar: "الراوي", uk: "Екранний диктор", pl: "Narrator")).hint("Win+Ctrl+Enter").on(nar),
+                    MItem::new(t!("Экранная лупа", "Magnifier", ja: "拡大鏡", pt: "Lupa", zh: "放大镜", es: "Lupa", de: "Bildschirmlupe", fr: "Loupe", tr: "Büyüteç", tw: "放大鏡", ar: "المكبّر", uk: "Екранна лупа", pl: "Lupa")).hint("Win +/Esc").on(mag),
+                    MItem::new(t!("Залипание клавиш", "Sticky keys", ja: "固定キー機能", pt: "Teclas de Aderência", zh: "粘滞键", es: "Teclas especiales", de: "Einrastfunktion", fr: "Touches rémanentes", tr: "Yapışkan Tuşlar", tw: "相黏鍵", ar: "المفاتيح الثابتة", uk: "Залипання клавіш", pl: "Klawisze trwałe")).on(sticky).sep(),
+                    MItem::new(t!("Фильтрация ввода", "Filter keys", ja: "フィルター キー機能", pt: "Teclas de Filtro", zh: "筛选键", es: "Teclas filtro", de: "Anschlagverzögerung", fr: "Touches filtres", tr: "Filtre Tuşları", tw: "篩選鍵", ar: "مفاتيح التصفية", uk: "Фільтрація вводу", pl: "Klawisze filtru")).on(filter),
                 ];
                 menu(pt.x, None, items, move |i| match i {
                     0 => keys(&[VK_LWIN, VK_CONTROL, VK_RETURN]),
@@ -1567,7 +1575,7 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
             6 => match crate::quick::hotspot() {
                 Some(on) => crate::quick::set_hotspot(!on),
                 None => {
-                    NOTE.set(t!("Нет подключения к интернету для раздачи, открываю параметры", "No internet connection to share, opening Settings", ja: "共有できるインターネット接続がありません。設定を開きます", pt: "Sem conexão com a internet para compartilhar, abrindo as Configurações", zh: "没有可共享的互联网连接，正在打开设置", es: "No hay conexión a internet para compartir, abriendo Configuración", de: "Keine Internetverbindung zum Teilen, Einstellungen werden geöffnet", fr: "Aucune connexion Internet à partager, ouverture des Paramètres", tr: "Paylaşılacak internet bağlantısı yok, Ayarlar açılıyor", tw: "沒有可分享的網際網路連線，正在開啟設定").into());
+                    NOTE.set(t!("Нет подключения к интернету для раздачи, открываю параметры", "No internet connection to share, opening Settings", ja: "共有できるインターネット接続がありません。設定を開きます", pt: "Sem conexão com a internet para compartilhar, abrindo as Configurações", zh: "没有可共享的互联网连接，正在打开设置", es: "No hay conexión a internet para compartir, abriendo Configuración", de: "Keine Internetverbindung zum Teilen, Einstellungen werden geöffnet", fr: "Aucune connexion Internet à partager, ouverture des Paramètres", tr: "Paylaşılacak internet bağlantısı yok, Ayarlar açılıyor", tw: "沒有可分享的網際網路連線，正在開啟設定", ar: "لا يوجد اتصال بالإنترنت للمشاركة، جارٍ فتح الإعدادات", uk: "Немає підключення до інтернету для роздачі, відкриваю параметри", pl: "Brak połączenia z internetem do udostępnienia, otwieranie Ustawień").into());
                     open(&wide("ms-settings:network-mobilehotspot"));
                     close();
                 }
@@ -1586,7 +1594,7 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
             }
             9 => {
                 if !crate::quick::toggle_vpn() {
-                    NOTE.set(t!("VPN не настроен, открываю параметры", "No VPN set up, opening Settings", ja: "VPN が設定されていません。設定を開きます", pt: "Nenhuma VPN configurada, abrindo Configurações", zh: "未设置 VPN，正在打开设置", es: "No hay ninguna VPN configurada, abriendo Configuración", de: "Kein VPN eingerichtet, Einstellungen werden geöffnet", fr: "Aucun VPN configuré, ouverture des Paramètres", tr: "VPN ayarlanmamış, Ayarlar açılıyor", tw: "未設定 VPN，正在開啟設定").into());
+                    NOTE.set(t!("VPN не настроен, открываю параметры", "No VPN set up, opening Settings", ja: "VPN が設定されていません。設定を開きます", pt: "Nenhuma VPN configurada, abrindo Configurações", zh: "未设置 VPN，正在打开设置", es: "No hay ninguna VPN configurada, abriendo Configuración", de: "Kein VPN eingerichtet, Einstellungen werden geöffnet", fr: "Aucun VPN configuré, ouverture des Paramètres", tr: "VPN ayarlanmamış, Ayarlar açılıyor", tw: "未設定 VPN，正在開啟設定", ar: "لم تُعدّ VPN، جارٍ فتح الإعدادات", uk: "VPN не налаштовано, відкриваю параметри", pl: "Nie skonfigurowano VPN, otwieranie Ustawień").into());
                     open(&wide("ms-settings:network-vpn"));
                     close();
                 }
@@ -1597,7 +1605,7 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
             let mut pt: POINT = zeroed();
             GetCursorPos(&mut pt);
             let now = if crate::quick::night_light() == Some(true) { crate::quick::night_kelvin() } else { 0 };
-            let mut items = vec![MItem::new(t!("Выкл.", "Off", ja: "オフ", pt: "Desligado", zh: "关", es: "Desactivado", de: "Aus", fr: "Désactivé", tr: "Kapalı", tw: "關閉")).on(now == 0)];
+            let mut items = vec![MItem::new(t!("Выкл.", "Off", ja: "オフ", pt: "Desligado", zh: "关", es: "Desactivado", de: "Aus", fr: "Désactivé", tr: "Kapalı", tw: "關閉", ar: "إيقاف", uk: "Вимк.", pl: "Wył.")).on(now == 0)];
             items.extend(crate::quick::NIGHT_STEPS.iter().map(|&k| MItem::new(night_step_label(k)).on(now == k)));
             items[1].sep = true;
             // WinRust Settings takes a moment to switch it: not on the panel's thread
@@ -1667,6 +1675,7 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
             }
         }
         Act::CalPrev | Act::CalNext => {
+            rem_reset_feedback();
             let (mut y, mut m) = CAL.get();
             m += if a == Act::CalNext { 1 } else { -1 };
             (y, m) = if m < 1 { (y - 1, 12) } else if m > 12 { (y + 1, 1) } else { (y, m) };
@@ -1695,23 +1704,18 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
             }
         }
         Act::CalToday => {
+            rem_reset_feedback();
             let t = display_now();
             CAL.set((t.wYear as i32, t.wMonth as i32));
             SELDAY.set((0, 0, 0));
         }
         Act::CalDay(d) => {
+            rem_reset_feedback();
             let (y, m) = CAL.get();
             SELDAY.set((y, m, d));
         }
-        Act::RemAdd => {
-            REM_PAST.set(false);
-            rem_commit();
-        }
-        Act::RemDel(i) => {
-            if let Some(r) = crate::rem::on_day(pick_day()).get(i) {
-                crate::rem::remove(r);
-            }
-        }
+        Act::RemAdd => rem_commit(),
+        Act::RemDel(i) => rem_delete(i),
         Act::Net(i) => {
             let n = NETS.with_borrow(|n| n.get(i).map(|n| (n.connected, n.profile.clone(), n.auth, n.secure, n.ssid.clone(), n.g)));
             let Some((connected, profile, auth, secure, ssid, iface)) = n else { return };
@@ -1722,17 +1726,20 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
                 start_connecting(&ssid);
             } else if !secure {
                 NETS.with_borrow(|l| wifi_join(&l[i], ""));
-            } else if matches!(auth, 4 | 7 | 8 | 9) {
+            } else if matches!(auth, 4 | 7 | 9) {
                 PASS.set(Some((i, String::new())));
             } else {
                 open(&wide("ms-settings:network-wifi"));
                 close();
             }
         }
-        Act::NetOff => {
-            for_each_wlan(|h, g| _ = WlanDisconnect(h, g, null()));
+        Act::NetOff(i) => {
+            // only the clicked network's adapter: a second adapter keeps its connection (#1335)
+            if let Some(g) = NETS.with_borrow(|n| disconnect_target(n, i)) {
+                with_iface(&g, |h, g| _ = WlanDisconnect(h, g, null()));
+            }
             CONNECTING.set(None);
-            NOTE.set(t!("Отключено", "Disconnected", ja: "切断", pt: "Desconectado", zh: "已断开", es: "Desconectado", de: "Getrennt", fr: "Déconnecté", tr: "Bağlı değil", tw: "已中斷連線").into());
+            NOTE.set(t!("Отключено", "Disconnected", ja: "切断", pt: "Desconectado", zh: "已断开", es: "Desconectado", de: "Getrennt", fr: "Déconnecté", tr: "Bağlı değil", tw: "已中斷連線", ar: "منقطع الاتصال", uk: "Відключено", pl: "Rozłączono").into());
             networks_changed();
         }
         Act::Ctx(j) => {
@@ -1743,7 +1750,11 @@ unsafe fn run_act(a: Act, rect: RECT, x: i32) {
                         run_act(Act::Net(i), rect, x);
                     }
                 }
-                Some(1) => run_act(Act::NetOff, rect, x),
+                Some(1) => {
+                    if let Some(i) = NETS.with_borrow(|n| n.iter().position(|n| n.ssid == ssid)) {
+                        run_act(Act::NetOff(i), rect, x);
+                    }
+                }
                 Some(2) => forget(&ssid),
                 Some(3) => {
                     open(&wide("ms-settings:network-wifisettings"));
@@ -1893,7 +1904,7 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         RADIOS_CHANGED if matches!(k, Kind::Quick | Kind::Bt) => {
             if crate::quick::take_radio_denied() {
                 // the radio refused the switch, it was not lost: say so and show the page that holds the setting
-                NOTE.set(t!("Windows не разрешает приложениям управлять радио, открываю параметры", "Windows does not let apps control radios, opening Settings", ja: "Windows がアプリによる無線の操作を許可していません。設定を開きます", pt: "O Windows não permite que aplicativos controlem os rádios, abrindo as Configurações", zh: "Windows 不允许应用控制无线电，正在打开设置", es: "Windows no permite que las aplicaciones controlen las radios; abriendo Configuración", de: "Windows lässt Apps die Funkgeräte nicht steuern, Einstellungen werden geöffnet", fr: "Windows n’autorise pas les applications à contrôler les radios, ouverture des Paramètres", tr: "Windows uygulamaların telsizleri denetlemesine izin vermiyor, Ayarlar açılıyor", tw: "Windows 不允許應用程式控制無線電，正在開啟設定").into());
+                NOTE.set(t!("Windows не разрешает приложениям управлять радио, открываю параметры", "Windows does not let apps control radios, opening Settings", ja: "Windows がアプリによる無線の操作を許可していません。設定を開きます", pt: "O Windows não permite que aplicativos controlem os rádios, abrindo as Configurações", zh: "Windows 不允许应用控制无线电，正在打开设置", es: "Windows no permite que las aplicaciones controlen las radios; abriendo Configuración", de: "Windows lässt Apps die Funkgeräte nicht steuern, Einstellungen werden geöffnet", fr: "Windows n’autorise pas les applications à contrôler les radios, ouverture des Paramètres", tr: "Windows uygulamaların telsizleri denetlemesine izin vermiyor, Ayarlar açılıyor", tw: "Windows 不允許應用程式控制無線電，正在開啟設定", ar: "لا يسمح Windows للتطبيقات بالتحكم في أجهزة الراديو، جارٍ فتح الإعدادات", uk: "Windows не дозволяє програмам керувати радіомодулями, відкриваю параметри", pl: "Windows nie pozwala aplikacjom sterować modułami radiowymi, otwieranie Ustawień").into());
                 open(&wide("ms-settings:privacy-radios"));
                 close();
                 return 0;
@@ -1930,7 +1941,7 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 && (crate::run::is_stock_start(GetForegroundWindow()) || now_ms().saturating_sub(T0.get()) < 200)
             {
                 RECLAIM_TRIES.set(8);
-                SetTimer(hw, 7, 15, None);
+                SetTimer(hw, RECLAIM_TIMER, 15, None);
             } else {
                 DEACT.set((Some(k), now_ms()));
                 close();
@@ -1944,21 +1955,21 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 }
             }
         }
-        WM_TIMER if wp == 7 => {
+        WM_TIMER if wp == RECLAIM_TIMER => {
             if FLY.get() != Some(k) || FH.get() != hw {
-                KillTimer(hw, 7);
+                KillTimer(hw, RECLAIM_TIMER);
                 RECLAIM_TRIES.set(0);
                 return 0;
             }
             let fg = GetForegroundWindow();
             if fg == hw {
-                KillTimer(hw, 7);
+                KillTimer(hw, RECLAIM_TIMER);
                 RECLAIM_TRIES.set(0);
             } else if (crate::run::is_stock_start(fg) || now_ms().saturating_sub(T0.get()) < 200) && RECLAIM_TRIES.get() > 0 {
                 RECLAIM_TRIES.set(RECLAIM_TRIES.get() - 1);
                 force_fg(hw);
             } else {
-                KillTimer(hw, 7);
+                KillTimer(hw, RECLAIM_TIMER);
                 RECLAIM_TRIES.set(0);
                 DEACT.set((Some(k), now_ms()));
                 close();
@@ -2117,8 +2128,8 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     crate::restart_menu(if vert() { at.y } else { at.x });
                     return 0;
                 }
-                (Kind::Wifi, Some((_, Act::Net(_) | Act::NetOff))) if PASS.with_borrow(|p| p.is_none()) => {
-                    let i = if let Some((_, Act::Net(i))) = act_at(k, x, y) { i } else { NETS.with_borrow(|n| n.iter().position(|n| n.connected)).unwrap_or(0) };
+                (Kind::Wifi, Some((_, Act::Net(_) | Act::NetOff(_)))) if PASS.with_borrow(|p| p.is_none()) => {
+                    let i = if let Some((_, Act::Net(i) | Act::NetOff(i))) = act_at(k, x, y) { i } else { NETS.with_borrow(|n| n.iter().position(|n| n.connected)).unwrap_or(0) };
                     if let Some(ssid) = NETS.with_borrow(|n| n.get(i).map(|n| n.ssid.clone())) {
                         // keep the menu inside the panel
                         let (pw, ph) = (sc(size(k).0), sc(size(k).1));
@@ -2242,7 +2253,10 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             return DefWindowProcW(hw, msg, wp, lp);
         }
         WM_KEYDOWN if wp as u16 == VK_ESCAPE => {
-            if k == Kind::Cal && REM_TEXT.with_borrow(|t| !t.is_empty()) {
+            if k == Kind::Cal && rem_cancel_delete() {
+                // Escape cancels the series deletion before clearing the draft or closing.
+            } else if k == Kind::Cal && REM_TEXT.with_borrow(|t| !t.is_empty()) {
+                rem_reset_feedback();
                 REM_TEXT.set(String::new()); // Esc clears the field first, the next one closes
             } else if k == Kind::Start && OPEN_PIN_GROUP.get().is_some() {
                 close_pin_group(hw, false); // Esc closes the group pop-up (and cancels any rename)
@@ -2319,7 +2333,7 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 return 0; // handled in WM_KEYDOWN(VK_ESCAPE)
             } else if k == Kind::Cal && !CAL_MINI.get() {
                 // typing in the calendar goes to the reminder field (the month alone has none)
-                REM_PAST.set(false);
+                rem_reset_feedback();
                 match c {
                     13 => rem_commit(),
                     8 => _ = REM_TEXT.with_borrow_mut(|t| t.pop()),
@@ -2369,6 +2383,20 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     } else {
                         run_act(enter_target(hw), zeroed(), 0);
                         return 0;
+                    }
+                } else if c == 22 {
+                    // Ctrl+V: the search field is owner-drawn, so no EDIT control ever receives WM_PASTE
+                    let mut clip = None;
+                    for _ in 0..3 {
+                        clip = unsafe { crate::hist::get_text_capped(hw, 256) };
+                        if clip.is_some() { break }
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    if let Some(clip) = clip {
+                        if ime::query_paste(&clip) {
+                            CHOSEN.set(false);
+                            query_changed(hw);
+                        }
                     }
                 } else {
                     if ime::query_char(c) {
@@ -2463,6 +2491,15 @@ mod group_tests {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn flyout_timer_ids_are_distinct() {
+        let mut ids = [1, 2, 3, 6, super::ICON_TIMER, super::RECLAIM_TIMER, super::CARET_TIMER_ID];
+        ids.sort_unstable();
+        for w in ids.windows(2) {
+            assert_ne!(w[0], w[1], "duplicate flyout timer id {}", w[0]);
+        }
+    }
+
+    #[test]
     fn search_exe_suffix_handles_unicode_paths() {
         for path in ["", "exe", "微", "微信", "游戏库", "文件.gz", "工具.exe备份", "🙂中文"] {
             assert!(!super::has_exe_suffix(path));
@@ -2471,7 +2508,7 @@ mod tests {
         assert!(super::has_exe_suffix("tool.exe"));
     }
 
-    use super::{flip_layout, score, init, is_open, toggle, close_now, Kind, FLY, FH, GetModuleHandleW, GetUpdateRect, SetProcessDPIAware, null, null_mut, DestroyWindow, IsWindow};
+    use super::{flip_layout, score, init, is_open, toggle, close_now, Kind, FLY, FH, GetModuleHandleW, GetUpdateRect, null, null_mut, DestroyWindow, IsWindow};
 
     #[test]
     fn outputs_mark_the_default_and_distinguish_identical_names() {
@@ -2617,8 +2654,18 @@ mod tests {
     /// window behind it (CreateWindowExW failed) does not turn the button into a close-only no-op.
     #[test]
     fn win_button_always_opens_start() {
+        use windows_sys::Win32::{System::{StationsAndDesktops::*, Threading::{GetCurrentProcessId, GetCurrentThreadId}}, UI::Input::Ime::ImmDisableIME};
         unsafe {
-            SetProcessDPIAware();
+            // A foreground change dismisses Start by design. Run the real open/close sequence
+            // on its own non-input desktop so a parallel window test (or the user) cannot dismiss it.
+            let tid = GetCurrentThreadId();
+            let original = GetThreadDesktop(tid);
+            let name = crate::wide(&format!("ElevenRustStart_{}_{tid}", GetCurrentProcessId()));
+            let desk = CreateDesktopW(name.as_ptr(), null(), null(), 0, DESKTOP_CREATEWINDOW | DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS, null());
+            assert!(!desk.is_null());
+            assert_ne!(SetThreadDesktop(desk), 0);
+            ImmDisableIME(tid);
+            let _pm = crate::snapview::Pmv2::enter();
             init(GetModuleHandleW(null()));
             toggle(Kind::Start);
             assert!(is_open(Kind::Start), "the first press opens Start");
@@ -2637,6 +2684,8 @@ mod tests {
             toggle(Kind::Start);
             assert!(is_open(Kind::Start) && IsWindow(FH.get()) != 0, "the press opens a real panel");
             close_now();
+            SetThreadDesktop(original);
+            CloseDesktop(desk);
         }
     }
 
@@ -2655,11 +2704,11 @@ mod tests {
 /// A row of the night light tile's menu, named as on WinRust Settings' Display page.
 fn night_step_label(k: u32) -> String {
     match k {
-        5500 => tf!("Слабый · {} K", "Low · {} K", ja: "弱 · {} K", pt: "Fraco · {} K", zh: "弱 · {} K", es: "Baja · {} K", de: "Schwach · {} K", fr: "Faible · {} K", tr: "Düşük · {} K", tw: "低 · {} K", k),
-        4800 => tf!("Средний · {} K", "Medium · {} K", ja: "中 · {} K", pt: "Médio · {} K", zh: "中 · {} K", es: "Media · {} K", de: "Mittel · {} K", fr: "Moyen · {} K", tr: "Orta · {} K", tw: "中 · {} K", k),
-        4200 => tf!("Сильный · {} K", "Strong · {} K", ja: "強 · {} K", pt: "Forte · {} K", zh: "强 · {} K", es: "Fuerte · {} K", de: "Stark · {} K", fr: "Fort · {} K", tr: "Güçlü · {} K", tw: "強 · {} K", k),
-        3600 => tf!("Очень сильный · {} K", "Very strong · {} K", ja: "とても強 · {} K", pt: "Muito forte · {} K", zh: "很强 · {} K", es: "Muy fuerte · {} K", de: "Sehr stark · {} K", fr: "Très fort · {} K", tr: "Çok güçlü · {} K", tw: "很強 · {} K", k),
-        _ => tf!("Максимальный · {} K", "Maximum · {} K", ja: "最大 · {} K", pt: "Máximo · {} K", zh: "最高 · {} K", es: "Máxima · {} K", de: "Maximal · {} K", fr: "Maximal · {} K", tr: "En yüksek · {} K", tw: "最高 · {} K", k),
+        5500 => tf!("Слабый · {} K", "Low · {} K", ja: "弱 · {} K", pt: "Fraco · {} K", zh: "弱 · {} K", es: "Baja · {} K", de: "Schwach · {} K", fr: "Faible · {} K", tr: "Düşük · {} K", tw: "低 · {} K", ar: "منخفض · {} K", uk: "Слабкий · {} K", pl: "Słabe · {} K", k),
+        4800 => tf!("Средний · {} K", "Medium · {} K", ja: "中 · {} K", pt: "Médio · {} K", zh: "中 · {} K", es: "Media · {} K", de: "Mittel · {} K", fr: "Moyen · {} K", tr: "Orta · {} K", tw: "中 · {} K", ar: "متوسط · {} K", uk: "Середній · {} K", pl: "Średnie · {} K", k),
+        4200 => tf!("Сильный · {} K", "Strong · {} K", ja: "強 · {} K", pt: "Forte · {} K", zh: "强 · {} K", es: "Fuerte · {} K", de: "Stark · {} K", fr: "Fort · {} K", tr: "Güçlü · {} K", tw: "強 · {} K", ar: "قوي · {} K", uk: "Сильний · {} K", pl: "Mocne · {} K", k),
+        3600 => tf!("Очень сильный · {} K", "Very strong · {} K", ja: "とても強 · {} K", pt: "Muito forte · {} K", zh: "很强 · {} K", es: "Muy fuerte · {} K", de: "Sehr stark · {} K", fr: "Très fort · {} K", tr: "Çok güçlü · {} K", tw: "很強 · {} K", ar: "قوي جدًا · {} K", uk: "Дуже сильний · {} K", pl: "Bardzo mocne · {} K", k),
+        _ => tf!("Максимальный · {} K", "Maximum · {} K", ja: "最大 · {} K", pt: "Máximo · {} K", zh: "最高 · {} K", es: "Máxima · {} K", de: "Maximal · {} K", fr: "Maximal · {} K", tr: "En yüksek · {} K", tw: "最高 · {} K", ar: "الحد الأقصى · {} K", uk: "Максимальний · {} K", pl: "Maksymalne · {} K", k),
     }
 }
 
@@ -2799,3 +2848,22 @@ mod flyout_pos_tests {
     }
 }
 
+#[cfg(test)]
+mod disconnect_tests {
+    use super::*;
+
+    fn net(ssid: &str, connected: bool, g: u128) -> Net {
+        Net { ssid: ssid.into(), raw: ssid.as_bytes().to_vec(), q: 3, secure: true, profile: Some(ssid.into()), connected, auth: 8, g: windows_sys::core::GUID::from_u128(g) }
+    }
+
+    #[test]
+    fn disconnect_targets_only_the_clicked_network() {
+        let a = 0x1111_1111_1111_1111_1111_1111_1111_1111u128;
+        let b = 0x2222_2222_2222_2222_2222_2222_2222_2222u128;
+        let nets = [net("hotspot", true, a), net("work", true, b)];
+        // GUID has no PartialEq/Debug here: compare its first field
+        assert_eq!(disconnect_target(&nets, 0).map(|g| g.data1), Some(0x1111_1111));
+        assert_eq!(disconnect_target(&nets, 1).map(|g| g.data1), Some(0x2222_2222));
+        assert_eq!(disconnect_target(&nets, 2).map(|g| g.data1), None);
+    }
+}

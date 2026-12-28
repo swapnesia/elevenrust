@@ -1,6 +1,38 @@
 //! Only the file-system subset of Explorer's commands belongs to the replacement.
 use std::path::Path;
 
+/// Windows' sort key of a name: comparing two keys gives Explorer's own name order, where numbers count by value, so "2"
+/// comes before "10" and "1-9" before "1-10". Not `StrCmpLogicalW`: it answers in a circle for digits like `²`
+/// ("11" < "²" < "9" < "11"), and a sort that notices panics, which ends the process.
+pub fn name_key(s: &str) -> Vec<u8> {
+    use std::ptr;
+    use windows_sys::Win32::Globalization::{LCMAP_SORTKEY, LCMapStringEx, NORM_IGNORECASE, SORT_DIGITSASNUMBERS};
+    let mut scratch = [0u16; 256];
+    let long;
+    let u = if s.len() <= scratch.len() {
+        // UTF-16 needs at most as many code units as the UTF-8 byte count.
+        let mut n = 0;
+        for unit in s.encode_utf16() {
+            scratch[n] = unit;
+            n += 1;
+        }
+        &scratch[..n]
+    } else {
+        long = s.encode_utf16().collect::<Vec<_>>();
+        long.as_slice()
+    };
+    // SAFETY: the source is `u.len()` characters long; for a sort key the size of `to` is in bytes, and nothing is written past it.
+    let map = |to: *mut u8, n: usize| unsafe {
+        LCMapStringEx(ptr::null(), LCMAP_SORTKEY | NORM_IGNORECASE | SORT_DIGITSASNUMBERS, u.as_ptr(), u.len() as i32, to.cast(), n as i32, ptr::null(), ptr::null(), 0).max(0) as usize
+    };
+    let mut b = [0u8; 256];
+    let n = map(b.as_mut_ptr(), b.len());
+    if n > 0 || u.is_empty() { return b[..n].to_vec(); }
+    let mut v = vec![0; map(ptr::null_mut(), 0)]; // a very long one: ask for its size first
+    if !v.is_empty() { map(v.as_mut_ptr(), v.len()); }
+    v
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Target {
     Default,

@@ -14,7 +14,9 @@ use windows_sys::Win32::{
     Storage::FileSystem::{GetLogicalDrives, SECURITY_IDENTIFICATION},
 };
 
+mod drives;
 pub mod interactive;
+pub use drives::drive_replies;
 
 const ERROR_PIPE_BUSY: i32 = 231;
 const PIPE_RETRY_ATTEMPTS: usize = 25;
@@ -371,7 +373,7 @@ pub fn ask_all_with_index_status(q: &str) -> (Vec<String>, bool) {
 }
 
 /// Interactive clients do not leave superseded or unresponsive named-pipe reads queued ahead of new queries.
-pub fn ask_all_while(q: &str, pins: &[String], alive: impl Fn() -> bool) -> (Vec<String>, bool) {
+pub fn ask_all_while(q: &str, pins: &[String], alive: impl Fn() -> bool + Sync) -> (Vec<String>, bool) {
     let (mut paths, answered) = collect_paths(q, |d, q| interactive::ask(d, q, &alive), &alive);
     if alive() {
         pin_first(&mut paths, q, pins, |p| alive() && Path::new(p).exists());
@@ -379,25 +381,67 @@ pub fn ask_all_while(q: &str, pins: &[String], alive: impl Fn() -> bool) -> (Vec
     (paths, answered)
 }
 
-fn collect_paths(q: &str, ask: impl Fn(char, &str) -> Option<io::Result<String>>, alive: impl Fn() -> bool) -> (Vec<String>, bool) {
-    let rules = excludes();
-    let mut answered = false;
-    let mut out: Vec<String> = drive_letters()
-        .into_iter().take_while(|_| alive())
-        .filter_map(|d| {
-            let reply = ask_excluding_with(d, q, &rules, &ask)?.ok()?;
-            answered = true;
-            Some(reply)
-        })
-        .flat_map(|s| s.lines().filter(|l| !l.is_empty() && !l.starts_with("... ")).map(String::from).collect::<Vec<_>>())
-        .collect();
-    if alive() { sort_paths(&mut out, q); }
-    (out, answered)
+fn collect_paths(q: &str, ask: impl Fn(char, &str) -> Option<io::Result<String>> + Sync, alive: impl Fn() -> bool + Sync) -> (Vec<String>, bool) {
+    if !alive() { return (Vec::new(), false); }
+    collect_from_drives(&drive_letters(), q, &excludes(), ask, alive)
+}
+
+fn collect_from_drives(drives: &[char], q: &str, rules: &[Exclude], ask: impl Fn(char, &str) -> Option<io::Result<String>> + Sync, alive: impl Fn() -> bool + Sync) -> (Vec<String>, bool) {
+    let replies = drive_replies(drives, |d| {
+        ask_excluding_with(d, q, rules, |d, request| {
+            if alive() { ask(d, request) } else { None }
+        })?.ok()
+    });
+    let answered = !replies.is_empty();
+    let mut paths: Vec<_> = replies.iter().flat_map(|s| s.lines())
+        .filter(|l| !l.is_empty() && !l.starts_with("... ")).map(String::from).collect();
+    if alive() { sort_paths(&mut paths, q); }
+    (paths, answered)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merged_drives_keep_ordered_results_and_empty_index_status() {
+        let rules = [Exclude { drive: Some('E'), parts: Vec::new() }];
+        let result = collect_from_drives(&['C','D','E','F'], "edge", &rules, |drive, _| match drive {
+            'C' => Some(Ok("C:\\docs\\edge.pdf\n... 5 more\n".into())),
+            'D' => Some(Ok("D:\\Apps\\edge.exe\n".into())),
+            'E' => panic!("excluded drive was contacted"),
+            _ => None,
+        }, || true);
+        assert_eq!(result, (vec![r"D:\Apps\edge.exe".into(), r"C:\docs\edge.pdf".into()], true));
+        assert_eq!(collect_from_drives(&['C','D'], "x", &[], |d, _| (d == 'D').then(|| Ok(String::new())), || true), (vec![], true));
+        assert_eq!(collect_from_drives(&['C','D'], "x", &[], |_, _| Some(Err(io::ErrorKind::TimedOut.into())), || true), (vec![], false));
+    }
+
+    #[test]
+    fn old_drive_service_retries_plain_query_and_filters_the_reply() {
+        let rules = parse_excludes("build");
+        let result = collect_from_drives(&['C','D'], "a", &rules, |d, q| {
+            if d == 'D' { return None; }
+            if q == "a\n\\build" { return Some(Ok(String::new())); }
+            assert_eq!(q, "a");
+            Some(Ok("C:\\build\\a.txt\nC:\\docs\\a.txt\n".into()))
+        }, || true);
+        assert_eq!(result, (vec![r"C:\docs\a.txt".into()], true));
+    }
+
+    #[test]
+    fn superseded_query_skips_the_legacy_retry_and_remaining_drives() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+        let live = AtomicBool::new(true);
+        let rules = [Exclude { drive: None, parts: vec!["build".into()] }];
+        let result = collect_from_drives(&['C'], "app", &rules, |_, q| {
+            assert_ne!(q, "app", "must not send an old query again");
+            live.store(false, SeqCst);
+            Some(Ok(String::new()))
+        }, || live.load(SeqCst));
+        assert_eq!(result, (vec![], false));
+        assert_eq!(collect_from_drives(&['C','D','E','F'], "app", &[], |_, _| panic!("stale query"), || false), (vec![], false));
+    }
 
     #[test]
     fn start_menu_app_on_c_beats_a_drive_results() {

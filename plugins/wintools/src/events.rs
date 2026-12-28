@@ -170,7 +170,7 @@ fn export(h: HWND, query: &str) -> bool {
 
 fn clear_log(h: HWND) {
     let log = channel();
-    let ask = tf!("Очистить журнал «{log}»? Сначала сохраните его копию: без неё журнал не очищается.", "Clear the '{log}' log? Save a copy first: without one it is not cleared.", tw: "要清除「{log}」記錄嗎？請先儲存複本：若未儲存複本，將不會清除記錄。");
+    let ask = tf!("Очистить журнал «{log}»? Сначала сохраните его копию: без неё журнал не очищается.", "Clear the '{log}' log? Save a copy first: without one it is not cleared.", tw: "要清除「{log}」記錄嗎？請先儲存複本：若未儲存複本，將不會清除記錄。", ar: "مسح سجل '{log}'؟ احفظ نسخة أولًا: دونها لن يُمسح.", uk: "Очистити журнал «{log}»? Спочатку збережіть його копію: без неї журнал не очищується.", pl: "Wyczyścić dziennik „{log}”? Najpierw zapisz kopię: bez niej nie zostanie wyczyszczony.");
     // the copy holds everything, whatever the level filter says
     if !confirm(h, &ask) || !export(h, "*") {
         return;
@@ -314,7 +314,7 @@ fn create_controls(h: HWND, names: Vec<String>) {
     let xml = ctl(h, "BUTTON", "XML", WS_TABSTOP, 0, 9);
     CTL.set([combo as isize, list as isize, detail as isize, level as isize, search as isize, copy as isize, xml as isize]);
     RAW.set(false);
-    menu(h, &[(t!("Действие", "Action", tw: "動作"), &[(2, t!("Обновить\tF5", "Refresh\tF5", tw: "重新整理\tF5")), (6, t!("Экспорт в .evtx…", "Export as .evtx…", tw: "匯出為 .evtx…")), (7, t!("Очистить журнал…", "Clear log…", tw: "清除記錄…")), (3, t!("Перезапустить от администратора", "Restart as administrator", tw: "以系統管理員身分重新啟動"))])]);
+    menu(h, &[(t!("Действие", "Action", tw: "動作", ar: "الإجراء", uk: "Дія", pl: "Akcja"), &[(2, t!("Обновить\tF5", "Refresh\tF5", tw: "重新整理\tF5", ar: "تحديث\tF5", uk: "Оновити\tF5", pl: "Odśwież\tF5")), (6, t!("Экспорт в .evtx…", "Export as .evtx…", tw: "匯出為 .evtx…", ar: "التصدير بصيغة .evtx…", uk: "Експорт у .evtx…", pl: "Eksportuj jako .evtx…")), (7, t!("Очистить журнал…", "Clear log…", tw: "清除記錄…", ar: "مسح السجل…", uk: "Очистити журнал…", pl: "Wyczyść dziennik…")), (3, t!("Перезапустить от администратора", "Restart as administrator", tw: "以系統管理員身分重新啟動", ar: "إعادة التشغيل كمسؤول", uk: "Перезапустити від адміністратора", pl: "Uruchom ponownie jako administrator"))])]);
     surface::attach(h);
 }
 

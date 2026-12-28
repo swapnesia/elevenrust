@@ -28,8 +28,8 @@ fn accent_label() -> &'static str {
 
 fn label(id:usize) -> &'static str {
     match id {
-        0 => t!("Светлый","Light",ja:"ライト",pt:"Claro",zh:"浅色",es:"Claro",de:"Hell",fr:"Clair",tr:"Açık",tw:"淺色",ko:"밝게",cs:"Světlý"),
-        1 => t!("Тёмный","Dark",ja:"ダーク",pt:"Escuro",zh:"深色",es:"Oscuro",de:"Dunkel",fr:"Sombre",tr:"Koyu",tw:"深色",ko:"어둡게",cs:"Tmavý"),
+        0 => t!("Светлый","Light",ja:"ライト",pt:"Claro",zh:"浅色",es:"Claro",de:"Hell",fr:"Clair",tr:"Açık",tw:"淺色",ko:"밝게",cs:"Světlý", ar: "فاتح", uk: "Світлий", pl: "Jasny"),
+        1 => t!("Тёмный","Dark",ja:"ダーク",pt:"Escuro",zh:"深色",es:"Oscuro",de:"Dunkel",fr:"Sombre",tr:"Koyu",tw:"深色",ko:"어둡게",cs:"Tmavý", ar: "داكن", uk: "Темний", pl: "Ciemny"),
         2 => t!("Синий","Blue",ja:"ブルー",pt:"Azul",zh:"蓝色",es:"Azul",de:"Blau",fr:"Bleu",tr:"Mavi",tw:"藍色",ko:"파랑",cs:"Modrá"),
         3 => t!("Индиго","Indigo",ja:"インディゴ",pt:"Índigo",zh:"靛蓝",es:"Índigo",de:"Indigo",fr:"Indigo",tr:"Çivit",tw:"靛藍",ko:"남색",cs:"Indigová"),
         4 => t!("Фиолетовый","Violet",ja:"バイオレット",pt:"Violeta",zh:"紫色",es:"Violeta",de:"Violett",fr:"Violet",tr:"Mor",tw:"紫色",ko:"보라",cs:"Fialová"),

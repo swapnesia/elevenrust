@@ -74,6 +74,25 @@ pub fn svc_mode(start: Option<u32>, delayed: Option<u32>) -> Option<&'static str
     }
 }
 
+pub fn service_restore_result(name: &str, code: Option<i32>) -> Result<(), String> {
+    const ERROR_SERVICE_DOES_NOT_EXIST: i32 = 1060;
+    match code {
+        Some(0 | ERROR_SERVICE_DOES_NOT_EXIST) => Ok(()),
+        Some(rc) => Err(format!("sc config {name}: {}", std::io::Error::from_raw_os_error(rc))),
+        None => Err(format!("sc config {name}: no exit code")),
+    }
+}
+
+#[test]
+fn service_rollback_only_accepts_success_or_a_missing_service() {
+    for code in [Some(0), Some(1060)] {
+        assert!(service_restore_result("WSearch", code).is_ok());
+    }
+    for code in [Some(5), Some(1722), Some(1072), None] {
+        assert!(service_restore_result("WSearch", code).unwrap_err().contains("WSearch"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

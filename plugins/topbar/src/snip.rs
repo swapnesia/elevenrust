@@ -10,7 +10,7 @@ pub(crate) fn external_capture_running() -> bool {
 }
 
 fn is_external_capture_exe(name: &str) -> bool {
-    ["ShareX.exe", "Greenshot.exe", "Snipaste.exe", "PicPick.exe"].iter().any(|exe| name.eq_ignore_ascii_case(exe))
+    ["ShareX.exe", "Greenshot.exe", "Snipaste.exe", "PicPick.exe", "Snipit.exe"].iter().any(|exe| name.eq_ignore_ascii_case(exe))
 }
 
 fn session_of(pid: u32) -> Option<u32> {
@@ -60,7 +60,8 @@ pub(crate) fn owned(no_snip: bool, external_capture: bool, explorer_up: bool, al
         return None;
     }
     let prtsc = shot == Action::BarScreenshot.default();
-    let window = |alt: bool| if alt { Snip::Window } else { Snip::Region };
+    // Screen, not Region: main.rs picks the region overlay when Opt::PrtScRegion is on (#1442).
+    let window = |alt: bool| if alt { Snip::Window } else { Snip::Screen };
     if prtsc && vk == VK_SNAPSHOT && !explorer_up {
         return Some(window(mods & MOD_ALT != 0)); // nobody else takes PrtSc here, whatever is held with it
     }
@@ -71,7 +72,7 @@ pub(crate) fn owned(no_snip: bool, external_capture: bool, explorer_up: bool, al
         return None;
     }
     if mods == shot.mods {
-        Some(if prtsc { Snip::Region } else { Snip::Screen })
+        Some(Snip::Screen)
     } else if mods == (shot.mods | MOD_ALT) {
         Some(Snip::Window)
     } else {
@@ -108,11 +109,11 @@ mod tests {
     fn prtsc_is_ours_only_without_explorer_unless_asked() {
         let shot = Action::BarScreenshot.default();
         let snip = Action::BarSnip.default();
-        assert_eq!(owned(false, false, false, false, shot, snip, 0, VK_SNAPSHOT, true), Some(Snip::Region));
-        assert_eq!(owned(false, false, false, false, shot, snip, 0, VK_SNAPSHOT, false), Some(Snip::Region)); // the release too
-        assert_eq!(owned(false, false, false, false, shot, snip, MOD_WIN, VK_SNAPSHOT, true), Some(Snip::Region));
+        assert_eq!(owned(false, false, false, false, shot, snip, 0, VK_SNAPSHOT, true), Some(Snip::Screen));
+        assert_eq!(owned(false, false, false, false, shot, snip, 0, VK_SNAPSHOT, false), Some(Snip::Screen)); // the release too
+        assert_eq!(owned(false, false, false, false, shot, snip, MOD_WIN, VK_SNAPSHOT, true), Some(Snip::Screen));
         assert_eq!(owned(false, false, true, false, shot, snip, 0, VK_SNAPSHOT, true), None);
-        assert_eq!(owned(false, false, true, true, shot, snip, 0, VK_SNAPSHOT, true), Some(Snip::Region));
+        assert_eq!(owned(false, false, true, true, shot, snip, 0, VK_SNAPSHOT, true), Some(Snip::Screen));
         assert_eq!(owned(false, false, true, true, shot, snip, MOD_WIN, VK_SNAPSHOT, true), None); // Windows' own Win+PrtSc
     }
 
@@ -180,6 +181,15 @@ mod tests {
         let name = this_exe.file_name().unwrap().to_string_lossy();
         assert!(matching_process_in_session(this_session, |exe| exe.eq_ignore_ascii_case(&name)));
         assert!(!matching_process_in_session(this_session, |exe| exe == "definitely-not-a-winrust-test-process.exe"));
+    }
+
+    #[test]
+    fn snipit_is_a_recognized_capture_tool() {
+        // #1925: Snipit sets itself up to own Print Screen; until the bar recognises its exe the bar's
+        // intercept takes the key first and Snipit never sees it. Matched exactly, like the others.
+        assert!(is_external_capture_exe("Snipit.exe"));
+        assert!(is_external_capture_exe("snipit.EXE"));
+        assert!(!is_external_capture_exe("Snipit-helper.exe"));
     }
 
     #[test]

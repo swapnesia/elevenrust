@@ -124,8 +124,8 @@ unsafe extern "system" fn dialog(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> i
                 return 1;
             }
             SetWindowTextW(h, wide(title()).as_ptr());
-            SetDlgItemTextW(h, IDOK, wide(t!("Применить", "Apply", ja: "適用", pt: "Aplicar", zh: "应用", tw: "套用")).as_ptr());
-            SetDlgItemTextW(h, IDCANCEL, wide(t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消", tw: "取消")).as_ptr());
+            SetDlgItemTextW(h, IDOK, wide(t!("Применить", "Apply", ja: "適用", pt: "Aplicar", zh: "应用", tw: "套用", ar: "تطبيق", uk: "Застосувати", pl: "Zastosuj")).as_ptr());
+            SetDlgItemTextW(h, IDCANCEL, wide(t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消", tw: "取消", uk: "Скасувати", pl: "Anuluj")).as_ptr());
             let level = i32::from(slider::transparency(opacity()));
             SendMessageW(track, TBM_SETRANGEMIN, 0, 0);
             SendMessageW(track, TBM_SETRANGEMAX, 0, 100);

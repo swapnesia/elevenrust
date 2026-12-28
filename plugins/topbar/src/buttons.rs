@@ -394,6 +394,16 @@ pub(super) fn button_key(index: i32) -> Option<DragButton> {
     BTNS.with_borrow(|b| b.get(index as usize).and_then(key_for_button))
 }
 
+impl ButtonDrag {
+    pub(super) fn track(&mut self, x: i32, y: i32, under: impl FnOnce() -> Option<DragButton>) -> Option<DragButton> {
+        self.cur_x = x;
+        if !self.moved && ((x - self.start_x).abs() >= sc(4) || (y - self.start_y).abs() >= sc(4)) {
+            self.moved = under().as_ref() != Some(&self.button);
+        }
+        self.moved.then(|| self.button.clone())
+    }
+}
+
 pub(super) fn key_for_button(button: &Btn) -> Option<DragButton> {
     match button.pin {
         Some(i) => PINS.with_borrow(|pins| pins.get(i).map(|p| DragButton::Pin(p.lnk.clone()))),
@@ -568,6 +578,7 @@ pub(super) fn layout(w: i32) -> Layout {
 pub(super) unsafe fn hit(hwnd: HWND, x: i32, y: i32) -> i32 {
     let mut r: RECT = zeroed();
     GetClientRect(hwnd, &mut r);
+    if !dropopen::inside(r.right, r.bottom, x, y) { return NONE; } // captured mouse events can be outside the bar
     // a side bar runs the same layout along its height
     let (axis, l) = if vert() { (y, layout(r.bottom)) } else { (x, layout(r.right)) };
     hit_axis(axis, l)
@@ -676,6 +687,16 @@ unsafe fn hit_axis(x: i32, l: Layout) -> i32 {
 
 #[cfg(test)]
 mod seen_tests {
+    #[test]
+    fn a_press_only_becomes_a_drag_after_leaving_its_button() {
+        use super::{ButtonDrag, DragButton::Window, sc};
+        let mut d = ButtonDrag { button: Window(1), press: Default::default(), new_instance: false, start_x: 0, start_y: 0, moved: false, grab: 0, cur_x: 0 };
+        assert!(d.track(sc(6), 0, || Some(Window(1))).is_none()); // click with horizontal jitter (#1423)
+        assert!(d.track(0, sc(6), || Some(Window(1))).is_none());
+        assert!(d.track(sc(8), 0, || Some(Window(2))).is_some());
+        assert!(d.track(0, 0, || Some(Window(1))).is_some()); // reordering can bring the pressed button back under the pointer
+    }
+
     #[test]
     fn focusing_a_window_does_not_reorder_previews() {
         let mut seen = Vec::new();

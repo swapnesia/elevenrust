@@ -123,7 +123,7 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
         ids.extend(entries.iter().map(|n| n.id));
     });
     SelectObject(dc, head);
-    text(dc, t!("Уведомления", "Notifications", ja: "通知", pt: "Notificações", zh: "通知", es: "Notificaciones", de: "Benachrichtigungen", fr: "Notifications", tr: "Bildirimler", tw: "通知", ko: "알림"),
+    text(dc, t!("Уведомления", "Notifications", ja: "通知", pt: "Notificações", zh: "通知", es: "Notificaciones", de: "Benachrichtigungen", fr: "Notifications", tr: "Bildirimler", tw: "通知", ko: "알림", ar: "الإشعارات", uk: "Сповіщення", pl: "Powiadomienia"),
         r(16, 11, w - 112, 37), p.text, DT_LEFT | DT_END_ELLIPSIS);
     SelectObject(dc, small);
     if let Some(count) = total.filter(|&c| c > 0) {
@@ -201,7 +201,7 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
         fill(dc, badge, mix(base, p.accent, 0.14), sc(6));
         crate::notif::bell(dc, badge, sc(16), p.accent);
         SelectObject(dc, semi);
-        let app = if n.app.is_empty() { t!("Приложение", "App", ja: "アプリ", pt: "Aplicativo", zh: "应用", tw: "應用程式") } else { &n.app };
+        let app = if n.app.is_empty() { t!("Приложение", "App", ja: "アプリ", pt: "Aplicativo", zh: "应用", tw: "應用程式", ar: "تطبيق", uk: "Програма", pl: "Aplikacja") } else { &n.app };
         text(dc, app, r(57, top + 4, w - 50, top + if l.row >= 48 { 25 } else { (l.row - 5).max(5) }), p.text, DT_LEFT | DT_END_ELLIPSIS);
         SelectObject(dc, small);
         if l.row >= 48 { text(dc, &n.text, r(57, top + 25, w - 50, top + l.row - 10), p.dim, DT_LEFT | DT_END_ELLIPSIS); }
@@ -221,7 +221,7 @@ pub(super) unsafe fn paint(dc: HDC, w: i32, [head, semi, small, _glyph, gs]: [HF
             else { t!("Сообщения ElevenRust", "ElevenRust messages") };
         text(dc, label, c, p.accent, DT_CENTER | DT_END_ELLIPSIS);
     }
-    text(dc, t!("Параметры уведомлений", "Notification settings", ja: "通知設定", pt: "Opções de notificação", zh: "通知设置", tw: "通知設定"),
+    text(dc, t!("Параметры уведомлений", "Notification settings", ja: "通知設定", pt: "Opções de notificação", zh: "通知设置", tw: "通知設定", ar: "إعدادات الإشعارات", uk: "Параметри сповіщень", pl: "Ustawienia powiadomień"),
         footer, p.accent, DT_CENTER | DT_END_ELLIPSIS);
     let label = if PREVIEW_BLOCKED.get() { t!("Предпросмотр недоступен", "Preview unavailable") }
         else if native_shell { t!("Баннеры приложений: Windows", "App banners: Windows") }

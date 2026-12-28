@@ -541,9 +541,9 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
     ui.shape([0.0, HEAD_H + 3.0, SIDE_W, WIN_H + 1.0], 0.0, argb(theme::input(), 255));
     let steps_names = [
         t!("Параметры", "Options", ja: "オプション", pt: "Opções", zh: "选项", es: "Opciones", de: "Optionen", tr: "Seçenekler", tw: "選項", ko: "옵션"),
-        t!("Компоненты", "Components", ja: "コンポーネント", pt: "Componentes", zh: "组件", es: "Componentes", de: "Komponenten", fr: "Composants", tr: "Bileşenler", tw: "元件", ko: "구성 요소"),
+        t!("Компоненты", "Components", ja: "コンポーネント", pt: "Componentes", zh: "组件", es: "Componentes", de: "Komponenten", fr: "Composants", tr: "Bileşenler", tw: "元件", ko: "구성 요소", ar: "المكونات", uk: "Компоненти", pl: "Składniki"),
         t!("Установка", "Installing", ja: "インストール", pt: "Instalação", zh: "安装", es: "Instalando", de: "Installation", fr: "Installation en cours", tr: "Yükleniyor", tw: "正在安裝", ko: "설치 중"),
-        t!("Готово", "Finish", ja: "完了", pt: "Concluir", zh: "完成", es: "Finalizar", de: "Fertig", fr: "Terminé", tr: "Bitti", tw: "完成", ko: "완료"),
+        t!("Готово", "Finish", ja: "完了", pt: "Concluir", zh: "完成", es: "Finalizar", de: "Fertig", fr: "Terminé", tr: "Bitti", tw: "完成", ko: "완료", ar: "إنهاء", pl: "Zakończ"),
     ];
     for (k, label) in steps_names.iter().enumerate() {
         let y = 100.0 + k as f32 * 46.0;
@@ -596,7 +596,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             // the system check
             let admin = winrust_common::proc::elevated();
             let checks = [
-                (admin, if admin { t!("Права администратора есть", "Running as administrator", ja: "管理者として実行中", pt: "Executando como administrador", zh: "正以管理员身份运行", es: "Ejecutándose como administrador", de: "Als Administrator ausgeführt", fr: "Exécution en tant qu’administrateur", tr: "Yönetici olarak çalışıyor", tw: "正以系統管理員身分執行", ko: "관리자 권한으로 실행 중") } else { t!("Нет прав администратора: запустите от имени администратора", "Not an administrator: run the installer as administrator", ja: "管理者ではありません: 管理者として実行してください", pt: "Sem direitos de administrador: execute como administrador", zh: "没有管理员权限：请以管理员身份运行", es: "Sin permisos de administrador: ejecuta el instalador como administrador", de: "Kein Administrator: Starten Sie das Setup als Administrator", fr: "Vous n’êtes pas administrateur : relancez l’installeur en tant qu’administrateur", tr: "Yönetici izni yok: kurucuyu yönetici olarak aç", tw: "沒有系統管理員權限：請以系統管理員身分執行安裝程式", ko: "관리자 권한이 없습니다. 설치 프로그램을 관리자 권한으로 실행하세요.") }),
+                (admin, if admin { t!("Права администратора есть", "Running as administrator", ja: "管理者として実行中", pt: "Executando como administrador", zh: "正以管理员身份运行", es: "Ejecutándose como administrador", de: "Als Administrator ausgeführt", fr: "Exécution en tant qu’administrateur", tr: "Yönetici olarak çalışıyor", tw: "正以系統管理員身分執行", ko: "관리자 권한으로 실행 중") } else { t!("Нет прав администратора: запустите от имени администратора", "Not an administrator: run the installer as administrator", ja: "管理者ではありません: 管理者として実行してください", pt: "Sem direitos de administrador: execute como administrador", zh: "没有管理员权限：请以管理员身份运行", es: "Sin permisos de administrador: ejecuta el instalador como administrador", de: "Kein Administrator: Starten Sie das Setup als Administrator", fr: "Vous n’êtes pas administrateur : relancez l’installeur en tant qu’administrateur", tr: "Yönetici izni yok: kurucuyu yönetici olarak aç", tw: "沒有系統管理員權限：請以系統管理員身分執行安裝程式", ko: "관리자 권한이 없습니다. 설치 프로그램을 관리자 권한으로 실행하세요.", ar: "لست مسؤولًا: شغّل المثبّت كمسؤول", uk: "Немає прав адміністратора: запустіть від імені адміністратора", pl: "Brak uprawnień administratora: uruchom instalator jako administrator") }),
                 (true, t!("Замена оболочки выключена по умолчанию.", "Shell replacement is off by default.")),
             ];
             for (k, (ok, text)) in checks.iter().enumerate() {
@@ -627,7 +627,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 ),
             ];
             let panel = setup_preview_box();
-            ui.text(t!("Компоненты", "Components"), [X0, panel[1] - 31.0, MODE_RIGHT, panel[1] - 3.0],
+            ui.text(t!("Компоненты", "Components", ar: "المكونات", uk: "Компоненти", pl: "Składniki"), [X0, panel[1] - 31.0, MODE_RIGHT, panel[1] - 3.0],
                 14.0, 600, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             ui.round(panel, 6.0, theme::card(), theme::pal().line);
             ui.text(t!("Что изменится", "What changes"), [panel[0] + 14.0, panel[1] + 9.0, panel[2] - 14.0, panel[1] + 38.0],
@@ -662,17 +662,17 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             }
             note(&ui, "");
             if n_inst == 0 {
-                ui.text(t!("Попробовать 15 минут без установки", "Try for 15 minutes without installing", ja: "インストールせずに 15 分間試す", pt: "Testar por 15 minutos sem instalar", zh: "免安装试用 15 分钟", es: "Probar 15 minutos sin instalar", de: "15 Minuten ohne Installation testen", fr: "Essayer pendant 15 minutes sans installer", tr: "Yüklemeden 15 dakika dene", tw: "免安裝試用 15 分鐘", ko: "설치 없이 15분 동안 사용해 보기"), try_box(), 13.0, 600, if hot(ID_TRY) { theme::pal().text } else { theme::pal().accent }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                ui.text(t!("Попробовать 15 минут без установки", "Try for 15 minutes without installing", ja: "インストールせずに 15 分間試す", pt: "Testar por 15 minutos sem instalar", zh: "免安装试用 15 分钟", es: "Probar 15 minutos sin instalar", de: "15 Minuten ohne Installation testen", fr: "Essayer pendant 15 minutes sans installer", tr: "Yüklemeden 15 dakika dene", tw: "免安裝試用 15 分鐘", ko: "설치 없이 15분 동안 사용해 보기", ar: "التجربة لمدة 15 دقيقة دون تثبيت", uk: "Спробувати 15 хвилин без встановлення", pl: "Wypróbuj przez 15 minut bez instalacji"), try_box(), 13.0, 600, if hot(ID_TRY) { theme::pal().text } else { theme::pal().accent }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
             }
             if n_inst > 0 {
                 let rb = rollback_box(w);
                 ui.text(t!("Удалить ElevenRust", "Remove ElevenRust", ja: "ElevenRust を削除", pt: "Remover a ElevenRust", zh: "移除 ElevenRust", es: "Quitar ElevenRust", de: "ElevenRust entfernen", fr: "Désinstaller ElevenRust", tr: "ElevenRust'u kaldır", tw: "移除 ElevenRust", ko: "ElevenRust 제거"), rb, 13.0, 400, if hot(ID_ROLLBACK) { lerp(theme::pal().readable(BAD), theme::pal().text, 0.3) } else { theme::pal().readable(BAD) }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
                 if winrust_common::shortcuts::tool_exe().is_some() {
-                    ui.text(t!("Горячие клавиши…", "Shortcuts…", ja: "ショートカット…", pt: "Atalhos…", zh: "快捷键设置…", tw: "快速鍵…"), shortcuts_box(), 13.0, 600, if hot(ID_SHORTCUTS) { theme::pal().text } else { theme::pal().accent }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+                    ui.text(t!("Горячие клавиши…", "Shortcuts…", ja: "ショートカット…", pt: "Atalhos…", zh: "快捷键设置…", tw: "快速鍵…", ar: "الاختصارات…", uk: "Гарячі клавіші…", pl: "Skróty…"), shortcuts_box(), 13.0, 600, if hot(ID_SHORTCUTS) { theme::pal().text } else { theme::pal().accent }, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
                 }
             }
             if updatable().next().is_some() {
-                button(&ui, back_box(), t!("Обновить…", "Update…", ja: "更新…", pt: "Atualizar…", zh: "更新…", tw: "更新…"), 1, hot(ID_UPD_PAGE));
+                button(&ui, back_box(), t!("Обновить…", "Update…", ja: "更新…", pt: "Atualizar…", zh: "更新…", tw: "更新…", ar: "تحديث…", uk: "Оновити…", pl: "Zaktualizuj…"), 1, hot(ID_UPD_PAGE));
             }
             let label = if mode == ID_CUSTOM { t!("Далее", "Next") }
                 else { t!("Проверить план", "Review plan") };
@@ -682,7 +682,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         1 => {
             let upd = UPD_ONLY.get();
             if upd {
-                title(&ui, t!("Обновление", "Update", ja: "更新", pt: "Atualização", zh: "更新", tw: "更新"), t!("Отмеченное обновится из этой версии установщика. Настройки сохраняются.", "The ticked components are updated from this installer. Settings are kept.", ja: "チェックしたものをこのインストーラーから更新します。設定は保持されます。", pt: "Os marcados são atualizados a partir deste instalador. As configurações são mantidas.", zh: "勾选的组件将用此安装程序更新，设置会保留。", tw: "已勾選的元件將由此安裝程式進行更新，設定將會保留。"));
+                title(&ui, t!("Обновление", "Update", ja: "更新", pt: "Atualização", zh: "更新", tw: "更新", ar: "التحديث", uk: "Оновлення", pl: "Aktualizacja"), t!("Отмеченное обновится из этой версии установщика. Настройки сохраняются.", "The ticked components are updated from this installer. Settings are kept.", ja: "チェックしたものをこのインストーラーから更新します。設定は保持されます。", pt: "Os marcados são atualizados a partir deste instalador. As configurações são mantidas.", zh: "勾选的组件将用此安装程序更新，设置会保留。", tw: "已勾選的元件將由此安裝程式進行更新，設定將會保留。", ar: "تُحدّث المكونات المحددة من هذا المثبّت. وتبقى الإعدادات كما هي.", uk: "Позначені компоненти оновляться з цієї версії інсталятора. Параметри зберігаються.", pl: "Zaznaczone składniki zostaną zaktualizowane z tego instalatora. Ustawienia zostaną zachowane."));
             } else {
                 title(&ui, t!("Выборочная установка", "Custom installation", ja: "カスタム インストール", pt: "Instalação personalizada", zh: "自定义安装", es: "Instalación personalizada", de: "Benutzerdefinierte Installation", fr: "Installation personnalisée", tr: "Özel kurulum", tw: "自訂安裝", ko: "사용자 지정 설치"), t!("Отметьте, что должно стоять. Снятая галочка у установленного компонента удалит его.", "Tick what should be installed. Unticking an installed component removes it.", ja: "インストールするものにチェックを入れてください。インストール済みのもののチェックを外すと削除されます。", pt: "Marque o que deve ficar instalado. Desmarcar um componente instalado o remove.", zh: "勾选要安装的组件。取消勾选已安装的组件会将其移除。", es: "Marca lo que se debe instalar. Desmarcar un componente instalado lo quita.", de: "Haken Sie an, was installiert werden soll. Wenn Sie den Haken bei einer installierten Komponente entfernen, wird sie entfernt.", fr: "Cochez les composants à installer. Décocher un composant installé le supprimera.", tr: "Yüklemek istediklerini işaretle. Kurulu bir bileşenin işaretini kaldırırsan o bileşen silinir.", tw: "勾選要安裝的元件。取消勾選已安裝的元件將會移除它。", ko: "설치할 구성 요소를 선택하세요. 이미 설치된 항목의 선택을 해제하면 제거됩니다."));
             }
@@ -712,13 +712,13 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 }
                 let installed = INSTALLED[i].load(Relaxed);
                 let status = if upd {
-                    Some(if on { (t!("Будет обновлён", "Will be updated", ja: "更新されます", pt: "Será atualizado", zh: "将被更新", tw: "將會更新"), theme::pal().accent) } else { (t!("Не меняется", "Left as it is", ja: "変更なし", pt: "Fica como está", zh: "保持不变", tw: "保持不變"), theme::pal().dim) })
+                    Some(if on { (t!("Будет обновлён", "Will be updated", ja: "更新されます", pt: "Será atualizado", zh: "将被更新", tw: "將會更新", ar: "سيُحدّث", uk: "Буде оновлено", pl: "Zostanie zaktualizowane"), theme::pal().accent) } else { (t!("Не меняется", "Left as it is", ja: "変更なし", pt: "Fica como está", zh: "保持不变", tw: "保持不變", ar: "تُرك كما هو", uk: "Не змінюється", pl: "Bez zmian"), theme::pal().dim) })
                 } else if to_rm.contains(&i) {
-                    Some((t!("Будет удалён", "Will be removed", ja: "削除されます", pt: "Será removido", zh: "将被移除", es: "Se quitará", de: "Wird entfernt", fr: "Sera supprimé", tr: "Kaldırılacak", tw: "將會移除"), theme::pal().readable(BAD)))
+                    Some((t!("Будет удалён", "Will be removed", ja: "削除されます", pt: "Será removido", zh: "将被移除", es: "Se quitará", de: "Wird entfernt", fr: "Sera supprimé", tr: "Kaldırılacak", tw: "將會移除", ar: "سيُزال", uk: "Буде видалено", pl: "Zostanie usunięte"), theme::pal().readable(BAD)))
                 } else if to_add.contains(&i) {
-                    Some((t!("Будет установлен", "Will be installed", ja: "インストールされます", pt: "Será instalado", zh: "将被安装", es: "Se instalará", de: "Wird installiert", fr: "Sera installé", tr: "Yüklenecek", tw: "將會安裝"), theme::pal().accent))
+                    Some((t!("Будет установлен", "Will be installed", ja: "インストールされます", pt: "Será instalado", zh: "将被安装", es: "Se instalará", de: "Wird installiert", fr: "Sera installé", tr: "Yüklenecek", tw: "將會安裝", ar: "سيُثبّت", uk: "Буде встановлено", pl: "Zostanie zainstalowane"), theme::pal().accent))
                 } else if installed {
-                    Some((if p.group != CLEANUP { t!("Установлен", "Installed", ja: "インストール済み", pt: "Instalado", zh: "已安装", es: "Instalado", de: "Installiert", fr: "Installé", tr: "Yüklü", tw: "已安裝") } else { t!("Применён", "Applied", ja: "適用済み", pt: "Aplicado", zh: "已应用", es: "Aplicado", de: "Angewendet", fr: "Appliqué", tr: "Uygulandı", tw: "已套用") }, theme::pal().dim))
+                    Some((if p.group != CLEANUP { t!("Установлен", "Installed", ja: "インストール済み", pt: "Instalado", zh: "已安装", es: "Instalado", de: "Installiert", fr: "Installé", tr: "Yüklü", tw: "已安裝", ar: "المثبتة", uk: "Установлено") } else { t!("Применён", "Applied", ja: "適用済み", pt: "Aplicado", zh: "已应用", es: "Aplicado", de: "Angewendet", fr: "Appliqué", tr: "Uygulandı", tw: "已套用", ar: "تم التطبيق", uk: "Застосовано", pl: "Zastosowano") }, theme::pal().dim))
                 } else {
                     None
                 };
@@ -735,18 +735,18 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             // the hovered component's full description, else the status line
             match hover.filter(|&h| h >= ID_CHECK).map(|h| h - ID_CHECK) {
                 Some(i) => ui.text(PLUGINS[i].desc.get(), [X0, NOTE_Y, X1, FOOT_Y - 8.0], 12.0, 400, theme::pal().dim, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS),
-                None => note(&ui, t!("Наведите на компонент, чтобы прочитать, что он меняет.", "Point at a component to read what it changes.", ja: "コンポーネントにポインターを合わせると、何が変わるかが表示されます。", pt: "Aponte para um componente para ler o que ele altera.", zh: "将指针移到组件上，即可查看它会更改什么。", es: "Pasa el puntero por un componente para leer qué cambia.", de: "Zeigen Sie auf eine Komponente, um zu lesen, was sie ändert.", fr: "Survolez un composant pour voir les modifications qu’il apporte.", tr: "Neyi değiştirdiğini görmek için bileşenin üzerine gel.", tw: "將游標移至元件上方，即可檢視其變更內容。")),
+                None => note(&ui, t!("Наведите на компонент, чтобы прочитать, что он меняет.", "Point at a component to read what it changes.", ja: "コンポーネントにポインターを合わせると、何が変わるかが表示されます。", pt: "Aponte para um componente para ler o que ele altera.", zh: "将指针移到组件上，即可查看它会更改什么。", es: "Pasa el puntero por un componente para leer qué cambia.", de: "Zeigen Sie auf eine Komponente, um zu lesen, was sie ändert.", fr: "Survolez un composant pour voir les modifications qu’il apporte.", tr: "Neyi değiştirdiğini görmek için bileşenin üzerine gel.", tw: "將游標移至元件上方，即可檢視其變更內容。", ar: "أشِر إلى مكوّن لقراءة ما يغيّره.", uk: "Наведіть на компонент, щоб прочитати, що він змінює.", pl: "Wskaż składnik, aby przeczytać, co zmienia.")),
             }
-            button(&ui, back_box(), t!("Назад", "Back", ja: "戻る", pt: "Voltar", zh: "上一步", es: "Atrás", de: "Zurück", fr: "Retour", tr: "Geri", tw: "上一步", ko: "뒤로"), 1, hot(ID_BACK));
+            button(&ui, back_box(), t!("Назад", "Back", ja: "戻る", pt: "Voltar", zh: "上一步", es: "Atrás", de: "Zurück", fr: "Retour", tr: "Geri", tw: "上一步", ko: "뒤로", ar: "رجوع", uk: "Назад", pl: "Wstecz"), 1, hot(ID_BACK));
             let n_pick = picked().len();
             let (label, kind) = if upd {
-                if n_pick == 0 { (t!("Ничего не выбрано", "Nothing selected", ja: "未選択", pt: "Nada selecionado", zh: "未选择", tw: "未選取任何項目").to_string(), 3) } else { (tf!("Обновить ({n_pick})", "Update ({n_pick})", ja: "更新 ({n_pick})", pt: "Atualizar ({n_pick})", zh: "更新（{n_pick}）", tw: "更新（{n_pick}）"), 0) }
+                if n_pick == 0 { (t!("Ничего не выбрано", "Nothing selected", ja: "未選択", pt: "Nada selecionado", zh: "未选择", tw: "未選取任何項目", ar: "لم يُحدّد شيء", uk: "Нічого не вибрано", pl: "Nic nie wybrano").to_string(), 3) } else { (tf!("Обновить ({n_pick})", "Update ({n_pick})", ja: "更新 ({n_pick})", pt: "Atualizar ({n_pick})", zh: "更新（{n_pick}）", tw: "更新（{n_pick}）", ar: "تحديث ({n_pick})", uk: "Оновити ({n_pick})", pl: "Zaktualizuj ({n_pick})"), 0) }
             } else { match (to_rm.len(), to_add.len()) {
-                (0, 0) if n_inst == 0 => (t!("Ничего не выбрано", "Nothing selected", ja: "未選択", pt: "Nada selecionado", zh: "未选择", es: "No hay nada seleccionado", de: "Nichts ausgewählt", fr: "Aucun composant sélectionné", tr: "Hiçbir şey seçilmedi", tw: "未選取任何項目").to_string(), 3),
-                (0, 0) => (t!("Обновить…", "Update…", ja: "更新…", pt: "Atualizar…", zh: "更新…", tw: "更新…").to_string(), 0), // not a dead button on an installed set (#932)
-                (0, a) => (tf!("Установить ({a})", "Install ({a})", ja: "インストール ({a})", pt: "Instalar ({a})", zh: "安装（{a}）", es: "Instalar ({a})", de: "Installieren ({a})", fr: "Installer ({a})", tr: "Yükle ({a})", tw: "安裝（{a}）"), 0),
-                (r, 0) => (tf!("Удалить ({r})", "Remove ({r})", ja: "削除 ({r})", pt: "Remover ({r})", zh: "移除（{r}）", es: "Quitar ({r})", de: "Entfernen ({r})", fr: "Supprimer ({r})", tr: "Kaldır ({r})", tw: "移除（{r}）"), 2),
-                (r, a) => (tf!("Применить +{a} −{r}", "Apply +{a} −{r}", ja: "適用 +{a} −{r}", pt: "Aplicar +{a} −{r}", zh: "应用 +{a} −{r}", es: "Aplicar +{a} −{r}", de: "Anwenden +{a} −{r}", fr: "Appliquer +{a} −{r}", tr: "Uygula +{a} -{r}", tw: "套用 +{a} −{r}"), 0),
+                (0, 0) if n_inst == 0 => (t!("Ничего не выбрано", "Nothing selected", ja: "未選択", pt: "Nada selecionado", zh: "未选择", es: "No hay nada seleccionado", de: "Nichts ausgewählt", fr: "Aucun composant sélectionné", tr: "Hiçbir şey seçilmedi", tw: "未選取任何項目", ar: "لم يُحدّد شيء", uk: "Нічого не вибрано", pl: "Nic nie wybrano").to_string(), 3),
+                (0, 0) => (t!("Обновить…", "Update…", ja: "更新…", pt: "Atualizar…", zh: "更新…", tw: "更新…", ar: "تحديث…", uk: "Оновити…", pl: "Zaktualizuj…").to_string(), 0), // not a dead button on an installed set (#932)
+                (0, a) => (tf!("Установить ({a})", "Install ({a})", ja: "インストール ({a})", pt: "Instalar ({a})", zh: "安装（{a}）", es: "Instalar ({a})", de: "Installieren ({a})", fr: "Installer ({a})", tr: "Yükle ({a})", tw: "安裝（{a}）", ar: "تثبيت ({a})", uk: "Установити ({a})", pl: "Zainstaluj ({a})"), 0),
+                (r, 0) => (tf!("Удалить ({r})", "Remove ({r})", ja: "削除 ({r})", pt: "Remover ({r})", zh: "移除（{r}）", es: "Quitar ({r})", de: "Entfernen ({r})", fr: "Supprimer ({r})", tr: "Kaldır ({r})", tw: "移除（{r}）", ar: "إزالة ({r})", uk: "Видалити ({r})", pl: "Usuń ({r})"), 2),
+                (r, a) => (tf!("Применить +{a} −{r}", "Apply +{a} −{r}", ja: "適用 +{a} −{r}", pt: "Aplicar +{a} −{r}", zh: "应用 +{a} −{r}", es: "Aplicar +{a} −{r}", de: "Anwenden +{a} −{r}", fr: "Appliquer +{a} −{r}", tr: "Uygula +{a} -{r}", tw: "套用 +{a} −{r}", ar: "تطبيق +{a} −{r}", uk: "Застосувати +{a} −{r}", pl: "Zastosuj +{a} −{r}"), 0),
             }
             };
             button(&ui, primary_box(), &label, kind, hot(ID_MAIN) && kind != 3);
@@ -756,7 +756,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             title(
                 &ui,
                 if RESTORING_DESKTOP.get() { t!("Возврат рабочего стола Windows", "Restoring Windows desktop") } else if all { t!("Удаление ElevenRust", "Removing ElevenRust", ja: "ElevenRust を削除しています", pt: "Removendo a ElevenRust", zh: "正在移除 ElevenRust", es: "Quitando ElevenRust", de: "ElevenRust wird entfernt", fr: "Désinstallation de ElevenRust", tr: "ElevenRust kaldırılıyor", tw: "正在移除 ElevenRust") } else { t!("Установка ElevenRust", "Installing ElevenRust", ja: "ElevenRust をインストールしています", pt: "Instalando a ElevenRust", zh: "正在安装 ElevenRust", es: "Instalando ElevenRust", de: "ElevenRust wird installiert", fr: "Installation de ElevenRust", tr: "ElevenRust yükleniyor", tw: "正在安裝 ElevenRust") },
-                t!("Не закрывайте окно до конца. Экран может мигнуть, пока меняются части Windows.", "Keep the window open until it finishes. The screen may flicker while Windows parts are swapped.", ja: "完了するまでウィンドウを閉じないでください。Windows の部品を入れ替える間、画面がちらつくことがあります。", pt: "Mantenha a janela aberta até terminar. A tela pode piscar enquanto partes do Windows são trocadas.", zh: "完成之前请不要关闭窗口。替换 Windows 部件时屏幕可能会闪烁。", es: "Deja la ventana abierta hasta que termine. La pantalla puede parpadear mientras se cambian partes de Windows.", de: "Lassen Sie das Fenster geöffnet, bis der Vorgang abgeschlossen ist. Der Bildschirm kann flackern, während Windows-Teile ausgetauscht werden.", fr: "Gardez cette fenêtre ouverte jusqu’à la fin. L’écran peut clignoter pendant le remplacement des composants Windows.", tr: "İşlem bitene kadar pencereyi açık tut. Windows bileşenleri değişirken ekran titreyebilir.", tw: "完成前請勿關閉此視窗。取代 Windows 元件時，螢幕可能會閃爍。"),
+                t!("Не закрывайте окно до конца. Экран может мигнуть, пока меняются части Windows.", "Keep the window open until it finishes. The screen may flicker while Windows parts are swapped.", ja: "完了するまでウィンドウを閉じないでください。Windows の部品を入れ替える間、画面がちらつくことがあります。", pt: "Mantenha a janela aberta até terminar. A tela pode piscar enquanto partes do Windows são trocadas.", zh: "完成之前请不要关闭窗口。替换 Windows 部件时屏幕可能会闪烁。", es: "Deja la ventana abierta hasta que termine. La pantalla puede parpadear mientras se cambian partes de Windows.", de: "Lassen Sie das Fenster geöffnet, bis der Vorgang abgeschlossen ist. Der Bildschirm kann flackern, während Windows-Teile ausgetauscht werden.", fr: "Gardez cette fenêtre ouverte jusqu’à la fin. L’écran peut clignoter pendant le remplacement des composants Windows.", tr: "İşlem bitene kadar pencereyi açık tut. Windows bileşenleri değişirken ekran titreyebilir.", tw: "完成前請勿關閉此視窗。取代 Windows 元件時，螢幕可能會閃爍。", ar: "أبقِ النافذة مفتوحة حتى ينتهي. قد تومض الشاشة أثناء تبديل أجزاء Windows.", uk: "Не закривайте вікно до завершення. Екран може блимнути, поки замінюються компоненти Windows.", pl: "Nie zamykaj okna do zakończenia. Ekran może migotać podczas podmiany elementów Windows."),
             );
             let steps = STEPS.lock().unwrap().clone();
             let job = JOB.load(Relaxed);
@@ -770,13 +770,13 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 let (a, b) = ((-0.3 + 1.3 * t).max(0.0), (1.3 * t).min(1.0));
                 let bw = bar[2] - bar[0];
                 ui.round([bar[0] + bw * a, bar[1], bar[0] + bw * b, bar[3]], 1.0, theme::pal().accent, theme::pal().accent);
-                (if all { t!("Возвращаются стандартные части Windows…", "Bringing the stock Windows parts back…", ja: "Windows 標準の部品を戻しています…", pt: "Trazendo de volta as partes originais do Windows…", zh: "正在恢复系统自带的 Windows 部件…", es: "Devolviendo las partes originales de Windows…", de: "Die Standardteile von Windows werden wiederhergestellt …", fr: "Restauration des composants Windows d’origine…", tr: "Windows'un kendi bileşenleri geri getiriliyor…", tw: "正在還原 Windows 原廠元件…").to_string() } else { t!("Подготовка и точка восстановления…", "Preparing and making a restore point…", ja: "準備と復元ポイントの作成中…", pt: "Preparando e criando um ponto de restauração…", zh: "正在准备并创建还原点…", es: "Preparando y creando un punto de restauración…", de: "Vorbereitung und Erstellen eines Wiederherstellungspunkts …", fr: "Préparation et création d’un point de restauration…", tr: "Hazırlanıyor ve geri yükleme noktası oluşturuluyor…", tw: "正在準備並建立還原點…").to_string() }, None)
+                (if all { t!("Возвращаются стандартные части Windows…", "Bringing the stock Windows parts back…", ja: "Windows 標準の部品を戻しています…", pt: "Trazendo de volta as partes originais do Windows…", zh: "正在恢复系统自带的 Windows 部件…", es: "Devolviendo las partes originales de Windows…", de: "Die Standardteile von Windows werden wiederhergestellt …", fr: "Restauration des composants Windows d’origine…", tr: "Windows'un kendi bileşenleri geri getiriliyor…", tw: "正在還原 Windows 原廠元件…", ar: "جارٍ إعادة أجزاء Windows الأصلية…", uk: "Повертаються стандартні компоненти Windows…", pl: "Przywracanie oryginalnych elementów Windows…").to_string() } else { t!("Подготовка и точка восстановления…", "Preparing and making a restore point…", ja: "準備と復元ポイントの作成中…", pt: "Preparando e criando um ponto de restauração…", zh: "正在准备并创建还原点…", es: "Preparando y creando un punto de restauración…", de: "Vorbereitung und Erstellen eines Wiederherstellungspunkts …", fr: "Préparation et création d’un point de restauration…", tr: "Hazırlanıyor ve geri yükleme noktası oluşturuluyor…", tw: "正在準備並建立還原點…", ar: "جارٍ التحضير وإنشاء نقطة استعادة…", uk: "Підготовка й створення точки відновлення…", pl: "Przygotowywanie i tworzenie punktu przywracania…").to_string() }, None)
             } else {
                 let q = pos.unwrap_or(0);
                 let f = (q as f32 + 0.5) / total as f32;
                 ui.round([bar[0], bar[1], bar[0] + (bar[2] - bar[0]) * f, bar[3]], 1.0, theme::pal().accent, theme::pal().accent);
                 let (i, install) = steps[q];
-                let verb = if install { t!("Устанавливается", "Installing", ja: "インストール中", pt: "Instalando", zh: "正在安装", es: "Instalando", de: "Wird installiert", fr: "Installation en cours", tr: "Yükleniyor", tw: "正在安裝") } else { t!("Удаляется", "Removing", ja: "削除中", pt: "Removendo", zh: "正在移除", es: "Quitando", de: "Wird entfernt", fr: "Suppression", tr: "Kaldırılıyor", tw: "正在移除") };
+                let verb = if install { t!("Устанавливается", "Installing", ja: "インストール中", pt: "Instalando", zh: "正在安装", es: "Instalando", de: "Wird installiert", fr: "Installation en cours", tr: "Yükleniyor", tw: "正在安裝", ar: "جارٍ التثبيت", uk: "Встановлюється", pl: "Instalowanie") } else { t!("Удаляется", "Removing", ja: "削除中", pt: "Removendo", zh: "正在移除", es: "Quitando", de: "Wird entfernt", fr: "Suppression", tr: "Kaldırılıyor", tw: "正在移除", ar: "جارٍ الإزالة", uk: "Видаляється", pl: "Usuwanie") };
                 (format!("{verb}: {}  ({} / {total})", PLUGINS[i].title.get(), q + 1), Some(f))
             };
             ui.text(&now_text, [X0, 160.0, X1 - 60.0, 182.0], 13.0, 400, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
@@ -786,9 +786,9 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             for (k, &(i, install)) in steps.iter().enumerate() {
                 let y = 216.0 + k as f32 * 30.0;
                 let (glyph, gc, word) = match pos {
-                    Some(q) if k < q => ("\u{E73E}", theme::pal().accent, if install { t!("Готово", "Done", ja: "完了", pt: "Pronto", zh: "完成", es: "Listo", de: "Fertig", fr: "Terminé", tr: "Tamamlandı", tw: "完成") } else { t!("Удалён", "Removed", ja: "削除済み", pt: "Removido", zh: "已移除", es: "Quitado", de: "Entfernt", fr: "Supprimé", tr: "Kaldırıldı", tw: "已移除") }),
-                    Some(q) if k == q => ("\u{E768}", theme::pal().accent, if install { t!("Установка…", "Installing…", ja: "インストール中…", pt: "Instalando…", zh: "正在安装…", es: "Instalando…", de: "Installation läuft …", fr: "Installation…", tr: "Yükleniyor…", tw: "正在安裝…") } else { t!("Удаление…", "Removing…", ja: "削除中…", pt: "Removendo…", zh: "正在移除…", es: "Quitando…", de: "Wird entfernt …", fr: "Suppression…", tr: "Kaldırılıyor…", tw: "正在移除…") }),
-                    _ => ("\u{E915}", theme::pal().dim, t!("В очереди", "Queued", ja: "待機中", pt: "Na fila", zh: "已排队", es: "En cola", de: "In der Warteschlange", fr: "En attente", tr: "Sırada", tw: "已排入佇列")),
+                    Some(q) if k < q => ("\u{E73E}", theme::pal().accent, if install { t!("Готово", "Done", ja: "完了", pt: "Pronto", zh: "完成", es: "Listo", de: "Fertig", fr: "Terminé", tr: "Tamamlandı", tw: "完成", ar: "تم", uk: "Готово", pl: "Gotowe") } else { t!("Удалён", "Removed", ja: "削除済み", pt: "Removido", zh: "已移除", es: "Quitado", de: "Entfernt", fr: "Supprimé", tr: "Kaldırıldı", tw: "已移除", ar: "أُزيل", uk: "Видалено", pl: "Usunięto") }),
+                    Some(q) if k == q => ("\u{E768}", theme::pal().accent, if install { t!("Установка…", "Installing…", ja: "インストール中…", pt: "Instalando…", zh: "正在安装…", es: "Instalando…", de: "Installation läuft …", fr: "Installation…", tr: "Yükleniyor…", tw: "正在安裝…", ar: "جارٍ التثبيت…", pl: "Instalowanie…") } else { t!("Удаление…", "Removing…", ja: "削除中…", pt: "Removendo…", zh: "正在移除…", es: "Quitando…", de: "Wird entfernt …", fr: "Suppression…", tr: "Kaldırılıyor…", tw: "正在移除…", ar: "جارٍ الإزالة…", uk: "Видалення…", pl: "Usuwanie…") }),
+                    _ => ("\u{E915}", theme::pal().dim, t!("В очереди", "Queued", ja: "待機中", pt: "Na fila", zh: "已排队", es: "En cola", de: "In der Warteschlange", fr: "En attente", tr: "Sırada", tw: "已排入佇列", ar: "في الانتظار", uk: "У черзі", pl: "W kolejce")),
                 };
                 ui.text_in(glyph, [X0, y, X0 + 18.0, y + 24.0], 11.0, 700, gc, DT_LEFT | DT_SINGLELINE | DT_VCENTER, icons);
                 ui.text(PLUGINS[i].title.get(), [X0 + 26.0, y, X0 + 260.0, y + 24.0], 13.0, 400, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
@@ -811,7 +811,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             } else { match (ok, all) {
                 (true, true) => t!("ElevenRust удалён", "ElevenRust has been removed", ja: "ElevenRust を削除しました", pt: "A ElevenRust foi removida", zh: "ElevenRust 已移除", es: "ElevenRust se ha quitado", de: "ElevenRust wurde entfernt", fr: "ElevenRust a été désinstallé", tr: "ElevenRust kaldırıldı", tw: "ElevenRust 已移除"),
                 (true, false) => t!("Установка ElevenRust завершена", "ElevenRust setup has finished", ja: "ElevenRust のセットアップが完了しました", pt: "A instalação da ElevenRust terminou", zh: "ElevenRust 安装已完成", es: "La instalación de ElevenRust ha terminado", de: "Das ElevenRust-Setup ist abgeschlossen", fr: "L’installation de ElevenRust est terminée", tr: "ElevenRust kurulumu tamamlandı", tw: "ElevenRust 安裝已完成"),
-                (false, _) => t!("Готово, но не всё получилось", "Finished, but not everything worked", ja: "完了しましたが、一部失敗しました", pt: "Concluído, mas nem tudo funcionou", zh: "已完成，但有部分失败", es: "Terminó, pero no todo funcionó", de: "Abgeschlossen, aber nicht alles hat funktioniert", fr: "Terminé, mais certaines opérations ont échoué", tr: "Bitti ama bazı şeyler yolunda gitmedi", tw: "已完成，但部分項目發生問題"),
+                (false, _) => t!("Готово, но не всё получилось", "Finished, but not everything worked", ja: "完了しましたが、一部失敗しました", pt: "Concluído, mas nem tudo funcionou", zh: "已完成，但有部分失败", es: "Terminó, pero no todo funcionó", de: "Abgeschlossen, aber nicht alles hat funktioniert", fr: "Terminé, mais certaines opérations ont échoué", tr: "Bitti ama bazı şeyler yolunda gitmedi", tw: "已完成，但部分項目發生問題", ar: "انتهى، لكن لم ينجح كل شيء", uk: "Завершено, але не все вдалося", pl: "Zakończono, ale nie wszystko się udało"),
             }};
             ui.text(head, [c[2] + 16.0, 92.0, X1, 118.0], 21.0, 600, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             let sub = if restore && ok {
@@ -828,7 +828,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             ui.text(sub, [c[2] + 16.0, 118.0, X1, 138.0], 12.5, 400, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             if !results.is_empty() {
                 ui.text(t!("Компонент", "Component", ja: "コンポーネント", pt: "Componente", zh: "组件", es: "Componente", de: "Komponente", fr: "Composant", tr: "Bileşen", tw: "元件"), [X0, 166.0, X0 + 260.0, 188.0], 12.0, 700, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-                ui.text(t!("Состояние", "Status", ja: "状態", pt: "Status", zh: "状态", es: "Estado", fr: "État", tr: "Durum", tw: "狀態"), [X0 + 260.0, 166.0, X1, 188.0], 12.0, 700, theme::pal().dim, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
+                ui.text(t!("Состояние", "Status", ja: "状態", pt: "Status", zh: "状态", es: "Estado", fr: "État", tr: "Durum", tw: "狀態", ar: "الحالة", uk: "Стан", pl: "Stan"), [X0 + 260.0, 166.0, X1, 188.0], 12.0, 700, theme::pal().dim, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
                 ui.shape([X0, 190.0, X1, 190.0 + hair], 0.0, argb(theme::pal().line, 255));
             }
             for (k, (i, install, err)) in results.iter().enumerate() {
@@ -838,9 +838,9 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 }
                 ui.text(PLUGINS[*i].title.get(), [X0, y, X0 + 260.0, y + 26.0], 13.0, 400, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
                 let (word, c) = match err {
-                    Some(_) => (t!("Ошибка", "Failed", ja: "失敗", pt: "Falhou", zh: "失败", es: "Falló", de: "Fehlgeschlagen", fr: "Échec", tr: "Başarısız", tw: "失敗"), theme::pal().readable(BAD)),
-                    None if *install => (t!("Установлен", "Installed", ja: "インストール済み", pt: "Instalado", zh: "已安装", es: "Instalado", de: "Installiert", fr: "Installé", tr: "Yüklü", tw: "已安裝"), theme::pal().accent),
-                    None => (t!("Удалён", "Removed", ja: "削除済み", pt: "Removido", zh: "已移除", es: "Quitado", de: "Entfernt", fr: "Supprimé", tr: "Kaldırıldı", tw: "已移除"), theme::pal().dim),
+                    Some(_) => (t!("Ошибка", "Failed", ja: "失敗", pt: "Falhou", zh: "失败", es: "Falló", de: "Fehlgeschlagen", fr: "Échec", tr: "Başarısız", tw: "失敗", ar: "فشل", uk: "Помилка"), theme::pal().readable(BAD)),
+                    None if *install => (t!("Установлен", "Installed", ja: "インストール済み", pt: "Instalado", zh: "已安装", es: "Instalado", de: "Installiert", fr: "Installé", tr: "Yüklü", tw: "已安裝", ar: "المثبتة", uk: "Установлено"), theme::pal().accent),
+                    None => (t!("Удалён", "Removed", ja: "削除済み", pt: "Removido", zh: "已移除", es: "Quitado", de: "Entfernt", fr: "Supprimé", tr: "Kaldırıldı", tw: "已移除", ar: "أُزيل", uk: "Видалено", pl: "Usunięto"), theme::pal().dim),
                 };
                 ui.text(word, [X0 + 260.0, y, X1, y + 26.0], 13.0, 600, c, DT_RIGHT | DT_SINGLELINE | DT_VCENTER);
             }
@@ -848,8 +848,8 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
             if show_default_link() {
                 ui.text(t!("Сделать Блокнот ElevenRust программой по умолчанию…", "Make ElevenRust Notepad the default app…", ja: "ElevenRust メモ帳を既定のアプリにする…", pt: "Definir o Bloco de Notas ElevenRust como padrão…", zh: "将 ElevenRust 记事本设为默认应用…", es: "Hacer de ElevenRust Bloc de notas la app predeterminada…", de: "ElevenRust Editor als Standard-App festlegen…", fr: "Faire de ElevenRust Bloc-notes l’app par défaut…", tr: "ElevenRust Not Defteri'ni varsayılan uygulama yap…", tw: "將 ElevenRust 記事本設為預設應用程式…"), default_apps_box(), 13.0, 600, if hot(ID_DEFAULT_APPS) { theme::pal().text } else { theme::pal().accent }, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
             }
-            button(&ui, back_box(), t!("К параметрам", "Options", ja: "オプション", pt: "Opções", zh: "选项", es: "Opciones", de: "Zu den Optionen", tr: "Seçenekler", tw: "選項"), 1, hot(ID_BACK));
-            button(&ui, primary_box(), t!("Закрыть", "Close", ja: "閉じる", pt: "Fechar", zh: "关闭", es: "Cerrar", de: "Schließen", fr: "Fermer", tr: "Kapat", tw: "關閉"), 0, hot(ID_MAIN));
+            button(&ui, back_box(), t!("К параметрам", "Options", ja: "オプション", pt: "Opções", zh: "选项", es: "Opciones", de: "Zu den Optionen", tr: "Seçenekler", tw: "選項", ar: "الخيارات", uk: "До параметрів", pl: "Opcje"), 1, hot(ID_BACK));
+            button(&ui, primary_box(), t!("Закрыть", "Close", ja: "閉じる", pt: "Fechar", zh: "关闭", es: "Cerrar", de: "Schließen", fr: "Fermer", tr: "Kapat", tw: "關閉", ar: "إغلاق", uk: "Закрити", pl: "Zamknij"), 0, hot(ID_MAIN));
         }
     }
 
@@ -882,7 +882,7 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
                 else { t!("До конца плана: Page Down или колесо мыши", "Review to the end: Page Down or mouse wheel") };
             ui.text(cue, [l, b + 4.0, rt, cancel[1] - 5.0], 11.0, 400, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         }
-        button(&ui, cancel, t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消", es: "Cancelar", de: "Abbrechen", fr: "Annuler", tr: "İptal", tw: "取消"), 1, hot(ID_CANCEL));
+        button(&ui, cancel, t!("Отмена", "Cancel", ja: "キャンセル", pt: "Cancelar", zh: "取消", es: "Cancelar", de: "Abbrechen", fr: "Annuler", tr: "İptal", tw: "取消", uk: "Скасувати", pl: "Anuluj"), 1, hot(ID_CANCEL));
         let confirm_ready = can_confirm_dialog();
         button(&ui, okb, &ok_label, if !confirm_ready { 3 } else if danger { 2 } else { 0 }, confirm_ready && hot(ID_OK));
         let [l, t, rt, b] = if DIALOG_FOCUS.get() == ID_OK { okb } else { cancel };
@@ -899,15 +899,15 @@ pub(crate) unsafe fn paint(hwnd: HWND) {
         let (d, _, closeb) = settings_boxes(w);
         ui.round(d, 4.0, theme::card(), theme::pal().line);
         ui.shape([d[0], d[1], d[2], d[1] + 3.0], 0.0, argb(theme::pal().accent, 255));
-        ui.text(&tf!("Настройки: {}", "{} settings", ja: "{} の設定", pt: "Configurações de {}", zh: "{} 设置", es: "Configuración de {}", de: "{}-Einstellungen", fr: "Paramètres de {}", tr: "{} ayarları", tw: "{} 設定", PLUGINS[i].title.get()), [d[0] + 24.0, d[1] + 22.0, d[2] - 24.0, d[1] + 50.0], 16.0, 600, theme::pal().text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        ui.text(&tf!("Настройки: {}", "{} settings", ja: "{} の設定", pt: "Configurações de {}", zh: "{} 设置", es: "Configuración de {}", de: "{}-Einstellungen", fr: "Paramètres de {}", tr: "{} ayarları", tw: "{} 設定", ar: "إعدادات {}", uk: "Налаштування: {}", pl: "{} – ustawienia", PLUGINS[i].title.get()), [d[0] + 24.0, d[1] + 22.0, d[2] - 24.0, d[1] + 50.0], 16.0, 600, theme::pal().text, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         let group = [d[0] + 24.0, d[1] + 72.0, d[2] - 24.0, d[1] + 72.0 + 64.0];
         let inner = theme::input();
         ui.round(group, 3.0, inner, inner);
         let (sw, t) = (switch_box(w), group[1]);
-        ui.text(t!("Скрыть значок OneDrive", "Hide the OneDrive icon", ja: "OneDrive アイコンを隠す", pt: "Ocultar o ícone do OneDrive", zh: "隐藏 OneDrive 图标", es: "Ocultar el ícono de OneDrive", de: "OneDrive-Symbol ausblenden", fr: "Masquer l’icône OneDrive", tr: "OneDrive simgesini gizle", tw: "隱藏 OneDrive 圖示"), [group[0] + 16.0, t + 12.0, sw[0] - 12.0, t + 32.0], 14.0, 500, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
-        ui.text(t!("Синхронизация продолжает работать", "Sync keeps working", ja: "同期は引き続き動作します", pt: "A sincronização continua funcionando", zh: "同步功能仍可正常使用", es: "La sincronización sigue funcionando", de: "Die Synchronisierung läuft weiter", fr: "La synchronisation continue de fonctionner", tr: "Eşitleme çalışmaya devam eder", tw: "同步處理功能仍可正常運作"), [group[0] + 16.0, t + 32.0, sw[0] - 12.0, t + 52.0], 12.0, 400, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+        ui.text(t!("Скрыть значок OneDrive", "Hide the OneDrive icon", ja: "OneDrive アイコンを隠す", pt: "Ocultar o ícone do OneDrive", zh: "隐藏 OneDrive 图标", es: "Ocultar el ícono de OneDrive", de: "OneDrive-Symbol ausblenden", fr: "Masquer l’icône OneDrive", tr: "OneDrive simgesini gizle", tw: "隱藏 OneDrive 圖示", ar: "إخفاء أيقونة OneDrive", uk: "Приховати значок OneDrive", pl: "Ukryj ikonę OneDrive"), [group[0] + 16.0, t + 12.0, sw[0] - 12.0, t + 32.0], 14.0, 500, theme::pal().text, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
+        ui.text(t!("Синхронизация продолжает работать", "Sync keeps working", ja: "同期は引き続き動作します", pt: "A sincronização continua funcionando", zh: "同步功能仍可正常使用", es: "La sincronización sigue funcionando", de: "Die Synchronisierung läuft weiter", fr: "La synchronisation continue de fonctionner", tr: "Eşitleme çalışmaya devam eder", tw: "同步處理功能仍可正常運作", ar: "تستمر المزامنة في العمل", uk: "Синхронізація продовжує працювати", pl: "Synchronizacja nadal działa"), [group[0] + 16.0, t + 32.0, sw[0] - 12.0, t + 52.0], 12.0, 400, theme::pal().dim, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         switch(&ui, sw, od_hidden(), false);
-        button(&ui, closeb, t!("Готово", "Done", ja: "完了", pt: "Concluído", zh: "完成", es: "Listo", de: "Fertig", fr: "Terminé", tr: "Tamamlandı", tw: "完成"), 0, hot(ID_CANCEL));
+        button(&ui, closeb, t!("Готово", "Done", ja: "完了", pt: "Concluído", zh: "完成", es: "Listo", de: "Fertig", fr: "Terminé", tr: "Tamamlandı", tw: "完成", ar: "تم", uk: "Готово", pl: "Gotowe"), 0, hot(ID_CANCEL));
     }
 
     GdipDeleteGraphics(g);
@@ -1055,7 +1055,7 @@ pub(crate) fn start(hwnd: HWND, which: usize, job: impl FnOnce() -> Result<Strin
     thread::spawn(move || {
         *MSG.lock().unwrap() = match job() {
             Ok(m) => (m, true),
-            Err(e) => (tf!("Ошибка: {e}", "Error: {e}", ja: "エラー: {e}", pt: "Erro: {e}", zh: "错误：{e}", de: "Fehler: {e}", fr: "Erreur : {e}", tr: "Hata: {e}", tw: "錯誤：{e}"), false),
+            Err(e) => (tf!("Ошибка: {e}", "Error: {e}", ja: "エラー: {e}", pt: "Erro: {e}", zh: "错误：{e}", de: "Fehler: {e}", fr: "Erreur : {e}", tr: "Hata: {e}", tw: "錯誤：{e}", ar: "خطأ: {e}", uk: "Помилка: {e}", pl: "Błąd: {e}"), false),
         };
         refresh();
         BUSY.store(false, Relaxed);
@@ -1095,7 +1095,7 @@ fn plan_notice(hwnd: HWND, text: String) {
     unsafe { ask(hwnd, Dialog {
         title: t!("Операция не запущена", "Nothing was started").into(),
         text,
-        ok: t!("Закрыть", "Close").into(),
+        ok: t!("Закрыть", "Close", ar: "إغلاق", uk: "Закрити", pl: "Zamknij").into(),
         danger: false,
         act: Act::Dismiss,
     }) }
@@ -1120,7 +1120,7 @@ unsafe fn confirm_preset(hwnd: HWND, source: PlanSource) {
             t!("План установки", "Installation plan"),
             t!("Будут установлены:", "To install:"),
             t!("Текущая оболочка и программы по умолчанию не меняются.", "Keeps the current shell and default apps."),
-            t!("Установить", "Install"),
+            t!("Установить", "Install", ar: "تثبيت", pl: "Zainstaluj"),
         ),
         PlanSource::DesktopInstall => (
             desktop_title(),
@@ -1175,16 +1175,16 @@ fn apply_steps(h: isize, steps: Vec<(usize, bool)>, update: bool) -> Result<Stri
     STEPS.lock().unwrap().clear();
     let mut done = vec![];
     if !added.is_empty() {
-        done.push(format!("{} {}", if update { t!("Обновлено:", "Updated:", ja: "更新:", pt: "Atualizados:", zh: "已更新：", es: "Actualizado:", de: "Aktualisiert:", fr: "Mis à jour :", tr: "Güncellendi:", tw: "已更新：") } else { t!("Установлено:", "Installed:", ja: "インストール:", pt: "Instalados:", zh: "已安装：", es: "Instalado:", de: "Installiert:", fr: "Installé :", tr: "Yüklendi:", tw: "已安裝：") }, added.join(", ")));
+        done.push(format!("{} {}", if update { t!("Обновлено:", "Updated:", ja: "更新:", pt: "Atualizados:", zh: "已更新：", es: "Actualizado:", de: "Aktualisiert:", fr: "Mis à jour :", tr: "Güncellendi:", tw: "已更新：", ar: "المحدّثة:", uk: "Оновлено:", pl: "Zaktualizowano:") } else { t!("Установлено:", "Installed:", ja: "インストール:", pt: "Instalados:", zh: "已安装：", es: "Instalado:", de: "Installiert:", fr: "Installé :", tr: "Yüklendi:", tw: "已安裝：", ar: "المثبّتة:", uk: "Установлено:", pl: "Zainstalowano:") }, added.join(", ")));
     }
     if !removed.is_empty() {
-        done.push(format!("{} {}", t!("Удалено:", "Removed:", ja: "削除:", pt: "Removidos:", zh: "已移除：", es: "Quitado:", de: "Entfernt:", fr: "Supprimé :", tr: "Kaldırıldı:", tw: "已移除："), removed.join(", ")));
+        done.push(format!("{} {}", t!("Удалено:", "Removed:", ja: "削除:", pt: "Removidos:", zh: "已移除：", es: "Quitado:", de: "Entfernt:", fr: "Supprimé :", tr: "Kaldırıldı:", tw: "已移除：", ar: "المزالة:", uk: "Видалено:", pl: "Usunięto:"), removed.join(", ")));
     }
     let done = done.join(". ");
     if !failed.is_empty() {
         return Err(format!("{}.{}", failed.join("; "), if done.is_empty() { String::new() } else { format!(" {done}.") }));
     }
-    let note = if warned { t!(" Есть предупреждения (см. %ProgramData%\\plugin-launcher\\install.log).", " There are warnings (see %ProgramData%\\plugin-launcher\\install.log).", ja: " 警告があります (%ProgramData%\\plugin-launcher\\install.log を参照)。", pt: " Há avisos (veja %ProgramData%\\plugin-launcher\\install.log).", zh: " 有警告（见 %ProgramData%\\plugin-launcher\\install.log）。", es: " Hay advertencias (consulta %ProgramData%\\plugin-launcher\\install.log).", de: " Es gibt Warnungen (siehe %ProgramData%\\plugin-launcher\\install.log).", fr: " Il y a des avertissements (voir %ProgramData%\\plugin-launcher\\install.log).", tr: " Uyarılar var (bkz. %ProgramData%\\plugin-launcher\\install.log).", tw: " 發生警告（請參閱 %ProgramData%\\plugin-launcher\\install.log）。") } else { "" };
+    let note = if warned { t!(" Есть предупреждения (см. %ProgramData%\\plugin-launcher\\install.log).", " There are warnings (see %ProgramData%\\plugin-launcher\\install.log).", ja: " 警告があります (%ProgramData%\\plugin-launcher\\install.log を参照)。", pt: " Há avisos (veja %ProgramData%\\plugin-launcher\\install.log).", zh: " 有警告（见 %ProgramData%\\plugin-launcher\\install.log）。", es: " Hay advertencias (consulta %ProgramData%\\plugin-launcher\\install.log).", de: " Es gibt Warnungen (siehe %ProgramData%\\plugin-launcher\\install.log).", fr: " Il y a des avertissements (voir %ProgramData%\\plugin-launcher\\install.log).", tr: " Uyarılar var (bkz. %ProgramData%\\plugin-launcher\\install.log).", tw: " 發生警告（請參閱 %ProgramData%\\plugin-launcher\\install.log）。", ar: " توجد تحذيرات (راجع %ProgramData%\\plugin-launcher\\install.log).", uk: " Є попередження (див. %ProgramData%\\plugin-launcher\\install.log).", pl: " Są ostrzeżenia (zobacz %ProgramData%\\plugin-launcher\\install.log).") } else { "" };
     Ok(format!("{done}.{note}"))
 }
 
@@ -1236,7 +1236,7 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
         if id == ID_SWITCH {
             if mutations_locked() || check_setup_stale(hwnd) { return; }
             if let Err(e) = set_od_hidden(!od_hidden()) {
-                *MSG.lock().unwrap() = (tf!("Ошибка: {e}", "Error: {e}", ja: "エラー: {e}", pt: "Erro: {e}", zh: "错误：{e}", de: "Fehler: {e}", fr: "Erreur : {e}", tr: "Hata: {e}", tw: "錯誤：{e}"), false);
+                *MSG.lock().unwrap() = (tf!("Ошибка: {e}", "Error: {e}", ja: "エラー: {e}", pt: "Erro: {e}", zh: "错误：{e}", de: "Fehler: {e}", fr: "Erreur : {e}", tr: "Hata: {e}", tw: "錯誤：{e}", ar: "خطأ: {e}", uk: "Помилка: {e}", pl: "Błąd: {e}"), false);
             }
         } else if id == ID_CANCEL {
             SETTINGS.set(None);
@@ -1289,14 +1289,14 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
             // its own process: the trial outlives this window and always puts the taskbar back
             match env::current_exe().and_then(|e| Command::new(e).arg("try").spawn()) {
                 Ok(_) => { ShowWindow(hwnd, SW_MINIMIZE); }
-                Err(e) => *MSG.lock().unwrap() = (tf!("Ошибка: {e}", "Error: {e}", ja: "エラー: {e}", pt: "Erro: {e}", zh: "错误：{e}", de: "Fehler: {e}", fr: "Erreur : {e}", tr: "Hata: {e}", tw: "錯誤：{e}"), false),
+                Err(e) => *MSG.lock().unwrap() = (tf!("Ошибка: {e}", "Error: {e}", ja: "エラー: {e}", pt: "Erro: {e}", zh: "错误：{e}", de: "Fehler: {e}", fr: "Erreur : {e}", tr: "Hata: {e}", tw: "錯誤：{e}", ar: "خطأ: {e}", uk: "Помилка: {e}", pl: "Błąd: {e}"), false),
             }
             repaint();
         }
         (0, ID_ROLLBACK) => ask(hwnd, Dialog {
             title: t!("Удалить ElevenRust?", "Remove ElevenRust?", ja: "ElevenRust を削除しますか?", pt: "Remover a ElevenRust?", zh: "移除 ElevenRust？", es: "¿Quitar ElevenRust?", de: "ElevenRust entfernen?", fr: "Désinstaller ElevenRust ?", tr: "ElevenRust kaldırılsın mı?", tw: "要移除 ElevenRust 嗎？").into(),
             text: t!("Установщик попробует удалить все обнаруженные компоненты ElevenRust. Исходное состояние Windows проверяйте после завершения.", "Setup will attempt to remove all detected ElevenRust components. Verify the original Windows features afterward.").into(),
-            ok: t!("Удалить всё", "Remove all", ja: "すべて削除", pt: "Remover tudo", zh: "全部移除", es: "Quitar todo", de: "Alles entfernen", fr: "Tout supprimer", tr: "Hepsini kaldır", tw: "全部移除").into(),
+            ok: t!("Удалить всё", "Remove all", ja: "すべて削除", pt: "Remover tudo", zh: "全部移除", es: "Quitar todo", de: "Alles entfernen", fr: "Tout supprimer", tr: "Hepsini kaldır", tw: "全部移除", ar: "إزالة الكل", uk: "Видалити все", pl: "Usuń wszystko").into(),
             danger: true,
             act: Act::Rollback,
         }),
@@ -1323,9 +1323,9 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
                 return plan_notice(hwnd, t!("Нет выбранных компонентов для обновления.", "No selected components can be updated.").into());
             }
             ask(hwnd, Dialog {
-                title: t!("Обновить выбранные?", "Update the selected?", ja: "選択したものを更新しますか?", pt: "Atualizar os selecionados?", zh: "更新所选项目？", tw: "要更新所選項目嗎？").into(),
-                text: tf!("Будут обновлены из этой версии установщика: {}. Остальные компоненты не трогаются, настройки сохраняются.", "Updated from this installer: {}. The other components are left alone, settings are kept.", ja: "このインストーラーから更新: {}。他のコンポーネントは変更されず、設定は保持されます。", pt: "Atualizados a partir deste instalador: {}. Os outros componentes ficam como estão, as configurações são mantidas.", zh: "将用此安装程序更新：{}。其他组件保持不变，设置会保留。", tw: "將由此安裝程式更新：{}。其他元件保持不變，設定將會保留。", names(&ids)),
-                ok: t!("Обновить", "Update", ja: "更新", pt: "Atualizar", zh: "更新", tw: "更新").into(),
+                title: t!("Обновить выбранные?", "Update the selected?", ja: "選択したものを更新しますか?", pt: "Atualizar os selecionados?", zh: "更新所选项目？", tw: "要更新所選項目嗎？", ar: "هل تريد تحديث المحددة؟", uk: "Оновити вибрані?", pl: "Zaktualizować wybrane?").into(),
+                text: tf!("Будут обновлены из этой версии установщика: {}. Остальные компоненты не трогаются, настройки сохраняются.", "Updated from this installer: {}. The other components are left alone, settings are kept.", ja: "このインストーラーから更新: {}。他のコンポーネントは変更されず、設定は保持されます。", pt: "Atualizados a partir deste instalador: {}. Os outros componentes ficam como estão, as configurações são mantidas.", zh: "将用此安装程序更新：{}。其他组件保持不变，设置会保留。", tw: "將由此安裝程式更新：{}。其他元件保持不變，設定將會保留。", ar: "حُدّثت من هذا المثبّت: {}. وتُترك المكونات الأخرى كما هي، وتبقى الإعدادات.", uk: "Буде оновлено з цієї версії інсталятора: {}. Інші компоненти залишаться без змін, налаштування збережуться.", pl: "Z tego instalatora zostaną zaktualizowane: {}. Inne składniki pozostaną bez zmian, ustawienia zostaną zachowane.", names(&ids)),
+                ok: t!("Обновить", "Update", ja: "更新", pt: "Atualizar", zh: "更新", tw: "更新", ar: "التحديث", uk: "Оновити", pl: "Aktualizuj").into(),
                 danger: false,
                 act: Act::Plan(PlanSource::Update, steps),
             })
@@ -1355,7 +1355,7 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
                 t!("План меняет оболочку или панель. Сохраните работу.\n\n", "This plan changes the shell or taskbar. Save your work.\n\n").to_string()
             } else { String::new() };
             if !add.is_empty() {
-                text.push_str(&tf!("Будет установлено: {}.", "To be installed: {}.", ja: "インストールされるもの: {}。", pt: "Serão instalados: {}.", zh: "将安装：{}。", es: "Se instalará: {}.", de: "Wird installiert: {}.", fr: "À installer : {}.", tr: "Yüklenecek: {}.", tw: "將安裝：{}。", names(&add)));
+                text.push_str(&tf!("Будет установлено: {}.", "To be installed: {}.", ja: "インストールされるもの: {}。", pt: "Serão instalados: {}.", zh: "将安装：{}。", es: "Se instalará: {}.", de: "Wird installiert: {}.", fr: "À installer : {}.", tr: "Yüklenecek: {}.", tw: "將安裝：{}。", ar: "ستُثبّت: {}.", uk: "Буде встановлено: {}.", pl: "Do zainstalowania: {}.", names(&add)));
             }
             if !rm.is_empty() {
                 if !text.is_empty() {
@@ -1373,13 +1373,13 @@ pub(crate) unsafe fn click(hwnd: HWND, id: usize) {
                 text.push_str(t!("\n\nТочка восстановления Windows может быть недоступна. Сохраните важные данные.", "\n\nA Windows restore point may not be available. Back up anything important."));
             }
             let (title, ok, danger) = if purge {
-                (t!("Удалить приложения навсегда?", "Remove apps for good?", ja: "アプリを完全に削除しますか?", pt: "Remover os apps de vez?", zh: "永久删除应用？", es: "¿Quitar las aplicaciones para siempre?", de: "Apps dauerhaft entfernen?", fr: "Supprimer définitivement les applications ?", tr: "Uygulamalar kalıcı olarak silinsin mi?", tw: "要永久移除應用程式嗎？"), t!("Удалить навсегда", "Remove for good", ja: "完全に削除", pt: "Remover de vez", zh: "永久删除", es: "Quitar para siempre", de: "Dauerhaft entfernen", fr: "Supprimer définitivement", tr: "Kalıcı olarak sil", tw: "永久移除"), true)
+                (t!("Удалить приложения навсегда?", "Remove apps for good?", ja: "アプリを完全に削除しますか?", pt: "Remover os apps de vez?", zh: "永久删除应用？", es: "¿Quitar las aplicaciones para siempre?", de: "Apps dauerhaft entfernen?", fr: "Supprimer définitivement les applications ?", tr: "Uygulamalar kalıcı olarak silinsin mi?", tw: "要永久移除應用程式嗎？", ar: "هل تريد إزالة التطبيقات نهائيًا؟", uk: "Видалити програми назавжди?", pl: "Usunąć aplikacje na zawsze?"), t!("Удалить навсегда", "Remove for good", ja: "完全に削除", pt: "Remover de vez", zh: "永久删除", es: "Quitar para siempre", de: "Dauerhaft entfernen", fr: "Supprimer définitivement", tr: "Kalıcı olarak sil", tw: "永久移除", ar: "إزالة نهائية", uk: "Видалити назавжди", pl: "Usuń na zawsze"), true)
             } else if add.is_empty() {
-                (t!("Удалить выбранное?", "Remove the selected?", ja: "選択したものを削除しますか?", pt: "Remover os selecionados?", zh: "移除所选项目？", es: "¿Quitar lo seleccionado?", de: "Auswahl entfernen?", fr: "Supprimer les éléments sélectionnés ?", tr: "Seçilenler kaldırılsın mı?", tw: "要移除選取的項目嗎？"), t!("Удалить", "Remove", ja: "削除", pt: "Remover", zh: "移除", es: "Quitar", de: "Entfernen", fr: "Supprimer", tr: "Kaldır", tw: "移除"), true)
+                (t!("Удалить выбранное?", "Remove the selected?", ja: "選択したものを削除しますか?", pt: "Remover os selecionados?", zh: "移除所选项目？", es: "¿Quitar lo seleccionado?", de: "Auswahl entfernen?", fr: "Supprimer les éléments sélectionnés ?", tr: "Seçilenler kaldırılsın mı?", tw: "要移除選取的項目嗎？", ar: "هل تريد إزالة المحددة؟", uk: "Видалити вибране?", pl: "Usunąć wybrane?"), t!("Удалить", "Remove", ja: "削除", pt: "Remover", zh: "移除", es: "Quitar", de: "Entfernen", fr: "Supprimer", tr: "Kaldır", tw: "移除", ar: "إزالة", uk: "Видалити", pl: "Usuń"), true)
             } else if rm.is_empty() {
-                (t!("Установить выбранное?", "Install the selected?", ja: "選択したものをインストールしますか?", pt: "Instalar os selecionados?", zh: "安装所选项目？", es: "¿Instalar lo seleccionado?", de: "Auswahl installieren?", fr: "Installer les éléments sélectionnés ?", tr: "Seçilenler yüklensin mi?", tw: "要安裝選取的項目嗎？"), t!("Установить", "Install", ja: "インストール", pt: "Instalar", zh: "安装", es: "Instalar", de: "Installieren", fr: "Installer", tr: "Yükle", tw: "安裝", ko: "설치"), false)
+                (t!("Установить выбранное?", "Install the selected?", ja: "選択したものをインストールしますか?", pt: "Instalar os selecionados?", zh: "安装所选项目？", es: "¿Instalar lo seleccionado?", de: "Auswahl installieren?", fr: "Installer les éléments sélectionnés ?", tr: "Seçilenler yüklensin mi?", tw: "要安裝選取的項目嗎？", ar: "هل تريد تثبيت المحددة؟", uk: "Установити вибране?", pl: "Zainstalować wybrane?"), t!("Установить", "Install", ja: "インストール", pt: "Instalar", zh: "安装", es: "Instalar", de: "Installieren", fr: "Installer", tr: "Yükle", tw: "安裝", ko: "설치", ar: "تثبيت", pl: "Zainstaluj"), false)
             } else {
-                (t!("Применить изменения?", "Apply the changes?", ja: "変更を適用しますか?", pt: "Aplicar as alterações?", zh: "应用更改？", es: "¿Aplicar los cambios?", de: "Änderungen anwenden?", fr: "Appliquer les modifications ?", tr: "Değişiklikler uygulansın mı?", tw: "要套用變更嗎？"), t!("Применить", "Apply", ja: "適用", pt: "Aplicar", zh: "应用", es: "Aplicar", de: "Anwenden", fr: "Appliquer", tr: "Uygula", tw: "套用"), false)
+                (t!("Применить изменения?", "Apply the changes?", ja: "変更を適用しますか?", pt: "Aplicar as alterações?", zh: "应用更改？", es: "¿Aplicar los cambios?", de: "Änderungen anwenden?", fr: "Appliquer les modifications ?", tr: "Değişiklikler uygulansın mı?", tw: "要套用變更嗎？", ar: "هل تريد تطبيق التغييرات؟", uk: "Застосувати зміни?", pl: "Zastosować zmiany?"), t!("Применить", "Apply", ja: "適用", pt: "Aplicar", zh: "应用", es: "Aplicar", de: "Anwenden", fr: "Appliquer", tr: "Uygula", tw: "套用", ar: "تطبيق", uk: "Застосувати", pl: "Zastosuj"), false)
             };
             let danger = danger || shell_step(&steps);
             ask(hwnd, Dialog { title: title.into(), text, ok: ok.into(), danger, act: Act::Plan(PlanSource::Custom, steps) });
@@ -1410,7 +1410,7 @@ thread_local! { static LANG_HOVER: Cell<usize> = const { Cell::new(usize::MAX) }
 thread_local! { static LANG_ANIM: Cell<Option<(std::time::Instant, i32, i32)>> = const { Cell::new(None) }; } // opened at, final x, y
 const LANG_ANIM_MS: f32 = 160.0;
 pub(crate) const WM_LANG_DONE: u32 = WM_APP + 9; // a language was picked in the list: say that a restart is needed
-const LANGS: [i18n::Lang; 12] = [i18n::Lang::En, i18n::Lang::Ru, i18n::Lang::Ja, i18n::Lang::Pt, i18n::Lang::Zh, i18n::Lang::Cs, i18n::Lang::Es, i18n::Lang::De, i18n::Lang::Fr, i18n::Lang::Tr, i18n::Lang::ZhTw, i18n::Lang::Ko];
+const LANGS: [i18n::Lang; 15] = [i18n::Lang::En, i18n::Lang::Ru, i18n::Lang::Ja, i18n::Lang::Pt, i18n::Lang::Zh, i18n::Lang::Cs, i18n::Lang::Es, i18n::Lang::De, i18n::Lang::Fr, i18n::Lang::Tr, i18n::Lang::ZhTw, i18n::Lang::Ko, i18n::Lang::Uk, i18n::Lang::Ar, i18n::Lang::Pl];
 
 unsafe fn lang_scale() -> f32 {
     let dc = GetDC(null_mut());

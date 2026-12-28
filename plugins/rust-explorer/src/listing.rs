@@ -11,36 +11,7 @@ thread_local! {
     pub(super) static BCTX: std::cell::Cell<BucketCtx> = const { std::cell::Cell::new(BucketCtx { today: 0, off: 0, week_start: 0, last_week_start: 0, month_start: 0, prev_month_start: 0, year_start: 0 }) };
 }
 
-/// Windows' sort key of a name: comparing two keys gives Explorer's own name order, where numbers count by value, so "2"
-/// comes before "10" and "1-9" before "1-10". Not `StrCmpLogicalW`: it answers in a circle for digits like `²`
-/// ("11" < "²" < "9" < "11"), and a sort that notices panics, which ends the process.
-pub(super) fn name_key(s: &str) -> Vec<u8> {
-    use windows_sys::Win32::Globalization::{LCMAP_SORTKEY, LCMapStringEx, NORM_IGNORECASE, SORT_DIGITSASNUMBERS};
-    let mut scratch = [0u16; 256];
-    let long;
-    let u = if s.len() <= scratch.len() {
-        // UTF-16 needs at most as many code units as the UTF-8 byte count.
-        let mut n = 0;
-        for unit in s.encode_utf16() {
-            scratch[n] = unit;
-            n += 1;
-        }
-        &scratch[..n]
-    } else {
-        long = s.encode_utf16().collect::<Vec<_>>();
-        long.as_slice()
-    };
-    // SAFETY: the source is `u.len()` characters long; for a sort key the size of `to` is in bytes, and nothing is written past it.
-    let map = |to: *mut u8, n: usize| unsafe {
-        LCMapStringEx(ptr::null(), LCMAP_SORTKEY | NORM_IGNORECASE | SORT_DIGITSASNUMBERS, u.as_ptr(), u.len() as i32, to.cast(), n as i32, ptr::null(), ptr::null(), 0).max(0) as usize
-    };
-    let mut b = [0u8; 256];
-    let n = map(b.as_mut_ptr(), b.len());
-    if n > 0 || u.is_empty() { return b[..n].to_vec(); }
-    let mut v = vec![0; map(ptr::null_mut(), 0)]; // a very long one: ask for its size first
-    if !v.is_empty() { map(v.as_mut_ptr(), v.len()); }
-    v
-}
+pub(super) use winrust_common::files::name_key;
 
 /// Sorts by a key made once per item; equal ones keep their order, both ways.
 pub(super) fn sort_by<T, K: Ord>(v: &mut [T], asc: bool, key: impl Fn(&T) -> K) {
@@ -73,14 +44,14 @@ pub(super) fn sort_rows(rows: &mut [Row], col: usize, asc: bool, grouped: bool) 
 /// The date headings of "Group by date", in bucket order: shown above the rows of each group.
 pub(super) fn bucket_name(i: usize) -> &'static str {
     [
-        t!("Сегодня", "Today", ja: "今日", pt: "Hoje", zh: "今天", es: "Hoy", de: "Heute", fr: "Aujourd’hui", tr: "Bugün", tw: "今天"),
-        t!("Вчера", "Yesterday", ja: "昨日", pt: "Ontem", zh: "昨天", es: "Ayer", de: "Gestern", fr: "Hier", tr: "Dün", tw: "昨天"),
-        t!("Ранее на этой неделе", "Earlier this week", ja: "今週", pt: "No início desta semana", zh: "本周早些时候", es: "Anteriormente esta semana", de: "Früher in dieser Woche", fr: "Plus tôt cette semaine", tr: "Bu hafta", tw: "本週較早"),
-        t!("На прошлой неделе", "Last week", ja: "先週", pt: "Semana passada", zh: "上周", es: "La semana pasada", de: "Letzte Woche", fr: "La semaine dernière", tr: "Geçen hafta", tw: "上週"),
-        t!("Ранее в этом месяце", "Earlier this month", ja: "今月", pt: "No início deste mês", zh: "本月早些时候", es: "Anteriormente este mes", de: "Früher in diesem Monat", fr: "Plus tôt ce mois-ci", tr: "Bu ay", tw: "本月較早"),
-        t!("В прошлом месяце", "Last month", ja: "先月", pt: "Mês passado", zh: "上个月", es: "El mes pasado", de: "Letzter Monat", fr: "Le mois dernier", tr: "Geçen ay", tw: "上個月"),
-        t!("Ранее в этом году", "Earlier this year", ja: "今年", pt: "No início deste ano", zh: "今年早些时候", es: "Anteriormente este año", de: "Früher in diesem Jahr", fr: "Plus tôt cette année", tr: "Bu yıl", tw: "今年較早"),
-        t!("Давно", "A long time ago", ja: "ずっと前", pt: "Há muito tempo", zh: "很久以前", es: "Hace mucho tiempo", de: "Vor langer Zeit", fr: "Il y a longtemps", tr: "Uzun zaman önce", tw: "很久以前"),
+        t!("Сегодня", "Today", ja: "今日", pt: "Hoje", zh: "今天", es: "Hoy", de: "Heute", fr: "Aujourd’hui", tr: "Bugün", tw: "今天", ar: "اليوم", uk: "Сьогодні", pl: "Dzisiaj"),
+        t!("Вчера", "Yesterday", ja: "昨日", pt: "Ontem", zh: "昨天", es: "Ayer", de: "Gestern", fr: "Hier", tr: "Dün", tw: "昨天", ar: "أمس", uk: "Учора", pl: "Wczoraj"),
+        t!("Ранее на этой неделе", "Earlier this week", ja: "今週", pt: "No início desta semana", zh: "本周早些时候", es: "Anteriormente esta semana", de: "Früher in dieser Woche", fr: "Plus tôt cette semaine", tr: "Bu hafta", tw: "本週較早", ar: "في وقت سابق من هذا الأسبوع", uk: "Раніше цього тижня", pl: "Wcześniej w tym tygodniu"),
+        t!("На прошлой неделе", "Last week", ja: "先週", pt: "Semana passada", zh: "上周", es: "La semana pasada", de: "Letzte Woche", fr: "La semaine dernière", tr: "Geçen hafta", tw: "上週", ar: "الأسبوع الماضي", uk: "Минулого тижня", pl: "W zeszłym tygodniu"),
+        t!("Ранее в этом месяце", "Earlier this month", ja: "今月", pt: "No início deste mês", zh: "本月早些时候", es: "Anteriormente este mes", de: "Früher in diesem Monat", fr: "Plus tôt ce mois-ci", tr: "Bu ay", tw: "本月較早", ar: "في وقت سابق من هذا الشهر", uk: "Раніше цього місяця", pl: "Wcześniej w tym miesiącu"),
+        t!("В прошлом месяце", "Last month", ja: "先月", pt: "Mês passado", zh: "上个月", es: "El mes pasado", de: "Letzter Monat", fr: "Le mois dernier", tr: "Geçen ay", tw: "上個月", ar: "الشهر الماضي", uk: "Минулого місяця", pl: "W zeszłym miesiącu"),
+        t!("Ранее в этом году", "Earlier this year", ja: "今年", pt: "No início deste ano", zh: "今年早些时候", es: "Anteriormente este año", de: "Früher in diesem Jahr", fr: "Plus tôt cette année", tr: "Bu yıl", tw: "今年較早", ar: "في وقت سابق من هذا العام", uk: "Раніше цього року", pl: "Wcześniej w tym roku"),
+        t!("Давно", "A long time ago", ja: "ずっと前", pt: "Há muito tempo", zh: "很久以前", es: "Hace mucho tiempo", de: "Vor langer Zeit", fr: "Il y a longtemps", tr: "Uzun zaman önce", tw: "很久以前", ar: "منذ زمن طويل", uk: "Давно", pl: "Dawno temu"),
     ][i]
 }
 
@@ -329,9 +300,9 @@ pub(super) fn resort_by_size(list: HWND) -> bool {
 
 /// Explorer's "Type" column in short form: "File folder", "TXT file", "File".
 pub(super) fn type_text(name: &str, dir: bool) -> String {
-    if dir { return t!("Папка с файлами", "File folder", ja: "ファイル フォルダー", pt: "Pasta de arquivos", zh: "文件夹", es: "Carpeta de archivos", de: "Dateiordner", fr: "Dossier", tr: "Dosya klasörü", tw: "檔案資料夾").into(); }
+    if dir { return t!("Папка с файлами", "File folder", ja: "ファイル フォルダー", pt: "Pasta de arquivos", zh: "文件夹", es: "Carpeta de archivos", de: "Dateiordner", fr: "Dossier", tr: "Dosya klasörü", tw: "檔案資料夾", ar: "مجلد ملفات", uk: "Тека з файлами", pl: "Folder plików").into(); }
     let file = name.rsplit('\\').next().unwrap_or(name);
-    match file.rsplit_once('.') { Some((stem, e)) if !stem.is_empty() && !e.is_empty() => tf!("Файл {}", "{} file", ja: "{} ファイル", pt: "Arquivo {}", zh: "{} 文件", es: "Archivo {}", de: "{}-Datei", fr: "{} fichier", tr: "{} dosyası", tw: "{} 檔案", e.to_uppercase()), _ => t!("Файл", "File", ja: "ファイル", pt: "Arquivo", zh: "文件", es: "Archivo", de: "Datei", fr: "Fichier", tr: "Dosya", tw: "檔案").into() }
+    match file.rsplit_once('.') { Some((stem, e)) if !stem.is_empty() && !e.is_empty() => tf!("Файл {}", "{} file", ja: "{} ファイル", pt: "Arquivo {}", zh: "{} 文件", es: "Archivo {}", de: "{}-Datei", fr: "{} fichier", tr: "{} dosyası", tw: "{} 檔案", ar: "ملف {}", uk: "Файл {}", pl: "Plik {}", e.to_uppercase()), _ => t!("Файл", "File", ja: "ファイル", pt: "Arquivo", zh: "文件", es: "Archivo", de: "Datei", fr: "Fichier", tr: "Dosya", tw: "檔案", uk: "Файл", pl: "Plik").into() }
 }
 
 /// Explorer shows file sizes in KB; the bigger ones read better in MB / GB.
@@ -362,7 +333,8 @@ pub(super) fn rows_of(dir: &PathBuf) -> Option<Vec<Row>> {
     }
     let grouped = group_on(dir);
     if sh::is_portable(dir) {
-        let mut rows: Vec<Row> = sh::portable_rows(dir)?.into_iter().map(|(name, folder)| Row { name, dir: folder, size: if folder { SIZE_UNKNOWN } else { 0 }, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }).collect();
+        // The Shell enumeration has names and types, not byte lengths. Unknown is not a zero-byte file.
+        let mut rows: Vec<Row> = sh::portable_rows(dir)?.into_iter().map(|(name, folder)| Row { name, dir: folder, size: SIZE_UNKNOWN, time: 0, icon: -1, thumb: -2, hdr: false, grp: -1 }).collect();
         sort_rows(&mut rows, SORT_COL.load(Relaxed), SORT_ASC.load(Relaxed), false);
         return Some(rows);
     }
@@ -535,10 +507,19 @@ pub(super) fn sync_group_state() {
     }
 }
 
+/// What the grouped icon list was filled with: the list, the picture size, and each item's label and group.
+type Filled = (isize, i32, Vec<(String, i32)>);
+thread_local! { static FILLED: RefCell<Option<Filled>> = const { RefCell::new(None) }; }
+
+/// An item of the grouped icon list was changed in place: the next load fills it again.
+pub(super) fn icon_groups_changed() { FILLED.set(None); }
+
 /// Fills the grouped icon list (a real, non-virtual list view, so the system draws the date groups and folds them on a
 /// click): one group per date heading present, items in the details order inside each group.
 /// Pictures are asked for as items are painted (LVN_GETDISPINFO), so a big folder does not load them all.
 /// `keep` = the same folder is being reloaded: stay where the user scrolled to.
+/// Filling takes the list view about half a second per thousand items, so a folder opened again with the same items (other
+/// folders use the other list) keeps them, and their places.
 pub(super) unsafe fn fill_icon_groups(list: HWND, keep: bool) {
     let (specs, present, collapsed) = ST.with_borrow(|st| {
         let mut present = [false; 8];
@@ -550,10 +531,36 @@ pub(super) unsafe fn fill_icon_groups(list: HWND, keep: bool) {
         (specs, present, st.collapsed)
     });
     let mut was = POINT { x: 0, y: 0 };
+    if keep { put(list, LVM_GETORIGIN, 0, &mut was as *mut _ as isize); }
+    let fill = Some((list as isize, thumb(), specs));
+    if FILLED.with_borrow(|f| *f != fill) { unsafe { insert_icon_groups(list, &fill.as_ref().unwrap().2, present) }; }
+    FILLED.set(fill);
     unsafe {
-        if keep { put(list, LVM_GETORIGIN, 0, &mut was as *mut _ as isize); }
+        let mut none: LVITEMW = std::mem::zeroed();
+        none.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+        put(list, LVM_SETITEMSTATE, usize::MAX, &none as *const _ as isize);
+        for b in 0..8usize {
+            if !present[b] { continue; }
+            let mut g: LVGROUP = std::mem::zeroed();
+            g.cbSize = size_of::<LVGROUP>() as u32;
+            g.mask = LVGF_STATE;
+            g.iGroupId = b as i32 + 1;
+            g.stateMask = LVGS_COLLAPSED;
+            g.state = if collapsed & (1 << b) != 0 { LVGS_COLLAPSIBLE | LVGS_COLLAPSED } else { LVGS_COLLAPSIBLE };
+            put(list, LVM_SETGROUPINFO, b + 1, &g as *const _ as isize);
+        }
+    }
+    let mut now = POINT { x: 0, y: 0 };
+    put(list, LVM_GETORIGIN, 0, &mut now as *mut _ as isize);
+    put(list, LVM_SCROLL, 0, (was.y - now.y) as isize);
+}
+
+unsafe fn insert_icon_groups(list: HWND, specs: &[(String, i32)], present: [bool; 8]) {
+    unsafe {
+        // else the list measures every name again for each of the steps below: seconds in a big folder
+        put(list, WM_SETREDRAW, 0, 0);
         put(list, LVM_DELETEALLITEMS, 0, 0);
-        put(list, LVM_ENABLEGROUPVIEW, 0, 0);
+        put(list, LVM_ENABLEGROUPVIEW, 1, 0);
         for b in 0..8usize { put(list, LVM_REMOVEGROUP, b + 1, 0); }
         for b in 0..8usize {
             if !present[b] { continue; }
@@ -579,23 +586,8 @@ pub(super) unsafe fn fill_icon_groups(list: HWND, keep: bool) {
             it.iImage = -1; // I_IMAGECALLBACK
             put(list, LVM_INSERTITEMW, 0, &it as *const _ as isize);
         }
-        put(list, LVM_ENABLEGROUPVIEW, 1, 0);
+        put(list, WM_SETREDRAW, 1, 0);
         ui::fit_group_metrics(list); // every heading row (folded or not) is one ROW_H tall
-        for b in 0..8usize {
-            if collapsed & (1 << b) == 0 { continue; }
-            let mut g: LVGROUP = std::mem::zeroed();
-            g.cbSize = size_of::<LVGROUP>() as u32;
-            g.mask = LVGF_STATE;
-            g.iGroupId = b as i32 + 1;
-            g.stateMask = LVGS_COLLAPSED;
-            g.state = LVGS_COLLAPSIBLE | LVGS_COLLAPSED;
-            put(list, LVM_SETGROUPINFO, b + 1, &g as *const _ as isize);
-        }
-    }
-    if keep {
-        let mut now = POINT { x: 0, y: 0 };
-        put(list, LVM_GETORIGIN, 0, &mut now as *mut _ as isize);
-        put(list, LVM_SCROLL, 0, (was.y - now.y) as isize);
     }
 }
 

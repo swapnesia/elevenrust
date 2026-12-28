@@ -15,7 +15,7 @@ pub(super) const GROUP_CARD_W: i32 = 400;
 pub(super) const GROUP_TITLE_H: i32 = 48;
 pub(super) const GROUP_ANIM_MS: f32 = 140.0;
 pub(super) const TILE_GLIDE_MS: f32 = 220.0;
-pub(super) const CARET_TIMER_ID: usize = 7;
+pub(super) const CARET_TIMER_ID: usize = 9;
 
 #[derive(Clone, Copy)]
 pub(super) struct OpenPinGroup {
@@ -113,7 +113,7 @@ pub(super) fn default_group_name() -> &'static str {
         fr: "Nouveau groupe",
         tr: "Yeni grup",
         tw: "新群組",
-        ko: "새 그룹"
+        ko: "새 그룹", ar: "مجموعة جديدة", uk: "Нова група", pl: "Nowa grupa"
     )
 }
 
@@ -218,7 +218,7 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
                 fr: "Épinglés",
                 tr: "Sabitlenenler",
                 tw: "已釘選",
-                ko: "고정됨"
+                ko: "고정됨", ar: "المثبتة", uk: "Закріплені", pl: "Przypięte"
             ),
             top: y,
             bottom: y + START_HEADER_H,
@@ -242,7 +242,7 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
 
     if recent_count > 0 {
         nodes.push(StartNode::SectionHeader {
-            text: t!("Недавние", "Recent", zh: "最近使用", tw: "最近使用"),
+            text: t!("Недавние", "Recent", zh: "最近使用", tw: "最近使用", ar: "الأخيرة", uk: "Нещодавні", pl: "Ostatnie"),
             top: y,
             bottom: y + START_HEADER_H,
         });
@@ -258,7 +258,7 @@ pub(super) fn start_layout(w: i32) -> StartLayout {
     {
         nodes.push(StartNode::SectionHeader {
             text: if query_empty {
-                t!("Все приложения", "All apps", ja: "すべてのアプリ", pt: "Todos os aplicativos", zh: "所有应用", es: "Todas las aplicaciones", de: "Alle Anwendungen", fr: "Toutes les applications", tr: "Tüm uygulamalar", tw: "所有應用程式", ko: "모든 앱")
+                t!("Все приложения", "All apps", ja: "すべてのアプリ", pt: "Todos os aplicativos", zh: "所有应用", es: "Todas las aplicaciones", de: "Alle Anwendungen", fr: "Toutes les applications", tr: "Tüm uygulamalar", tw: "所有應用程式", ko: "모든 앱", ar: "جميع التطبيقات", uk: "Усі програми", pl: "Wszystkie aplikacje")
             } else {
                 t!("Найденные приложения", "Matching apps", ja: "一致するアプリ", pt: "Aplicativos encontrados", zh: "匹配的应用", es: "Aplicaciones encontradas", de: "Gefundene Anwendungen", fr: "Applications trouvées", tr: "Eşleşen uygulamalar", tw: "相符的應用程式", ko: "일치하는 앱")
             },

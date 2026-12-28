@@ -1,5 +1,5 @@
 //! rust-explorer: Ctrl+Z / Ctrl+Y — undo and redo file operations made through this window
-//! (rename, new folder / file, delete to the Recycle Bin, and paste when the destination is known).
+//! (rename, new folder / file, delete to the Recycle Bin, paste when the destination is known, and desktop icon layouts).
 //! (split out of main.rs; shares its items through `super::*`).
 
 use super::*;
@@ -14,6 +14,7 @@ pub(super) enum UndoAction {
     Created { path: PathBuf, dir: bool }, // undo: remove; redo: create the same kind again
     Move(Vec<(PathBuf, PathBuf)>), // (original, now): undo moves back; redo moves forward
     Copy(Vec<(PathBuf, PathBuf)>), // (source, destination): undo deletes destinations; redo copies again
+    Layout { before: String, after: String }, // desktop icon positions: undo applies before; redo applies after
 }
 
 struct UndoStack<T> {
@@ -140,6 +141,12 @@ pub(super) fn record_created(path: &Path, dir: bool) {
     record(UndoAction::Created { path: path.to_path_buf(), dir });
 }
 
+pub(super) fn record_layout(before: String, after: String) {
+    if !before.is_empty() && !after.is_empty() && before != after {
+        record(UndoAction::Layout { before, after });
+    }
+}
+
 fn rename_action(from: &Path, new: &str) -> Option<UndoAction> {
     from.file_name().is_some_and(|n| n != std::ffi::OsStr::new(new)).then(|| UndoAction::Rename { from: from.to_path_buf(), to: from.with_file_name(new) })
 }
@@ -243,15 +250,15 @@ pub(super) fn wait_for_deletes() {
 }
 
 fn already_exists_text(path: &Path) -> String {
-    tf!("Уже существует: {}", "Already exists: {}", ja: "既に存在します: {}", pt: "Já existe: {}", zh: "已存在：{}", es: "Ya existe: {}", de: "Bereits vorhanden: {}", fr: "Existe déjà : {}", tr: "Zaten var: {}", tw: "已存在：{}", ko: "이미 있습니다: {}", path.display())
+    tf!("Уже существует: {}", "Already exists: {}", ja: "既に存在します: {}", pt: "Já existe: {}", zh: "已存在：{}", es: "Ya existe: {}", de: "Bereits vorhanden: {}", fr: "Existe déjà : {}", tr: "Zaten var: {}", tw: "已存在：{}", ko: "이미 있습니다: {}", ar: "موجود بالفعل: {}", uk: "Уже існує: {}", pl: "Już istnieje: {}", path.display())
 }
 
 fn not_found_text(path: &Path) -> String {
-    tf!("Не найдено: {}", "Not found: {}", ja: "見つかりません: {}", pt: "Não encontrado: {}", zh: "找不到：{}", es: "No encontrado: {}", de: "Nicht gefunden: {}", fr: "Introuvable : {}", tr: "Bulunamadı: {}", tw: "找不到：{}", ko: "찾을 수 없습니다: {}", path.display())
+    tf!("Не найдено: {}", "Not found: {}", ja: "見つかりません: {}", pt: "Não encontrado: {}", zh: "找不到：{}", es: "No encontrado: {}", de: "Nicht gefunden: {}", fr: "Introuvable : {}", tr: "Bulunamadı: {}", tw: "找不到：{}", ko: "찾을 수 없습니다: {}", ar: "غير موجود: {}", uk: "Не знайдено: {}", pl: "Nie znaleziono: {}", path.display())
 }
 
 fn moved_missing_text(path: &Path) -> String {
-    tf!("Перемещённый объект не найден: {}", "The moved item is no longer there: {}", ja: "移動した項目はもうありません: {}", pt: "O item movido não está mais lá: {}", zh: "找不到被移动的项目：{}", es: "El elemento movido ya no está ahí: {}", de: "Das verschobene Element ist nicht mehr vorhanden: {}", fr: "L’élément déplacé n’est plus là : {}", tr: "Taşınan öğe artık orada değil: {}", tw: "找不到被移動的項目：{}", ko: "이동한 항목이 더 이상 없습니다: {}", path.display())
+    tf!("Перемещённый объект не найден: {}", "The moved item is no longer there: {}", ja: "移動した項目はもうありません: {}", pt: "O item movido não está mais lá: {}", zh: "找不到被移动的项目：{}", es: "El elemento movido ya no está ahí: {}", de: "Das verschobene Element ist nicht mehr vorhanden: {}", fr: "L’élément déplacé n’est plus là : {}", tr: "Taşınan öğe artık orada değil: {}", tw: "找不到被移動的項目：{}", ko: "이동한 항목이 더 이상 없습니다: {}", ar: "لم يعد العنصر المنقول موجودًا هناك: {}", uk: "Переміщений елемент не знайдено: {}", pl: "Przeniesionego elementu już tam nie ma: {}", path.display())
 }
 
 /// Removes a folder / empty file made by New folder / New text document, never anything that has been filled in
@@ -264,17 +271,17 @@ fn remove_created(path: &Path) -> Result<(), String> {
     };
     let kind = md.file_type();
     if kind.is_symlink() {
-        return Err(tf!("Объект {} теперь является ссылкой и не был удалён", "The item {} is now a link and was not removed", ja: "項目 {} はリンクになったため削除されませんでした", pt: "O item {} agora é um link e não foi removido", zh: "项目 {} 现在是一个链接，因此未删除", es: "El elemento {} ahora es un vínculo y no se eliminó", de: "Das Element {} ist jetzt eine Verknüpfung und wurde nicht entfernt", fr: "L’élément {} est maintenant un lien et n’a pas été supprimé", tr: "{} artık bir bağlantı olduğu için kaldırılmadı", tw: "項目 {} 現在是連結，因此未刪除", ko: "항목 {}이(가) 이제 링크이므로 삭제하지 않았습니다", path.display()));
+        return Err(tf!("Объект {} теперь является ссылкой и не был удалён", "The item {} is now a link and was not removed", ja: "項目 {} はリンクになったため削除されませんでした", pt: "O item {} agora é um link e não foi removido", zh: "项目 {} 现在是一个链接，因此未删除", es: "El elemento {} ahora es un vínculo y no se eliminó", de: "Das Element {} ist jetzt eine Verknüpfung und wurde nicht entfernt", fr: "L’élément {} est maintenant un lien et n’a pas été supprimé", tr: "{} artık bir bağlantı olduğu için kaldırılmadı", tw: "項目 {} 現在是連結，因此未刪除", ko: "항목 {}이(가) 이제 링크이므로 삭제하지 않았습니다", ar: "أصبح العنصر {} رابطًا الآن ولم تتم إزالته", uk: "Елемент {} тепер є посиланням і його не було видалено", pl: "Element {} jest teraz łączem i nie został usunięty", path.display()));
     }
     if kind.is_dir() {
         let empty = fs::read_dir(path).map_err(|e| format!("{}: {e}", path.display()))?.next().is_none();
-        if !empty { return Err(tf!("Папка {} не пуста", "The folder {} is not empty", ja: "フォルダー {} は空ではありません", pt: "A pasta {} não está vazia", zh: "文件夹 {} 不为空", es: "La carpeta {} no está vacía", de: "Der Ordner {} ist nicht leer", fr: "Le dossier {} n’est pas vide", tr: "{} klasörü boş değil", tw: "資料夾 {} 不是空的", ko: "{} 폴더가 비어 있지 않습니다", path.display())); }
+        if !empty { return Err(tf!("Папка {} не пуста", "The folder {} is not empty", ja: "フォルダー {} は空ではありません", pt: "A pasta {} não está vazia", zh: "文件夹 {} 不为空", es: "La carpeta {} no está vacía", de: "Der Ordner {} ist nicht leer", fr: "Le dossier {} n’est pas vide", tr: "{} klasörü boş değil", tw: "資料夾 {} 不是空的", ko: "{} 폴더가 비어 있지 않습니다", ar: "المجلد {} غير فارغ", uk: "Тека {} не порожня", pl: "Folder {} nie jest pusty", path.display())); }
         fs::remove_dir(path).map_err(|e| format!("{}: {e}", path.display()))
     } else if kind.is_file() {
-        if md.len() != 0 { return Err(tf!("Файл {} был изменён", "The file {} has been changed", ja: "ファイル {} は変更されています", pt: "O arquivo {} foi alterado", zh: "文件 {} 已被修改", es: "El archivo {} ha cambiado", de: "Die Datei {} wurde geändert", fr: "Le fichier {} a été modifié", tr: "{} dosyası değiştirildi", tw: "檔案 {} 已被修改", ko: "{} 파일이 변경되었습니다", path.display())); }
+        if md.len() != 0 { return Err(tf!("Файл {} был изменён", "The file {} has been changed", ja: "ファイル {} は変更されています", pt: "O arquivo {} foi alterado", zh: "文件 {} 已被修改", es: "El archivo {} ha cambiado", de: "Die Datei {} wurde geändert", fr: "Le fichier {} a été modifié", tr: "{} dosyası değiştirildi", tw: "檔案 {} 已被修改", ko: "{} 파일이 변경되었습니다", ar: "تغيّر الملف {}", uk: "Файл {} було змінено", pl: "Plik {} został zmieniony", path.display())); }
         fs::remove_file(path).map_err(|e| format!("{}: {e}", path.display()))
     } else {
-        Err(tf!("Объект {} больше не является обычным файлом или папкой", "The item {} is no longer a regular file or folder", ja: "項目 {} は通常のファイルまたはフォルダーではなくなりました", pt: "O item {} não é mais um arquivo ou pasta comum", zh: "项目 {} 不再是普通文件或文件夹", es: "El elemento {} ya no es un archivo o carpeta normal", de: "Das Element {} ist kein normaler Datei- oder Ordner mehr", fr: "L’élément {} n’est plus un fichier ou dossier ordinaire", tr: "{} artık normal bir dosya veya klasör değil", tw: "項目 {} 不再是普通檔案或資料夾", ko: "항목 {}이(가) 더 이상 일반 파일이나 폴더가 아닙니다", path.display()))
+        Err(tf!("Объект {} больше не является обычным файлом или папкой", "The item {} is no longer a regular file or folder", ja: "項目 {} は通常のファイルまたはフォルダーではなくなりました", pt: "O item {} não é mais um arquivo ou pasta comum", zh: "项目 {} 不再是普通文件或文件夹", es: "El elemento {} ya no es un archivo o carpeta normal", de: "Das Element {} ist kein normaler Datei- oder Ordner mehr", fr: "L’élément {} n’est plus un fichier ou dossier ordinaire", tr: "{} artık normal bir dosya veya klasör değil", tw: "項目 {} 不再是普通檔案或資料夾", ko: "항목 {}이(가) 더 이상 일반 파일이나 폴더가 아닙니다", ar: "لم يعد العنصر {} ملفًا أو مجلدًا عاديًا", uk: "Елемент {} більше не є звичайним файлом або текою", pl: "Element {} nie jest już zwykłym plikiem ani folderem", path.display()))
     }
 }
 
@@ -364,7 +371,7 @@ fn move_back(h: HWND, pairs: &[(PathBuf, PathBuf)]) -> UndoOutcome {
     UndoOutcome {
         remaining: (!remaining.is_empty()).then_some(UndoAction::Move(remaining)),
         completed: (!completed.is_empty()).then_some(UndoAction::Move(completed)),
-        error: (!errors.is_empty()).then(|| tf!("Не удалось переместить обратно:\n{}", "Couldn't move back:\n{}", ja: "元に戻せませんでした:\n{}", pt: "Não foi possível mover de volta:\n{}", zh: "无法移回：\n{}", es: "No se pudo mover de vuelta:\n{}", de: "Konnte nicht zurückverschoben werden:\n{}", fr: "Impossible de remettre en place :\n{}", tr: "Geri taşınamadı:\n{}", tw: "無法移回：\n{}", ko: "다시 이동할 수 없습니다:\n{}", errors.join("\n"))),
+        error: (!errors.is_empty()).then(|| tf!("Не удалось переместить обратно:\n{}", "Couldn't move back:\n{}", ja: "元に戻せませんでした:\n{}", pt: "Não foi possível mover de volta:\n{}", zh: "无法移回：\n{}", es: "No se pudo mover de vuelta:\n{}", de: "Konnte nicht zurückverschoben werden:\n{}", fr: "Impossible de remettre en place :\n{}", tr: "Geri taşınamadı:\n{}", tw: "無法移回：\n{}", ko: "다시 이동할 수 없습니다:\n{}", ar: "تعذر إعادة النقل:\n{}", uk: "Не вдалося перемістити назад:\n{}", pl: "Nie udało się przenieść z powrotem:\n{}", errors.join("\n"))),
     }
 }
 
@@ -471,7 +478,7 @@ fn perform_undo(h: HWND, action: &UndoAction) -> UndoOutcome {
             UndoOutcome {
                 remaining: (!remaining.is_empty()).then_some(UndoAction::Recycle(remaining)),
                 completed: (!completed.is_empty()).then_some(UndoAction::Recycle(completed)),
-                error: (!failed_text.is_empty()).then(|| tf!("Не удалось восстановить:\n{}", "Couldn't restore:\n{}", ja: "元に戻せませんでした:\n{}", pt: "Não foi possível restaurar:\n{}", zh: "无法还原：\n{}", es: "No se pudo restaurar:\n{}", de: "Konnte nicht wiederhergestellt werden:\n{}", fr: "Impossible de restaurer :\n{}", tr: "Geri yüklenemedi:\n{}", tw: "無法還原：\n{}", ko: "복원할 수 없습니다:\n{}", failed_text.join("\n"))),
+                error: (!failed_text.is_empty()).then(|| tf!("Не удалось восстановить:\n{}", "Couldn't restore:\n{}", ja: "元に戻せませんでした:\n{}", pt: "Não foi possível restaurar:\n{}", zh: "无法还原：\n{}", es: "No se pudo restaurar:\n{}", de: "Konnte nicht wiederhergestellt werden:\n{}", fr: "Impossible de restaurer :\n{}", tr: "Geri yüklenemedi:\n{}", tw: "無法還原：\n{}", ko: "복원할 수 없습니다:\n{}", ar: "تعذرت الاستعادة:\n{}", uk: "Не вдалося відновити:\n{}", pl: "Nie udało się przywrócić:\n{}", failed_text.join("\n"))),
             }
         }
         UndoAction::Created { path, dir: _ } => match remove_created(path) {
@@ -494,6 +501,10 @@ fn perform_undo(h: HWND, action: &UndoAction) -> UndoOutcome {
                 error,
             }
         }
+        UndoAction::Layout { before, .. } => match layouts::apply_snapshot(before) {
+            Ok(()) => done(action.clone()),
+            Err(e) => failed(action.clone(), e),
+        },
     }
 }
 
@@ -534,15 +545,19 @@ fn perform_redo(h: HWND, action: &UndoAction) -> UndoOutcome {
         },
         UndoAction::Move(pairs) => move_forward(h, pairs),
         UndoAction::Copy(pairs) => copy_forward(h, pairs),
+        UndoAction::Layout { after, .. } => match layouts::apply_snapshot(after) {
+            Ok(()) => done(action.clone()),
+            Err(e) => failed(action.clone(), e),
+        },
     }
 }
 
 fn unsupported_text() -> &'static str {
-    t!("Это действие нельзя отменить", "This action can't be undone", ja: "この操作は元に戻せません", pt: "Esta ação não pode ser desfeita", zh: "此操作无法撤销", es: "Esta acción no se puede deshacer", de: "Diese Aktion kann nicht rückgängig gemacht werden", fr: "Cette action ne peut pas être annulée", tr: "Bu işlem geri alınamaz", tw: "此操作無法復原", ko: "이 작업은 실행 취소할 수 없습니다")
+    t!("Это действие нельзя отменить", "This action can't be undone", ja: "この操作は元に戻せません", pt: "Esta ação não pode ser desfeita", zh: "此操作无法撤销", es: "Esta acción no se puede deshacer", de: "Diese Aktion kann nicht rückgängig gemacht werden", fr: "Cette action ne peut pas être annulée", tr: "Bu işlem geri alınamaz", tw: "此操作無法復原", ko: "이 작업은 실행 취소할 수 없습니다", ar: "لا يمكن التراجع عن هذا الإجراء", uk: "Цю дію не можна скасувати", pl: "Tej czynności nie można cofnąć")
 }
 
 fn wait_text() -> &'static str {
-    t!("Дождитесь окончания текущей операции", "Wait for the current file operation to finish", ja: "現在のファイル操作が終わるまでお待ちください", pt: "Aguarde o término da operação de arquivo atual", zh: "请等待当前文件操作完成", es: "Espere a que termine la operación de archivo actual", de: "Warten Sie, bis der aktuelle Dateivorgang beendet ist", fr: "Attendez la fin de l’opération de fichier en cours", tr: "Mevcut dosya işleminin bitmesini bekleyin", tw: "請等待目前的檔案操作完成", ko: "현재 파일 작업이 끝날 때까지 기다리세요")
+    t!("Дождитесь окончания текущей операции", "Wait for the current file operation to finish", ja: "現在のファイル操作が終わるまでお待ちください", pt: "Aguarde o término da operação de arquivo atual", zh: "请等待当前文件操作完成", es: "Espere a que termine la operación de archivo actual", de: "Warten Sie, bis der aktuelle Dateivorgang beendet ist", fr: "Attendez la fin de l’opération de fichier en cours", tr: "Mevcut dosya işleminin bitmesini bekleyin", tw: "請等待目前的檔案操作完成", ko: "현재 파일 작업이 끝날 때까지 기다리세요", ar: "انتظر انتهاء عملية الملف الحالية", uk: "Дочекайтеся завершення поточної операції", pl: "Poczekaj na zakończenie bieżącej operacji na plikach")
 }
 
 /// Ctrl+Z: undo the last operation recorded by this window.

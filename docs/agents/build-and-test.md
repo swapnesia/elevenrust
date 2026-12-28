@@ -20,8 +20,9 @@ the installer embeds them (`build.rs`) and does not compile with an empty payloa
 | Only the plugins | `scripts\build-plugins.ps1` |
 | Only the installer (needs a filled `payload\`) | `cargo build --release -p plugin-launcher` |
 
-Every workspace exe lands in `target\release`. Close a running `plugin-launcher.exe` before rebuilding. The embedded exe list is
-`payload.txt`.
+The scripts copy Cargo's reported release artifacts (normally in `target\release`, or under `CARGO_TARGET_DIR` when set).
+Close a running `plugin-launcher.exe` before rebuilding. The embedded exe list is `payload.txt`. The launcher stores them in
+one static table: a generated const table can duplicate all 17 plugin images across debug codegen units and overflow REL32.
 
 ## Tests
 

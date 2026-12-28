@@ -49,6 +49,9 @@ fn in_language(lang: Lang) -> WallpaperCopy {
         Lang::ZhTw => ("桌面背景", "讓內建桌布配合佈景主題",
             "色彩模式或輔色變更時自動更新。", "個人桌布不會變更。",
             "無法儲存桌布設定"),
+        Lang::Uk => ("Шпалери", "Узгодити шпалери з темою", "Оновлення при зміні кольору або акценту.", "Власні фотографії не зміняться.", "Не вдалося зберегти шпалери"),
+        Lang::Ar => ("الخلفية", "مطابقة الخلفية المدمجة مع السمة", "تتغير عند تغيير اللون أو السمة.", "تبقى صورك كما هي.", "تعذّر حفظ إعداد الخلفية"),
+        Lang::Pl => ("Tapeta", "Dopasuj wbudowaną tapetę do motywu", "Aktualizuj po zmianie trybu lub akcentu.", "Własne zdjęcia pozostają bez zmian.", "Nie udało się zapisać ustawienia tapety"),
         Lang::Ko => ("바탕 화면 배경", "기본 배경 화면을 테마에 맞추기",
             "색 모드나 강조 색이 바뀌면 자동으로 업데이트됩니다.", "개인 배경 화면은 바뀌지 않습니다.",
             "배경 화면 설정을 저장하지 못했습니다"),
@@ -68,7 +71,7 @@ mod tests {
         let mut help = HashSet::new();
         let mut errors = HashSet::new();
         let mut lang = Lang::En;
-        for code in ["en","ru","ja","pt","zh","cs","es","de","fr","tr","zh-TW","ko"] {
+        for code in ["en","ru","ja","pt","zh","cs","es","de","fr","tr","zh-TW","ko","uk","ar","pl"] {
             assert_eq!(Lang::parse(code),lang);
             let copy = in_language(lang);
             let [heading, switch] = super::super::wallpaper_follow_rows(&copy);

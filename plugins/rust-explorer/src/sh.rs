@@ -129,6 +129,50 @@ thread_local! {
 
 pub fn is_portable(p: &PathBuf) -> bool { p.starts_with(PORTABLE) }
 
+/// Resolve Paste after the menu closes. A portable item is a Shell object, not a directory on disk.
+pub fn paste_target<'a>(dir: &'a Path, paths: &'a [PathBuf]) -> Result<&'a Path> {
+    use windows::Win32::System::SystemServices::SFGAO_FOLDER;
+    let [p] = paths else { return Ok(dir) };
+    let folder = if is_portable(p) {
+        // The cache is keyed by display path. Two sibling rows can share it; neither can safely be picked by name.
+        let name = p.strip_prefix(dir).ok();
+        let count = super::ST.with_borrow(|st| if st.dir != dir { 0 } else {
+            st.rows.iter().filter(|r| !r.hdr && Some(Path::new(&r.name)) == name).take(2).count()
+        });
+        if count != 1 { return Err((if count == 0 { ERROR_NOT_FOUND } else { ERROR_DUP_NAME }).to_hresult().into()); }
+        let it = ITEMS.with_borrow(|m| m.get(p).cloned()).ok_or_else(|| Error::from(ERROR_NOT_FOUND.to_hresult()))?;
+        unsafe { it.GetAttributes(SFGAO_FOLDER)? }.0 & SFGAO_FOLDER.0 != 0
+    } else { p.is_dir() };
+    Ok(if folder { p } else { dir })
+}
+
+#[test]
+fn portable_paste_uses_the_shell_item_at_selection() {
+    unsafe { OleInitialize(None).unwrap() };
+    let dir = PathBuf::from(PORTABLE).join("Synthetic paste target");
+    let exe = std::env::current_exe().unwrap();
+    super::ST.with_borrow_mut(|st| {
+        st.dir = dir.clone();
+        st.rows = ["folder", "file"].map(|name| super::row(name.into(), None)).into();
+    });
+    for (name, real, folder) in [("folder", exe.parent().unwrap(), true), ("file", exe.as_path(), false)] {
+        let key = dir.join(name);
+        let object = item(&real.to_owned()).unwrap();
+        ITEMS.with_borrow_mut(|m| assert!(m.insert(key.clone(), object).is_none()));
+        let target = paste_target(&dir, std::slice::from_ref(&key));
+        if folder {
+            super::ST.with_borrow_mut(|st| st.rows.push(super::row(name.into(), None)));
+            assert_eq!(paste_target(&dir, std::slice::from_ref(&key)).unwrap_err().code(), ERROR_DUP_NAME.to_hresult());
+            drop(super::ST.with_borrow_mut(|st| st.rows.pop()));
+        }
+        drop(ITEMS.with_borrow_mut(|m| m.remove(&key)));
+        assert_eq!(target.unwrap(), if folder { &key } else { &dir });
+        assert_eq!(paste_target(&dir, std::slice::from_ref(&key)).unwrap_err().code(), ERROR_NOT_FOUND.to_hresult());
+    }
+    super::ST.with_borrow_mut(|st| { st.rows.clear(); st.dir.clear(); });
+    unsafe { OleUninitialize() };
+}
+
 unsafe fn name_of(it: &IShellItem, sigdn: SIGDN) -> Option<String> {
     unsafe {
         let p = it.GetDisplayName(sigdn).ok()?;
@@ -140,34 +184,85 @@ unsafe fn name_of(it: &IShellItem, sigdn: SIGDN) -> Option<String> {
 
 /// None when the folder cannot be opened (the device is gone).
 unsafe fn children(parent: &IShellItem) -> Option<Vec<IShellItem>> { unsafe {
+    collect_children(|| parent.BindToHandler(None, &BHID_EnumItems).ok(),
+                     |en: &mut IEnumShellItems, buf, n| en.Next(buf, Some(n)).is_ok())
+} }
+
+fn collect_children<E, T>(mut open: impl FnMut() -> Option<E>, mut next: impl FnMut(&mut E, &mut [Option<T>], &mut u32) -> bool) -> Option<Vec<T>> {
+    let mut en = open()?;
     let mut out = vec![];
-    let en: IEnumShellItems = parent.BindToHandler(None, &BHID_EnumItems).ok()?;
+    let mut width = 32;
     loop {
-        let mut got = [None];
+        let mut buf = [const { None }; 32];
         let mut n = 0;
-        if en.Next(&mut got, Some(&mut n)).is_err() || n == 0 { break; }
-        if let Some(it) = got[0].take() { out.push(it); }
+        if !next(&mut en, &mut buf[..width], &mut n) {
+            if width == 1 { break; }
+            let Some(fresh) = open() else { break };
+            // A failed batch can advance the cursor: retry single items from the beginning, never splice two listings.
+            en = fresh; width = 1; out.clear(); continue;
+        }
+        if n == 0 { break; }
+        out.extend(buf.into_iter().take(n as usize).flatten()); // include the final partial batch (S_FALSE)
     }
     Some(out)
-} }
+}
+
+#[test]
+fn shell_enumeration_keeps_partial_batches_and_restarts_on_failure() {
+    for fail_at in [None, Some(1), Some(2)] {
+        let mut calls = 0;
+        let out = collect_children(|| Some(0..65), |input, buf, n| {
+            calls += 1;
+            if Some(calls) == fail_at { input.next(); return false; } // the failing batch consumed an item
+            for (slot, item) in buf.iter_mut().zip(input) { *slot = Some(item); *n += 1; }
+            true
+        }).unwrap();
+        assert_eq!(out, (0..65).collect::<Vec<_>>());
+        assert_eq!(calls, fail_at.map_or(4, |failed| failed + 66));
+    }
+}
 
 /// Worker only. Release thread-local shell items before leaving this COM apartment.
 /// Opening the portable root obtains fresh items on the UI thread.
-pub fn probe_portable_devices() -> bool {
+pub fn probe_portable_devices() -> Vec<String> {
     unsafe {
-        if OleInitialize(None).is_err() { return false; }
-        let found = !portable_devices().is_empty();
+        if OleInitialize(None).is_err() { return Vec::new(); }
+        let found = portable_devices();
         ITEMS.with_borrow_mut(|items| items.clear());
         OleUninitialize();
         found
     }
 }
 
+fn child_name(name: &str) -> bool {
+    Path::new(name).file_name() == Some(std::ffi::OsStr::new(name))
+}
+
+// A display path cannot identify two distinct shell items with the very same name.
+fn unique_device_names(mut names: Vec<String>) -> Vec<String> {
+    names.sort_unstable();
+    names.chunk_by(|a, b| a == b).filter(|g| g.len() == 1).map(|g| g[0].clone()).collect()
+}
+
+pub fn forget_gone_devices(names: &[String]) {
+    ITEMS.with_borrow_mut(|items| items.retain(|p, _| {
+        p.strip_prefix(PORTABLE).ok().and_then(|p| p.iter().next()).is_some_and(|device| names.iter().any(|n| device == std::ffi::OsStr::new(n)))
+    }));
+}
+
+#[test]
+fn portable_display_paths_are_single_components_and_unambiguous() {
+    assert!(child_name("Téléphone 2"));
+    for name in ["", ".", "..", "Phone\\DCIM", "C:phone", "C:\\", "/"] { assert!(!child_name(name)); }
+    let names = ["Tablet", "Phone", "Reader", "Phone"].map(String::from).to_vec();
+    assert_eq!(unique_device_names(names), ["Reader", "Tablet"]);
+}
+
 /// The devices under This PC that are not drives (no file-system path): phones, cameras, media players.
 pub fn portable_devices() -> Vec<String> {
     unsafe {
         let Ok(pc) = SHGetKnownFolderItem::<IShellItem>(&FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, None) else { return vec![] };
-        children(&pc).unwrap_or_default().iter().filter_map(|it| {
+        let names = children(&pc).unwrap_or_default().iter().filter_map(|it| {
             use windows::Win32::System::SystemServices::{SFGAO_FILESYSANCESTOR, SFGAO_FILESYSTEM, SFGAO_FOLDER};
             let a = it.GetAttributes(SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_FILESYSANCESTOR).ok()?.0;
             // drives and known folders carry a file-system path or contain one; a device has neither
@@ -175,9 +270,13 @@ pub fn portable_devices() -> Vec<String> {
             let parse = name_of(it, SIGDN_DESKTOPABSOLUTEPARSING)?;
             if !parse.contains(r"\\?\") { return None; } // device paths (\\?\usb#..., \\?\swd#wpdbusenum#...), not shell folders like Network
             let shown = name_of(it, SIGDN_NORMALDISPLAY)?;
+            if !child_name(&shown) { return None; }
             ITEMS.with_borrow_mut(|m| m.insert(PathBuf::from(PORTABLE).join(&shown), it.clone()));
             Some(shown)
-        }).collect()
+        }).collect();
+        let names = unique_device_names(names);
+        forget_gone_devices(&names);
+        names
     }
 }
 
@@ -190,6 +289,7 @@ pub fn portable_rows(dir: &PathBuf) -> Option<Vec<(String, bool)>> {
     unsafe {
         Some(children(&it)?.iter().filter_map(|c| {
             let shown = name_of(c, SIGDN_NORMALDISPLAY)?;
+            if !child_name(&shown) { return None; }
             use windows::Win32::System::SystemServices::SFGAO_FOLDER;
             let folder = c.GetAttributes(SFGAO_FOLDER).is_ok_and(|a| a.0 & SFGAO_FOLDER.0 != 0);
             ITEMS.with_borrow_mut(|m| m.insert(dir.join(&shown), c.clone()));
@@ -216,6 +316,7 @@ fn wide(p: &PathBuf) -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collec
 fn item(p: &PathBuf) -> Result<IShellItem> {
     match ITEMS.with_borrow(|m| m.get(p).cloned()) {
         Some(it) => Ok(it),
+        None if is_portable(p) => Err(ERROR_NOT_FOUND.to_hresult().into()),
         None => unsafe { SHCreateItemFromParsingName(PCWSTR(wide(p).as_ptr()), None) },
     }
 }
@@ -593,7 +694,13 @@ fn selection_ui<T: Interface>(h: HWND, paths: &[PathBuf], desktop: bool) -> Resu
         for p in paths {
             abs.0.push(SHGetIDListFromObject(&item(p)?)?);
         }
-        if desktop && paths.windows(2).any(|p| p[0].parent() != p[1].parent()) {
+        let mixed = || paths.windows(2).any(|p| p[0].parent() != p[1].parent());
+        if !desktop && T::IID == IDataObject::IID && mixed() && paths.iter().all(|p| p.is_absolute()) {
+            // An empty desktop PIDL lets CIDLData take absolute IDs from different search-result folders.
+            let ids: Vec<_> = abs.0.iter().map(|p| p.cast_const()).collect();
+            return CIDLData_CreateFromIDArray(&ITEMIDLIST::default(), Some(&ids))?.cast();
+        }
+        if desktop && mixed() {
             // User and Public Desktop files have different filesystem parents. Binding a Public Desktop
             // child ID to the first item's folder can target another file with the same name.
             // Parse each path through the Desktop folder so its PIDL is a real Desktop child on every Windows
@@ -1051,8 +1158,11 @@ fn mixed_desktop_selection_keeps_same_named_files_distinct() {
         // the shell answers with long names, TEMP may be a short one (RUNNER~1 on CI)
         let real = |v: &[PathBuf]| { let mut v: Vec<PathBuf> = v.iter().map(|p| fs::canonicalize(p).unwrap()).collect(); v.sort(); v };
         let (got, want) = (real(&selected), real(&paths));
+        let search: IDataObject = selection_ui(HWND::default(), &paths, false).unwrap();
+        let search = real(&hdrop_paths(&search).unwrap());
         fs::remove_dir_all(root).unwrap();
         assert_eq!(got, want);
+        assert_eq!(search, want);
         loaded.ok().unwrap();
         assert!(menu_items > 0);
     }
@@ -1133,20 +1243,16 @@ mod menu_hang_tests {
     }
 }
 
-/// Starts an OLE drag of `paths` with an Explorer-style translucent drag ghost (blocks until dropped).
-pub fn drag(h: *mut c_void, list: *mut c_void, paths: &[PathBuf], drag_bmp: Option<(*mut c_void, i32, i32)>) -> Result<()> {
+/// Starts an OLE drag of `paths`. A non-null `list` supplies the shell's default drag image; desktop icon drags
+/// pass null and draw their own live, snapped target preview.
+pub fn drag(h: *mut c_void, list: *mut c_void, paths: &[PathBuf]) -> Result<()> {
     unsafe {
         let hwnd = HWND(h);
         let data: IDataObject = ui(hwnd, paths)?;
-        if let Ok(helper) = CoCreateInstance::<_, IDragSourceHelper>(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) {
-            if let Some((hbmp, bw, bh)) = drag_bmp.filter(|(b, w, h)| !b.is_null() && *w > 0 && *h > 0) {
-                let shdi = SHDRAGIMAGE { sizeDragImage: SIZE { cx: bw, cy: bh }, ptOffset: POINT { x: bw / 2, y: bh / 2 }, hbmpDragImage: windows::Win32::Graphics::Gdi::HBITMAP(hbmp), crColorKey: COLORREF(0x00FF_00FF) };
-                if helper.InitializeFromBitmap(&shdi, &data).is_err() { let _ = windows::Win32::Graphics::Gdi::DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(hbmp)); }
-            } else if !list.is_null() {
+        if !list.is_null() {
+            if let Ok(helper) = CoCreateInstance::<_, IDragSourceHelper>(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) {
                 let _ = helper.InitializeFromWindow(Some(HWND(list)), None, &data);
             }
-        } else if let Some((hbmp, ..)) = drag_bmp.filter(|(b, ..)| !b.is_null()) {
-            let _ = windows::Win32::Graphics::Gdi::DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(hbmp));
         }
         SHDoDragDrop(Some(hwnd), &data, None, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK)?;
         Ok(())
@@ -1331,6 +1437,9 @@ impl IDropTarget_Impl for DropT_Impl {
         Ok(())
     }
     fn DragOver(&self, k: MODIFIERKEYS_FLAGS, pt: &POINTL, e: *mut DROPEFFECT) -> Result<()> {
+        if super::desk::dragging() && self.own == super::ST.with_borrow(|st| st.list as isize) {
+            super::desk::drag_update_preview_at((pt.x, pt.y));
+        }
         unsafe {
             self.offer(k, pt, e);
             if let Some(h) = &self.helper { let p = POINT { x: pt.x, y: pt.y }; let _ = h.DragOver(&p, *e); }
@@ -1339,6 +1448,10 @@ impl IDropTarget_Impl for DropT_Impl {
     }
     fn DragLeave(&self) -> Result<()> {
         self.unlight();
+        if super::desk::dragging() {
+            let list = super::ST.with_borrow(|st| st.list);
+            if self.own == list as isize { super::desk::hide_preview_ghost(list); }
+        }
         if let Some(h) = &self.helper { unsafe { let _ = h.DragLeave(); } }
         Ok(())
     }

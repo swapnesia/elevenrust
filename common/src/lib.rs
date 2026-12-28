@@ -31,6 +31,7 @@ pub mod mem;
 pub mod mft;
 pub mod mft_runs;
 pub mod mods;
+pub mod proxy;
 pub mod motion;
 pub mod place;
 pub mod policy;
@@ -85,7 +86,7 @@ pub fn wlan_api() -> bool {
 
 /// The installed rust-explorer.
 pub fn file_manager() -> Option<PathBuf> {
-    std::env::var_os("ProgramFiles").map(|pf| PathBuf::from(pf).join(r"rust-explorer\rust-explorer.exe")).filter(|p| p.is_file())
+    Some(PathBuf::from(launch::program_files_dir()).join(r"rust-explorer\rust-explorer.exe")).filter(|p| p.is_file())
 }
 
 /// Redirect Windows Explorer entry points only while the replacement is enabled.
@@ -98,7 +99,7 @@ pub fn reveal(path: &str) {
     use std::{os::windows::process::CommandExt, process::Command};
     let _ = match file_manager() {
         Some(rx) => Command::new(rx).raw_arg(format!("/select,\"{path}\"")).spawn(),
-        None => Command::new("explorer.exe").raw_arg(format!("/select,\"{path}\"")).spawn(),
+        None => Command::new(launch::system_program("explorer.exe")).raw_arg(format!("/select,\"{path}\"")).spawn(),
     };
 }
 
@@ -130,9 +131,17 @@ pub enum Lang {
     Tr,
     ZhTw,
     Ko,
+    Uk,
+    /// Arabic: texts without `ar:` show the English one. The UI layout is still left-to-right;
+    /// full RTL mirroring is a separate change.
+    Ar,
+    Pl,
 }
 
 impl Lang {
+    /// Accepted canonical codes in language picker order.
+    pub const CODES: [&'static str; 15] = ["en", "ru", "ja", "pt", "zh", "cs", "es", "de", "fr", "tr", "zh-TW", "ko", "uk", "ar", "pl"];
+
     /// The name of the language in itself (for the switch button).
     pub fn name(self) -> &'static str {
         match self {
@@ -142,12 +151,15 @@ impl Lang {
             Lang::Pt => "Português",
             Lang::Zh => "简体中文",
             Lang::Cs => "Čeština",
-            Lang::ZhTw => "繁體中文",
+            Lang::ZhTw => "繁體中文（台灣）",
             Lang::Tr => "Türkçe",
             Lang::Fr => "Français",
             Lang::De => "Deutsch",
             Lang::Es => "Español",
             Lang::Ko => "한국어",
+            Lang::Uk => "Українська",
+            Lang::Ar => "العربية",
+            Lang::Pl => "Polski",
         }
     }
     /// The language after this one: the switch button goes round them.
@@ -164,19 +176,21 @@ impl Lang {
             Lang::Fr => Lang::Tr,
             Lang::Tr => Lang::ZhTw,
             Lang::ZhTw => Lang::Ko,
-            Lang::Ko => Lang::En,
+            Lang::Ko => Lang::Uk,
+            Lang::Uk => Lang::Ar,
+            Lang::Ar => Lang::Pl,
+            Lang::Pl => Lang::En,
         }
     }
     fn code(self) -> &'static str {
-        ["en", "ru", "ja", "pt", "zh", "cs", "es", "de", "fr", "tr", "zh-TW", "ko"][self as usize]
+        Self::CODES[self as usize]
     }
-    /// The language of a code or a lang.txt line (`en`, `ru`, `ja`, `pt`, `zh`; `zh-CN` and `zh_CN` work too).
+    /// The language of a code or a lang.txt line (`en`, `ru`, `ja`, `pt`, `zh`, `uk`, `ar`, `pl`; `zh-CN`, `zh_CN`, `ar-SA`, and `ar_SA` work too).
     pub fn parse(s: &str) -> Lang {
         let s = s.strip_prefix('\u{feff}').unwrap_or(s).trim().to_ascii_lowercase().replace('_', "-");
-        if ["zh-tw", "zh-hk", "zh-mo", "zh-hant"].iter().any(|p| s.starts_with(p)) {
-            return Lang::ZhTw;
-        }
-        match s.get(..2) {
+        let mut subtags = s.split('-');
+        match subtags.next() {
+            Some("zh") if matches!(subtags.next(), Some("tw" | "hk" | "mo" | "hant")) => Lang::ZhTw,
             Some("ru") => Lang::Ru,
             Some("ja") => Lang::Ja,
             Some("pt") => Lang::Pt,
@@ -187,6 +201,9 @@ impl Lang {
             Some("de") => Lang::De,
             Some("es") => Lang::Es,
             Some("ko") => Lang::Ko,
+            Some("uk") => Lang::Uk,
+            Some("ar") => Lang::Ar,
+            Some("pl") => Lang::Pl,
             _ => Lang::En,
         }
     }
@@ -195,8 +212,14 @@ impl Lang {
 static LANG: AtomicU8 = AtomicU8::new(u8::MAX); // MAX = not read yet, else a `Lang`
 static LANG_AT: AtomicU64 = AtomicU64::new(0); // when lang.txt was last read, ms since 1970
 
-fn file() -> Option<PathBuf> {
-    std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join("WinRust").join("lang.txt"))
+pub(crate) fn file() -> Option<PathBuf> {
+    // Debug builds and tests can isolate the file under WINRUST_TEST_ROOT; release builds always use Windows' ProgramData.
+    if cfg!(debug_assertions) {
+        if let Some(root) = std::env::var_os("WINRUST_TEST_ROOT") {
+            return Some(PathBuf::from(root).join("WinRust").join("lang.txt"));
+        }
+    }
+    Some(PathBuf::from(launch::program_data_dir()).join("WinRust").join("lang.txt"))
 }
 
 /// The current language at run time. In code that has unit tests use `lang!()` instead: it is always Russian under `cargo test`.
@@ -217,6 +240,9 @@ pub fn lang() -> Lang {
         9 => Lang::Tr,
         10 => Lang::ZhTw,
         11 => Lang::Ko,
+        12 => Lang::Uk,
+        13 => Lang::Ar,
+        14 => Lang::Pl,
         _ => {
             let l = file().and_then(|f| std::fs::read_to_string(f).ok()).map_or_else(system_lang, |s| Lang::parse(&s));
             LANG.store(l as u8, Relaxed);
@@ -246,7 +272,34 @@ fn lang_of_langid(id: u16) -> Lang {
         0x07 => Lang::De,
         0x0A => Lang::Es,
         0x12 => Lang::Ko,
+        0x22 => Lang::Uk,
+        0x01 => Lang::Ar,
+        0x15 => Lang::Pl,
         _ => Lang::En,
+    }
+}
+
+#[test]
+fn canonical_codes_match_the_language_picker() {
+    let mut expected = Lang::En;
+    for code in Lang::CODES {
+        assert_eq!(Lang::parse(code), expected);
+        assert_eq!(expected.code(), code);
+        expected = expected.next();
+    }
+    assert_eq!(expected, Lang::En);
+}
+
+#[test]
+fn unsupported_language_tags_do_not_match_by_prefix() {
+    for tag in ["arn-CL", "kok-IN", "csb-PL", "rubbish", "frp"] {
+        assert_eq!(Lang::parse(tag), Lang::En, "{tag} is not a supported language");
+    }
+    for tag in ["zh-TW", "zh_HK", "zh-Hant-CN"] {
+        assert_eq!(Lang::parse(tag), Lang::ZhTw);
+    }
+    for tag in ["zh-Hans-TW", "zh-twilight"] {
+        assert_eq!(Lang::parse(tag), Lang::Zh);
     }
 }
 
@@ -346,7 +399,7 @@ macro_rules! dot {
     };
 }
 
-/// `t!("русский", "english", ja: "日本語", pt: "português", ..)`: a text in the current language. The named arms are
+/// `t!("русский", "english", ja: "日本語", pt: "português", ar: "العربية", ..)`: a text in the current language. The named arms are
 /// optional, in any order; a language without its arm shows the English text.
 #[macro_export]
 macro_rules! t {
@@ -360,7 +413,7 @@ macro_rules! t {
     }};
 }
 
-/// `tf!("русский {}", "english {}", ja: "日本語 {}", .., args...)`: format! in the current language (all templates are
+/// `tf!("русский {}", "english {}", ja: "日本語 {}", ar: "العربية {}", .., args...)`: format! in the current language (all templates are
 /// checked at compile time). A language without its arm uses the English one.
 #[macro_export]
 macro_rules! tf {
@@ -397,6 +450,9 @@ macro_rules! __lang {
     (zh) => { $crate::Lang::Zh };
     (cs) => { $crate::Lang::Cs };
     (tw) => { $crate::Lang::ZhTw };
+    (uk) => { $crate::Lang::Uk };
+    (ar) => { $crate::Lang::Ar };
+    (pl) => { $crate::Lang::Pl };
     (ko) => { $crate::Lang::Ko };
     (tr) => { $crate::Lang::Tr };
     (fr) => { $crate::Lang::Fr };
@@ -408,10 +464,10 @@ macro_rules! __lang {
 mod tests {
     #[test]
     fn tests_run_in_russian() {
-        assert_eq!(t!("да", "yes"), "да");
-        assert_eq!(tf!("{} шт", "{} pcs", 3), "3 шт");
-        assert_eq!(t!("да", "yes", ja: "はい", pt: "sim", zh: "是"), "да");
-        assert_eq!(tf!("{} шт", "{} pcs", ja: "{} 個", pt: "{} un.", zh: "{} 个", 3), "3 шт");
+        assert_eq!(t!("да", "yes", ar: "نعم", pl: "tak", uk: "так"), "да");
+        assert_eq!(tf!("{} шт", "{} pcs", ar: "{} قطعة", pl: "{} szt.", uk: "{} шт", 3), "3 шт");
+        assert_eq!(t!("да", "yes", ja: "はい", pt: "sim", zh: "是", ar: "نعم", pl: "tak", uk: "так"), "да");
+        assert_eq!(tf!("{} шт", "{} pcs", ja: "{} 個", pt: "{} un.", zh: "{} 个", ar: "{} قطعة", pl: "{} szt.", uk: "{} шт", 3), "3 шт");
     }
 
     #[test]
@@ -427,7 +483,11 @@ mod tests {
         assert_eq!(Lang::Fr.next(), Lang::Tr);
         assert_eq!(Lang::Tr.next(), Lang::ZhTw);
         assert_eq!(Lang::ZhTw.next(), Lang::Ko);
-        assert_eq!(Lang::Ko.next(), Lang::En);
+        assert_eq!(Lang::Ko.next(), Lang::Uk);
+        assert_eq!(Lang::Uk.next(), Lang::Ar);
+        assert_eq!(Lang::Ar.next(), Lang::Pl);
+        assert_eq!(Lang::Pl.next(), Lang::En);
+        for code in ["ar", "uk", "pl"] { assert_eq!(Lang::parse(code).code(), code); }
         assert_eq!(Lang::parse("ko-KR"), Lang::Ko);
         assert_eq!(Lang::parse("zh-TW"), Lang::ZhTw);
         assert_eq!(Lang::parse("tr"), Lang::Tr);
@@ -439,5 +499,130 @@ mod tests {
         assert_eq!(Lang::parse("ru"), Lang::Ru);
         assert_eq!(Lang::parse("x"), Lang::En);
         assert_eq!(Lang::Pt.next(), Lang::Zh);
+    }
+
+    fn known_folder_program_files() -> String {
+        use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath}};
+        let mut p: *mut u16 = std::ptr::null_mut();
+        assert_eq!(unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, std::ptr::null_mut(), &mut p) }, 0);
+        assert!(!p.is_null());
+        let n = unsafe { (0..).take_while(|&i| *p.add(i) != 0).count() };
+        let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, n) });
+        unsafe { CoTaskMemFree(p as *mut _) };
+        s
+    }
+
+    fn known_folder_program_data() -> String {
+        use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::{FOLDERID_ProgramData, SHGetKnownFolderPath}};
+        let mut p: *mut u16 = std::ptr::null_mut();
+        assert_eq!(unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramData, 0, std::ptr::null_mut(), &mut p) }, 0);
+        assert!(!p.is_null());
+        let n = unsafe { (0..).take_while(|&i| *p.add(i) != 0).count() };
+        let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, n) });
+        unsafe { CoTaskMemFree(p as *mut _) };
+        s
+    }
+
+    #[test]
+    fn system_folders_ignore_bogus_environment() {
+        let root = std::env::temp_dir().join(format!("winrust-system-folders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bogus_pf = root.join("ProgramFiles");
+        let bogus_pd = root.join("ProgramData");
+        let make = |path: &std::path::Path, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        for rel in [
+            r"rust-explorer\rust-explorer.exe",
+            r"rust-settings\rust-settings.exe",
+            r"rust-shortcuts\rust-shortcuts.exe",
+            r"WinRust\WinRust.exe",
+            r"WinRust\version.txt",
+            r"rs-search\rs.exe",
+            r"topbar\topbar.exe",
+            r"winrust-files\rs-files.exe",
+            r"rtaskmgr\rtaskmgr-win32.exe",
+            r"photoview\photoview.exe",
+            r"winrust-disk\wiztree.exe",
+            r"PowerShell\7\pwsh.exe",
+            r"bogus-only\probe.exe",
+        ] {
+            make(&bogus_pf.join(rel), "decoy");
+        }
+        make(&bogus_pf.join(r"wiztree\wiztree.exe"), "WinRust Disk decoy");
+        for rel in [
+            r"WinRust\lang.txt",
+            r"WinRust\profile.txt",
+            r"WinRust\autopurge.txt",
+            r"WinRust\style.txt",
+            r"WinRust\shortcuts.txt",
+            r"Microsoft\Windows\Start Menu\Programs\Startup\Probe.lnk",
+        ] {
+            make(&bogus_pd.join(rel), "game");
+        }
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "tests::system_folders_ignore_bogus_environment_child"])
+            .env("WINRUST_TEST_BOGUS_PF", &bogus_pf)
+            .env("WINRUST_TEST_BOGUS_PD", &bogus_pd)
+            .status()
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(status.success(), "child test failed");
+    }
+
+    #[test]
+    #[ignore = "run by system_folders_ignore_bogus_environment with bogus environment variables"]
+    fn system_folders_ignore_bogus_environment_child() {
+        use std::path::PathBuf;
+        let real_pf = known_folder_program_files();
+        let real_pd = known_folder_program_data();
+        let real_pf_path = PathBuf::from(&real_pf);
+        let real_pd_path = PathBuf::from(&real_pd);
+        let bogus_pf = PathBuf::from(std::env::var_os("WINRUST_TEST_BOGUS_PF").expect("bogus ProgramFiles"));
+        let bogus_pd = PathBuf::from(std::env::var_os("WINRUST_TEST_BOGUS_PD").expect("bogus ProgramData"));
+        // Windows ignores ProgramFiles changes passed through CreateProcess, so set the variables in this process.
+        unsafe {
+            std::env::set_var("ProgramFiles", &bogus_pf);
+            std::env::set_var("ProgramData", &bogus_pd);
+            std::env::remove_var("WINRUST_TEST_BOGUS_PF");
+            std::env::remove_var("WINRUST_TEST_BOGUS_PD");
+            std::env::remove_var("WINRUST_TEST_ROOT");
+            std::env::remove_var("WINRUST_SHORTCUTS");
+            std::env::remove_var("APPDATA");
+        }
+        assert_eq!(std::env::var_os("ProgramFiles").as_deref(), Some(bogus_pf.as_os_str()));
+        assert_eq!(std::env::var_os("ProgramData").as_deref(), Some(bogus_pd.as_os_str()));
+        assert_ne!(real_pf_path, bogus_pf);
+        assert_ne!(real_pd_path, bogus_pd);
+        assert_eq!(super::launch::program_files_dir(), real_pf);
+        assert_eq!(super::launch::program_data_dir(), real_pd);
+        assert_eq!(super::launch::system_program("pwsh"), format!(r"{real_pf}\PowerShell\7\pwsh.exe"));
+        assert_eq!(super::install::home(), real_pf_path.join("WinRust"));
+        assert_eq!(super::install::self_exe(), real_pf_path.join(r"WinRust\WinRust.exe"));
+        assert_eq!(super::install::version_file(), real_pf_path.join(r"WinRust\version.txt"));
+        assert_eq!(super::style::data_dir(), Some(real_pd_path.join("WinRust")));
+        assert_eq!(super::style::data_file("style.txt"), Some(real_pd_path.join(r"WinRust\style.txt")));
+        assert_eq!(super::mem::auto_file(), Some(real_pd_path.join(r"WinRust\autopurge.txt")));
+        assert_eq!(super::file(), Some(real_pd_path.join(r"WinRust\lang.txt")));
+        assert_eq!(super::file_manager(), Some(real_pf_path.join(r"rust-explorer\rust-explorer.exe")).filter(|p| p.is_file()));
+        assert_eq!(
+            super::apps::own_start_menus(),
+            vec![format!(r"{}\microsoft\windows\start menu\programs\", real_pd.trim_end_matches('\\').to_lowercase())]
+        );
+        assert_eq!(super::startup::Scope::HklmStartupFolder.folder_path(), Some(real_pd_path.join(r"Microsoft\Windows\Start Menu\Programs\Startup")));
+        assert_eq!(super::shortcuts::file(), Some(real_pd_path.join(r"WinRust\shortcuts.txt")));
+        assert_eq!(super::shortcuts::program_file(r"wiztree\wiztree.exe"), real_pf_path.join(r"wiztree\wiztree.exe"));
+        assert!(!super::shortcuts::pf(r"bogus-only\probe.exe"), "bogus ProgramFiles probe must not be found");
+        assert_eq!(super::shortcuts::pf(r"rust-explorer\rust-explorer.exe"), real_pf_path.join(r"rust-explorer\rust-explorer.exe").is_file());
+        let installed = real_pf_path.join(r"rust-shortcuts\rust-shortcuts.exe");
+        let beside = std::env::current_exe().ok().map(|e| e.with_file_name("rust-shortcuts.exe"));
+        assert_eq!(super::shortcuts::tool_exe(), [Some(installed), beside].into_iter().flatten().find(|p| p.is_file()));
+        assert_eq!(super::eco::profile_file(), Some(real_pd_path.join(r"WinRust\profile.txt")));
+        let own = real_pf_path.join("rust-settings").join("rust-settings.exe");
+        assert_eq!(super::settings::own_exe(), own.is_file().then_some(own.clone()));
+        assert_eq!(super::settings::rust_explorer_exe(), real_pf_path.join(r"rust-explorer\rust-explorer.exe"));
+        #[cfg(feature = "apps")]
+        assert_eq!(super::apps::start_menu_bases(), vec![real_pd_path]);
     }
 }

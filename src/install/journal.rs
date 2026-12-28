@@ -1,6 +1,7 @@
 //! A plugin's change journal on disk (format and tests: common/src/journal.rs). Lives in Program Files (admin-only): the elevated
 //! uninstall replays it, so a file a user could plant or edit would be a way to write any HKLM value.
 use crate::*;
+mod search_retry;
 pub(crate) use i18n::journal::{Entry, svc_mode};
 
 pub(crate) struct Journal(PathBuf);
@@ -50,7 +51,7 @@ impl Journal {
         let path = self.0.display();
         let text = fs::read_to_string(&self.0).map_err(|e| format!("{path}: {e}"))?;
         i18n::journal::parse_all(&text)
-            .map_err(|line| tf!("{path}: повреждена строка журнала {line}", "{path}: invalid journal record on line {line}", ja: "{path}: {line} 行目のジャーナル レコードが無効です", pt: "{path}: registro de diário inválido na linha {line}", zh: "{path}：第 {line} 行的日志记录无效", es: "{path}: registro del diario no válido en la línea {line}", de: "{path}: ungültiger Journaleintrag in Zeile {line}", fr: "{path} : enregistrement de journal invalide à la ligne {line}", tr: "{path}: {line} satırında geçersiz günlük kaydı", tw: "{path}：第 {line} 行的異動日誌記錄無效"))
+            .map_err(|line| tf!("{path}: повреждена строка журнала {line}", "{path}: invalid journal record on line {line}", ja: "{path}: {line} 行目のジャーナル レコードが無効です", pt: "{path}: registro de diário inválido na linha {line}", zh: "{path}：第 {line} 行的日志记录无效", es: "{path}: registro del diario no válido en la línea {line}", de: "{path}: ungültiger Journaleintrag in Zeile {line}", fr: "{path} : enregistrement de journal invalide à la ligne {line}", tr: "{path}: {line} satırında geçersiz günlük kaydı", tw: "{path}：第 {line} 行的異動日誌記錄無效", ar: "{path}: سجل غير صالح في دفتر اليومية في السطر {line}", uk: "{path}: пошкоджений рядок журналу {line}", pl: "{path}: nieprawidłowy wpis dziennika w wierszu {line}"))
     }
 
     /// Writes `e` down before the change it describes; a value already in the journal keeps its original.
@@ -58,7 +59,7 @@ impl Journal {
         if self.entries()?.iter().any(|x| x.same(&e)) {
             return Ok(());
         }
-        let line = e.line().ok_or(tf!("не могу сохранить старое значение: {e:?}", "cannot save the old value: {e:?}", ja: "古い値を保存できません: {e:?}", pt: "não foi possível salvar o valor antigo: {e:?}", zh: "无法保存旧值：{e:?}", es: "no se puede guardar el valor anterior: {e:?}", de: "Der alte Wert kann nicht gespeichert werden: {e:?}", fr: "impossible d’enregistrer l’ancienne valeur : {e:?}", tr: "Eski değer kaydedilemiyor: {e:?}", tw: "無法儲存舊值：{e:?}"))?;
+        let line = e.line().ok_or(tf!("не могу сохранить старое значение: {e:?}", "cannot save the old value: {e:?}", ja: "古い値を保存できません: {e:?}", pt: "não foi possível salvar o valor antigo: {e:?}", zh: "无法保存旧值：{e:?}", es: "no se puede guardar el valor anterior: {e:?}", de: "Der alte Wert kann nicht gespeichert werden: {e:?}", fr: "impossible d’enregistrer l’ancienne valeur : {e:?}", tr: "Eski değer kaydedilemiyor: {e:?}", tw: "無法儲存舊值：{e:?}", ar: "لا يمكن حفظ القيمة القديمة: {e:?}", uk: "не вдалося зберегти старе значення: {e:?}", pl: "nie można zapisać poprzedniej wartości: {e:?}"))?;
         let mut f = fs::OpenOptions::new().append(true).open(&self.0).map_err(|e| format!("{}: {e}", self.0.display()))?;
         writeln!(f, "{line}").and_then(|_| f.sync_all()).map_err(|e| format!("{}: {e}", self.0.display()))
     }
@@ -70,20 +71,16 @@ impl Journal {
 
     pub(crate) fn set_svc(&self, name: &str, mode: &str) -> Result<(), String> {
         let k = svc_key(name);
-        let old = svc_mode(reg_dword(&k, "Start"), reg_dword(&k, "DelayedAutostart")).ok_or(tf!("служба {name}: неизвестный тип запуска", "service {name}: unknown start type", ja: "サービス {name}: 開始の種類が不明です", pt: "serviço {name}: tipo de início desconhecido", zh: "服务 {name}：未知的启动类型", es: "servicio {name}: tipo de inicio desconocido", de: "Dienst {name}: unbekannter Starttyp", fr: "service {name} : type de démarrage inconnu", tr: "servis {name}: bilinemeyen başlangıç tipi", tw: "服務 {name}：未知的啟動類型"))?;
+        let old = svc_mode(reg_dword(&k, "Start"), reg_dword(&k, "DelayedAutostart")).ok_or(tf!("служба {name}: неизвестный тип запуска", "service {name}: unknown start type", ja: "サービス {name}: 開始の種類が不明です", pt: "serviço {name}: tipo de início desconhecido", zh: "服务 {name}：未知的启动类型", es: "servicio {name}: tipo de inicio desconocido", de: "Dienst {name}: unbekannter Starttyp", fr: "service {name} : type de démarrage inconnu", tr: "servis {name}: bilinemeyen başlangıç tipi", tw: "服務 {name}：未知的啟動類型", ar: "الخدمة {name}: نوع بدء غير معروف", uk: "служба {name}: невідомий тип запуску", pl: "usługa {name}: nieznany typ uruchamiania"))?;
         self.record(Entry::Svc { name: name.into(), mode: old.into() })?;
         run("sc.exe", &["config", name, "start=", mode])
     }
 
-    /// Puts everything back, newest first. The journal is deleted only when every entry was restored, so a retry can finish.
-    pub(crate) fn undo(&self) -> Result<(), String> {
-        let errs: Vec<String> = self.entries()?.iter().rev().filter_map(|e| restore(e).err()).collect();
-        if !errs.is_empty() {
-            return Err(errs.join("; "));
-        }
-        let _ = fs::remove_file(&self.0);
-        let _ = fs::remove_dir(self.0.parent().unwrap()); // only when empty
-        Ok(())
+    pub(crate) fn uninstall_search(&self, exe: &Path, cleanup: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        search_retry::uninstall(&self.0, exe, || {
+            let errs: Vec<String> = self.entries()?.iter().rev().filter_map(|e| restore(e).err()).collect();
+            if errs.is_empty() { Ok(()) } else { Err(errs.join("; ")) }
+        }, cleanup)
     }
 }
 
@@ -97,7 +94,10 @@ fn restore(e: &Entry) -> Result<(), String> {
             soft(name, Err(e));
             Ok(())
         }),
-        // stripped builds may have lost the service since: nothing to restore
-        Entry::Svc { name, mode } => run("sc.exe", &["config", name, "start=", mode]).or_else(|e| if run("sc.exe", &["query", name]).is_err() { Ok(()) } else { Err(e) }),
+        Entry::Svc { name, mode } => {
+            let status = Command::new("sc.exe").args(["config", name, "start=", mode])
+                .creation_flags(0x0800_0000).output().map_err(|e| format!("sc config {name}: {e}"))?.status;
+            i18n::journal::service_restore_result(name, status.code())
+        }
     }
 }

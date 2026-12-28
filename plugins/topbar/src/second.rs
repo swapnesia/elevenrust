@@ -9,6 +9,7 @@ use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, HMONITOR, MONITORIN
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI, SetThreadDpiAwarenessContext};
 
 thread_local! {
+    static FRAMES: RefCell<HashMap<HWND, Cell<FrameBuf>>> = RefCell::new(HashMap::new());
     static BARS: RefCell<Vec<(HWND, [i32; 4])>> = const { RefCell::new(Vec::new()) }; // window and its monitor (l, t, r, b)
     // the scale the rest of the bar (and the shared icon caches) run at, noted while a bar is drawn at its own monitor's scale
     static BASE: Cell<f32> = const { Cell::new(1.0) };
@@ -210,10 +211,20 @@ pub unsafe fn others() -> Vec<[i32; 4]> {
     monitors().into_iter().map(|(m, ..)| m).collect()
 }
 
-/// Every monitor but the main bar's one and its current work area, for the drift check in main.
-pub(crate) unsafe fn work_areas() -> Vec<([i32; 4], [i32; 4])> {
-    if !enabled() { return Vec::new(); }
-    with_bar()
+/// The monitors that show one of Explorer's own taskbars (visible): their work area is Explorer's to reserve.
+unsafe fn taskbar_monitors() -> Vec<[i32; 4]> {
+    tray().into_iter().filter(|&t| !t.is_null() && IsWindowVisible(t) != 0).filter_map(|t| {
+        let mut mi: MONITORINFO = zeroed();
+        mi.cbSize = size_of::<MONITORINFO>() as u32;
+        (GetMonitorInfoW(MonitorFromWindow(t, MONITOR_DEFAULTTONEAREST), &mut mi) != 0).then_some([mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right, mi.rcMonitor.bottom])
+    }).collect()
+}
+
+/// Monitors other than the bar's own that get no WinRust bar and no visible Explorer taskbar, with their current work
+/// area. Their work area must be the whole monitor: a stale smaller area would shrink their maximized windows.
+unsafe fn free_work_areas(barred: &[[i32; 4]]) -> Vec<([i32; 4], [i32; 4])> {
+    let taskbars = taskbar_monitors();
+    monitors().into_iter().map(|(m, w, _)| (m, w)).filter(|(m, _)| workarea::free_monitor(*m, barred, &taskbars)).collect()
 }
 
 /// The other monitors that get a bar: all but the displays without a taskbar. (monitor rect, current work area)
@@ -251,14 +262,38 @@ fn height() -> i32 {
 /// `primary` is the primary monitor's (reserved, current) work area, `None` when it could not be read.
 pub(crate) unsafe fn drifted(primary: Option<([i32; 4], [i32; 4])>) -> bool {
     let autohide = i18n::style::autohide();
-    let others: Vec<([i32; 4], [i32; 4], i32)> = work_areas()
+    let bar_list = if enabled() { with_bar() } else { Vec::new() };
+    let barred: Vec<[i32; 4]> = bar_list.iter().map(|&(m, _)| m).collect();
+    let mut others: Vec<([i32; 4], [i32; 4], i32)> = bar_list
         .into_iter()
         .map(|(m, w)| {
             let strip = if autohide { 0 } else { let b = real_bar(m); b[3] - b[1] };
             (m, w, strip)
         })
         .collect();
+    for (m, w) in free_work_areas(&barred) {
+        others.push((m, w, 0)); // whole monitor: nothing reserves a strip there
+    }
     workarea::drifted(primary, &others, at_top())
+}
+
+/// Repair lost strips without changing z-order or repainting bars on unaffected monitors.
+pub(crate) unsafe fn repair_work_areas() {
+    let list = if enabled() { with_bar() } else { Vec::new() };
+    let barred: Vec<_> = list.iter().map(|b| b.0).collect();
+    if bars().iter().map(|b| b.1).ne(barred.iter().copied()) {
+        sync();
+        return;
+    }
+    for (m, current) in list {
+        let b = real_bar(m);
+        let strip = if i18n::style::autohide() { 0 } else { b[3] - b[1] };
+        let want = work(m, strip, at_top());
+        if current != want { set_work_area(rect(want)); }
+    }
+    for (m, current) in free_work_areas(&barred) {
+        if current != m { set_work_area(rect(m)); }
+    }
 }
 
 /// Creates, moves or removes the bars to match the monitors and settings. Called whenever the main bar is placed.
@@ -291,6 +326,11 @@ pub(crate) unsafe fn sync() {
         let strip = if i18n::style::autohide() { 0 } else { b[3] - b[1] };
         set_work_area(rect(work(m, strip, at_top())));
         InvalidateRect(w, null(), 0);
+    }
+    // Monitors without a WinRust bar and without a visible Explorer taskbar (the primary with the main bar on another
+    // monitor and "A bar on every monitor" off, or a display set to have no taskbar): give them their whole area back.
+    for (m, _) in free_work_areas(&want) {
+        set_work_area(rect(m));
     }
     update(BAR.load(Relaxed) as HWND);
 }
@@ -341,6 +381,9 @@ pub(crate) unsafe fn release() {
     for (w, _) in BARS.take() {
         crate::drop_target::uninstall(w);
         DestroyWindow(w);
+        if let Some(slot) = FRAMES.with_borrow_mut(|frames| frames.remove(&w)) {
+            slot.get().release();
+        }
     }
     restore_work_areas();
 }
@@ -420,7 +463,8 @@ const BTN_W: i32 = 36; // button width, logical px
 const BTN_GAP: i32 = 2; // gap between buttons, logical px
 
 fn clock_w() -> i32 {
-    sc(96)
+    // Measure under at_monitor's scale. The paint rectangle also leaves a 6 px outer inset.
+    clock_width_for(false) + sc(6)
 }
 
 const CHEV: i32 = -20; // chooses the tray icons of this monitor
@@ -467,7 +511,9 @@ fn icons(hwnd: HWND) -> Vec<usize> {
 fn right(hwnd: HWND) -> (Side, Vec<usize>) {
     let tray = crate::opt(crate::Opt::SecondNoTray) == 0;
     let shown = if tray { icons(hwnd) } else { Vec::new() };
-    (Side::new(tray, crate::opt(crate::Opt::SecondNoClock) == 0, shown.len(), clock_w(), sc(TRAY_W)), shown)
+    let clock = crate::opt(crate::Opt::SecondNoClock) == 0;
+    let width = if clock { clock_w() } else { 0 };
+    (Side::new(tray, clock, shown.len(), width, sc(TRAY_W)), shown)
 }
 
 /// Tray icon `slot` of `side`, `size` px square, on a bar whose client area is `client`.
@@ -496,7 +542,7 @@ unsafe fn choose(hwnd: HWND) {
     let keys = kept(&kept_file(), monitor);
     let all: Vec<(String, String)> = TAPPS.with_borrow(|t| t.iter().filter(|x| !x.hidden).map(|x| (x.key.clone(), x.tip.lines().next().unwrap_or("").trim().to_string())).collect());
     let items = all.iter().map(|(key, tip)| fly::MItem::new(if tip.is_empty() { key.clone() } else { tip.clone() }).on(keys.contains(key))).collect();
-    let head = (null_mut(), "\u{E7F4}", t!("Значки на этом мониторе", "Icons on this monitor", ja: "このモニターのアイコン", pt: "Ícones neste monitor", zh: "此显示器上的图标", es: "Iconos en este monitor", de: "Symbole auf diesem Monitor", fr: "Icônes sur cet écran", tr: "Bu ekrandaki simgeler", tw: "此顯示器上的圖示").to_string(), t!("Нажмите, чтобы показать или убрать", "Click to show or hide", ja: "クリックで表示 / 非表示", pt: "Clique para mostrar ou ocultar", zh: "点击显示或隐藏", es: "Haz clic para mostrar u ocultar", de: "Klicken zum Ein- oder Ausblenden", fr: "Cliquez pour afficher ou masquer", tr: "Göstermek veya gizlemek için tıkla", tw: "按一下以顯示或隱藏").to_string());
+    let head = (null_mut(), "\u{E7F4}", t!("Значки на этом мониторе", "Icons on this monitor", ja: "このモニターのアイコン", pt: "Ícones neste monitor", zh: "此显示器上的图标", es: "Iconos en este monitor", de: "Symbole auf diesem Monitor", fr: "Icônes sur cet écran", tr: "Bu ekrandaki simgeler", tw: "此顯示器上的圖示", uk: "Значки на цьому моніторі", ar: "الأيقونات على هذه الشاشة", pl: "Ikony na tym monitorze").to_string(), t!("Нажмите, чтобы показать или убрать", "Click to show or hide", ja: "クリックで表示 / 非表示", pt: "Clique para mostrar ou ocultar", zh: "点击显示或隐藏", es: "Haz clic para mostrar u ocultar", de: "Klicken zum Ein- oder Ausblenden", fr: "Cliquez pour afficher ou masquer", tr: "Göstermek veya gizlemek için tıkla", tw: "按一下以顯示或隱藏", uk: "Натисніть, щоб показати або сховати", ar: "انقر للإظهار أو الإخفاء", pl: "Kliknij, aby pokazać lub ukryć").to_string());
     let mut b: RECT = zeroed();
     GetWindowRect(hwnd, &mut b);
     fly::menu((b.left + b.right) / 2, Some(head), items, move |i| {
@@ -634,9 +680,14 @@ unsafe fn paint(hwnd: HWND) {
     let mut cr: RECT = zeroed();
     GetClientRect(hwnd, &mut cr);
     let alpha = bar_alpha();
-    let dc = CreateCompatibleDC(wdc);
-    let (bmp, bits) = back_buffer(wdc, cr.right, cr.bottom, alpha < 255);
-    let old = SelectObject(dc, bmp);
+    let (dc, bits) = FRAMES.with_borrow_mut(|frames| {
+        let slot = frames.entry(hwnd).or_insert_with(|| Cell::new(FrameBuf::EMPTY));
+        frame_buffer(slot, wdc, cr.right, cr.bottom, alpha < 255)
+    });
+    if dc.is_null() {
+        EndPaint(hwnd, &ps);
+        return;
+    }
     SetBkMode(dc, TRANSPARENT as i32);
     let [f_txt, f_small, _, f_bold] = bar_fonts();
     let of = SelectObject(dc, f_txt);
@@ -762,9 +813,6 @@ unsafe fn paint(hwnd: HWND) {
 
     present(hwnd, wdc, dc, bits, &bg, cr, alpha);
     SelectObject(dc, of);
-    SelectObject(dc, old);
-    DeleteObject(bmp);
-    DeleteDC(dc);
     EndPaint(hwnd, &ps);
 }
 
@@ -775,6 +823,7 @@ unsafe fn panel(hwnd: HWND, kind: fly::Kind) {
 }
 
 unsafe fn press_button(hwnd: HWND, i: i32, msg: u32, wp: WPARAM) {
+    let press = TogglePress::begin(hwnd, i);
     match i {
         CLOCK if msg == WM_LBUTTONDOWN => panel(hwnd, fly::Kind::Cal),
         CHEV if msg == WM_LBUTTONDOWN => choose(hwnd),
@@ -806,10 +855,7 @@ unsafe fn press_button(hwnd: HWND, i: i32, msg: u32, wp: WPARAM) {
                     if !crate::click_group(&wins) {
                         let at = wins.iter().position(|&w| w == GetForegroundWindow());
                         let w = wins[at.map_or(0, |a| (a + 1) % wins.len())];
-                        if IsIconic(w) != 0 {
-                            ShowWindow(w, SW_RESTORE);
-                        }
-                        SetForegroundWindow(w);
+                        bring(w);
                     }
                 }
                 // idle here but maybe open elsewhere: launch, and never touch that monitor's windows
@@ -821,7 +867,7 @@ unsafe fn press_button(hwnd: HWND, i: i32, msg: u32, wp: WPARAM) {
                         }
                     }
                 }
-                WM_LBUTTONDOWN => click(i, true, false),
+                WM_LBUTTONDOWN => click_after_press(i, true, false, Some(press)),
                 WM_MBUTTONDOWN => click(i, false, true),
                 _ => {}
             }
@@ -919,6 +965,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             InvalidateRect(hwnd, null(), 0);
         }
         WM_RBUTTONDOWN => {
+            TogglePress::cancel();
             right_click(hwnd, x);
             InvalidateRect(hwnd, null(), 0);
         }
@@ -1249,5 +1296,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn secondary_clock_fits_both_lines_at_each_scale() {
+        let old = SCALE.get();
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            SCALE.set(scale);
+            unsafe {
+                let [_, small, _, bold] = bar_fonts();
+                let dc = CreateCompatibleDC(null_mut());
+                let (time, date) = clock_texts();
+                let required = clock_cell_w(text_size(dc, bold, &time).0, text_size(dc, small, &date).0);
+                DeleteDC(dc);
+                assert_eq!(clock_w() - sc(6), required, "secondary clock at {scale}x");
+            }
+        }
+        SCALE.set(old);
     }
 }

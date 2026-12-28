@@ -156,10 +156,10 @@ pub(crate) fn autoupdate_apply() -> Result<String, String> {
 pub(crate) fn autoupdate(approved: Option<&str>) -> Result<String, String> {
     if !download::usable_key(LEGACY_KEY) { return Err("ElevenRust signed update channel is not configured".into()); }
     if approved.is_none() && !autoupdate_enabled() {
-        return Ok(t!("автообновление отключено", "autoupdate: disabled", ja: "自動更新: 無効", pt: "autoupdate: desativado", zh: "自动更新：已禁用", tw: "自動更新：已停用").into());
+        return Ok(t!("автообновление отключено", "autoupdate: disabled", ja: "自動更新: 無効", pt: "autoupdate: desativado", zh: "自动更新：已禁用", tw: "自動更新：已停用", ar: "التحديث التلقائي: معطّل", uk: "автооновлення: вимкнено", pl: "autoaktualizacja: wyłączona").into());
     }
     let Some(_lock) = UpdateLock::acquire() else {
-        return Ok(t!("обновление уже выполняется", "autoupdate: already running", ja: "自動更新: 実行中です", pt: "autoupdate: já em execução", zh: "自动更新：正在运行", tw: "自動更新：正在執行中").into());
+        return Ok(t!("обновление уже выполняется", "autoupdate: already running", ja: "自動更新: 実行中です", pt: "autoupdate: já em execução", zh: "自动更新：正在运行", tw: "自動更新：正在執行中", ar: "التحديث التلقائي: يعمل بالفعل", uk: "автооновлення: уже виконується", pl: "autoaktualizacja: już działa").into());
     };
     sweep().map_err(|e| format!("autoupdate: swap recovery: {e}")).inspect_err(|e| log(e))?;
     // an older release left WinRust Disk in the real WizTree's folder (#410): move it to its own before anything else
@@ -186,7 +186,7 @@ pub(crate) fn autoupdate(approved: Option<&str>) -> Result<String, String> {
         match r {
             Ok(m) if m.is_empty() => {}
             Ok(m) => log(&format!("autoupdate: {m}")),
-            Err(e) => log(&tf!("autoupdate: ОШИБКА {e}", "autoupdate: ERROR {e}", ja: "自動更新: エラー {e}", pt: "autoupdate: ERRO {e}", zh: "autoupdate: 错误 {e}", es: "actualización automática: ERROR {e}", de: "autoupdate: FEHLER {e}", fr: "mise à jour automatique : ERREUR {e}", tr: "autoupdate: HATA {e}", tw: "autoupdate：錯誤 {e}")),
+            Err(e) => log(&tf!("autoupdate: ОШИБКА {e}", "autoupdate: ERROR {e}", ja: "自動更新: エラー {e}", pt: "autoupdate: ERRO {e}", zh: "autoupdate: 错误 {e}", es: "actualización automática: ERROR {e}", de: "autoupdate: FEHLER {e}", fr: "mise à jour automatique : ERREUR {e}", tr: "autoupdate: HATA {e}", tw: "autoupdate：錯誤 {e}", ar: "التحديث التلقائي: خطأ {e}", uk: "autoupdate: ПОМИЛКА {e}", pl: "autoaktualizacja: BŁĄD {e}")),
         }
     }
     combine_outcomes(r, own)
@@ -226,7 +226,7 @@ fn from_self(work: &Path) -> Result<String, String> {
             Err(e) => errs.push(e),
         }
     }
-    let msg = if done.is_empty() { String::new() } else { tf!("{own}: обновлено {}", "{own}: updated {}", ja: "{own}: {} を更新しました", pt: "{own}: atualizado {}", zh: "{own}：已更新 {}", es: "{own}: actualizado {}", de: "{own}: {} aktualisiert", fr: "{own} : {} mis à jour", tr: "{own}: {} güncellendi", tw: "{own}：已更新 {}", done.join(", ")) };
+    let msg = if done.is_empty() { String::new() } else { tf!("{own}: обновлено {}", "{own}: updated {}", ja: "{own}: {} を更新しました", pt: "{own}: atualizado {}", zh: "{own}：已更新 {}", es: "{own}: actualizado {}", de: "{own}: {} aktualisiert", fr: "{own} : {} mis à jour", tr: "{own}: {} güncellendi", tw: "{own}：已更新 {}", ar: "{own}: حُدّث {}", uk: "{own}: оновлено {}", pl: "{own}: zaktualizowano {}", done.join(", ")) };
     if errs.is_empty() {
         sync_installed_brand_links();
         sync_arp_brand();
@@ -268,7 +268,7 @@ pub(crate) fn download_release() -> Result<Option<SavedRelease>, DownloadError> 
     let transport = CurlTransport;
     let Some(installer) = download::latest_cached(
         current(), KEY, |url, max| transport.fetch_bytes(url, max),
-        |version, digest| download_win::cached_bytes(version, digest),
+        download_win::cached_bytes,
     )? else { return Ok(None) };
     let digest = installer.digest();
     download_win::save(&installer, &digest).map_err(|e| DownloadError::Failure(e.to_string()))?;
@@ -368,7 +368,7 @@ pub(crate) fn manual_check(confirm: impl FnOnce(&str) -> bool) -> Result<String,
     let available = matches!(result, Ok(Some(_)));
     let applied = engine::manual_update(result, confirm, |v| autoupdate(Some(v)))?;
     Ok(applied.unwrap_or_else(|| if available {
-        t!("Обновление отменено", "Update canceled", tw: "已取消更新").into()
+        t!("Обновление отменено", "Update canceled", tw: "已取消更新", ar: "أُلغي التحديث", uk: "Оновлення скасовано", pl: "Anulowano aktualizację").into()
     } else { String::new() }))
 }
 
@@ -382,7 +382,7 @@ fn check(work: &Path, approved: Option<&str>) -> Result<String, String> {
 /// After install / uninstall: the task and the installer copy exist exactly while at least one plugin is installed.
 pub(crate) fn updater_sync() {
     if PLUGINS.iter().any(|p| (p.installed)()) {
-        soft(t!("автообновление не включено", "automatic updates were not enabled", ja: "自動更新は有効になりませんでした", pt: "as atualizações automáticas não foram ativadas", zh: "未启用自动更新", es: "no se activaron las actualizaciones automáticas", de: "automatische Updates wurden nicht aktiviert", fr: "les mises à jour automatiques n’étaient pas activées", tr: "otomatik güncellemeler etkinleştirilmedi", tw: "未啟用自動更新"), enable());
+        soft(t!("автообновление не включено", "automatic updates were not enabled", ja: "自動更新は有効になりませんでした", pt: "as atualizações automáticas não foram ativadas", zh: "未启用自动更新", es: "no se activaron las actualizaciones automáticas", de: "automatische Updates wurden nicht aktiviert", fr: "les mises à jour automatiques n’étaient pas activées", tr: "otomatik güncellemeler etkinleştirilmedi", tw: "未啟用自動更新", ar: "لم تُفعّل التحديثات التلقائية", uk: "автооновлення не ввімкнено", pl: "nie włączono automatycznych aktualizacji"), enable());
     } else {
         soft("ElevenRust Start menu shortcut", standalone_link(&self_exe(), "ElevenRust", true));
         soft("ElevenRust update cache", download_win::clear_cache().map_err(|e| e.to_string()));
@@ -398,15 +398,15 @@ pub(crate) fn set_autoupdate(on: bool) -> Result<String, String> {
     run("reg", &["add", ARP, "/v", i18n::install::DESKTOP_UPDATES, "/t", "REG_DWORD", "/d", if on { "1" } else { "0" }, "/f"])?;
     if on {
         enable()?;
-        let msg = t!("автообновление включено", "automatic updates enabled", ja: "自動更新を有効にしました", pt: "atualizações automáticas ativadas", zh: "已启用自动更新", tw: "已啟用自動更新").to_string();
+        let msg = t!("автообновление включено", "automatic updates enabled", ja: "自動更新を有効にしました", pt: "atualizações automáticas ativadas", zh: "已启用自动更新", tw: "已啟用自動更新", ar: "التحديثات التلقائية مفعّلة", uk: "автооновлення ввімкнено", pl: "włączono automatyczne aktualizacje").to_string();
         log(&format!("autoupdate: {msg}"));
         Ok(msg)
     } else {
         if let Err(e) = crate::task::set_enabled(TASK, false) {
             log(&format!("autoupdate: disable task: {e}"));
-            return Err(tf!("Проверка отключена, но задача не отключена: {e}", "Checks disabled, but could not disable the task: {e}", tw: "已關閉自動更新，但無法停用排程工作：{e}"));
+            return Err(tf!("Проверка отключена, но задача не отключена: {e}", "Checks disabled, but could not disable the task: {e}", tw: "已關閉自動更新，但無法停用排程工作：{e}", ar: "عُطّلت عمليات التحقق، لكن تعذر تعطيل المهمة: {e}", uk: "Перевірку вимкнено, але завдання не вимкнено: {e}", pl: "Sprawdzanie wyłączono, ale nie udało się wyłączyć zadania: {e}"));
         }
-        let msg = t!("автообновление отключено", "automatic updates disabled", ja: "自動更新を無効にしました", pt: "atualizações automáticas desativadas", zh: "已禁用自动更新", tw: "已停用自動更新").to_string();
+        let msg = t!("автообновление отключено", "automatic updates disabled", ja: "自動更新を無効にしました", pt: "atualizações automáticas desativadas", zh: "已禁用自动更新", tw: "已停用自動更新", ar: "التحديثات التلقائية معطّلة", uk: "автооновлення вимкнено", pl: "wyłączono automatyczne aktualizacje").to_string();
         log(&format!("autoupdate: {msg}"));
         Ok(msg)
     }
@@ -433,7 +433,7 @@ fn enable() -> Result<(), String> {
     sync_arp_brand();
     let vals = [("DisplayVersion", "REG_SZ", env!("CARGO_PKG_VERSION")), ("DisplayIcon", "REG_SZ", &exe), ("UninstallString", "REG_SZ", &uninstall), ("NoModify", "REG_DWORD", "1"), ("NoRepair", "REG_DWORD", "1")];
     for (name, kind, data) in vals {
-        soft(t!("нет записи в «Установленных приложениях»", "no entry in Installed apps", ja: "インストール済みアプリに登録されませんでした", pt: "sem entrada em Aplicativos instalados", zh: "未添加到“已安装的应用”", es: "no hay entrada en Aplicaciones instaladas", de: "kein Eintrag unter „Installierte Apps“", fr: "aucune entrée dans les applications installées", tr: "Yüklü uygulamalar listesinde kayıt yok", tw: "「已安裝的應用程式」中沒有項目"), run("reg", &["add", ARP, "/v", name, "/t", kind, "/d", data, "/f"]));
+        soft(t!("нет записи в «Установленных приложениях»", "no entry in Installed apps", ja: "インストール済みアプリに登録されませんでした", pt: "sem entrada em Aplicativos instalados", zh: "未添加到“已安装的应用”", es: "no hay entrada en Aplicaciones instaladas", de: "kein Eintrag unter „Installierte Apps“", fr: "aucune entrée dans les applications installées", tr: "Yüklü uygulamalar listesinde kayıt yok", tw: "「已安裝的應用程式」中沒有項目", ar: "لا يوجد إدخال في التطبيقات المثبّتة", uk: "немає запису в «Установлених програмах»", pl: "brak wpisu w Zainstalowanych aplikacjach"), run("reg", &["add", ARP, "/v", name, "/t", kind, "/d", data, "/f"]));
     }
     if let Some(v) = &newer {
         sync_arp_version(v); // the loop above wrote this older copy's version

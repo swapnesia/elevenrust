@@ -163,7 +163,7 @@ impl Shortcut {
         if self.is_none() { "none".into() } else { self.parts().join("+") }
     }
     pub fn display(self) -> String {
-        if self.is_none() { t!("Отключено", "Disabled", ja: "無効", pt: "Desativado", zh: "已禁用", tw: "已停用").to_string() } else { self.format() }
+        if self.is_none() { t!("Отключено", "Disabled", ja: "無効", pt: "Desativado", zh: "已禁用", tw: "已停用", ar: "معطّل", uk: "Вимкнено", pl: "Wyłączone").to_string() } else { self.format() }
     }
 }
 
@@ -179,8 +179,12 @@ pub enum Tool {
 
 pub const TOOLS: [Tool; 6] = [Tool::Search, Tool::Topbar, Tool::Explorer, Tool::TaskMgr, Tool::PhotoView, Tool::WizTree];
 
-fn pf(rel: &str) -> bool {
-    std::env::var_os("ProgramFiles").is_some_and(|p| PathBuf::from(p).join(rel).is_file())
+pub(crate) fn program_file(rel: &str) -> PathBuf {
+    PathBuf::from(crate::launch::program_files_dir()).join(rel)
+}
+
+pub(crate) fn pf(rel: &str) -> bool {
+    program_file(rel).is_file()
 }
 
 fn user_bin(exe: &str) -> bool {
@@ -203,12 +207,12 @@ impl Tool {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Tool::Search => t!("Поиск (rust-search)", "Search (rust-search)", ja: "検索 (rust-search)", pt: "Pesquisa (rust-search)", zh: "文件搜索 (rust-search)", tw: "檔案搜尋 (rust-search)"),
-            Tool::Topbar => t!("Панель и рабочий стол (topbar)", "Bar and desktop (topbar)", ja: "バーとデスクトップ (topbar)", pt: "Barra e área de trabalho (topbar)", zh: "任务栏与桌面 (topbar)", tw: "工作列與桌面 (topbar)"),
-            Tool::Explorer => t!("Файловый менеджер (rust-explorer)", "File manager (rust-explorer)", ja: "ファイルマネージャー (rust-explorer)", pt: "Gerenciador de arquivos (rust-explorer)", zh: "文件管理器 (rust-explorer)", tw: "檔案管理員 (rust-explorer)"),
-            Tool::TaskMgr => t!("Диспетчер задач (rtaskmgr)", "Task manager (rtaskmgr)", ja: "タスクマネージャー (rtaskmgr)", pt: "Gerenciador de tarefas (rtaskmgr)", zh: "任务管理器 (rtaskmgr)", tw: "工作管理員 (rtaskmgr)"),
-            Tool::PhotoView => t!("Просмотр фото (photoview)", "Photo viewer (photoview)", ja: "フォトビューアー (photoview)", pt: "Visualizador de fotos (photoview)", zh: "图片查看器 (photoview)", tw: "相片檢視器 (photoview)"),
-            Tool::WizTree => t!("Анализ диска (wiztree)", "Disk analysis (wiztree)", ja: "ディスク分析 (wiztree)", pt: "Análise de disco (wiztree)", zh: "磁盘分析 (wiztree)", tw: "磁碟分析 (wiztree)"),
+            Tool::Search => t!("Поиск (rust-search)", "Search (rust-search)", ja: "検索 (rust-search)", pt: "Pesquisa (rust-search)", zh: "文件搜索 (rust-search)", tw: "檔案搜尋 (rust-search)", ar: "البحث (rust-search)", uk: "Пошук (rust-search)", pl: "Wyszukiwanie (rust-search)"),
+            Tool::Topbar => t!("Панель и рабочий стол (topbar)", "Bar and desktop (topbar)", ja: "バーとデスクトップ (topbar)", pt: "Barra e área de trabalho (topbar)", zh: "任务栏与桌面 (topbar)", tw: "工作列與桌面 (topbar)", ar: "الشريط وسطح المكتب (topbar)", uk: "Панель і робочий стіл (topbar)", pl: "Pasek i pulpit (topbar)"),
+            Tool::Explorer => t!("Файловый менеджер (rust-explorer)", "File manager (rust-explorer)", ja: "ファイルマネージャー (rust-explorer)", pt: "Gerenciador de arquivos (rust-explorer)", zh: "文件管理器 (rust-explorer)", tw: "檔案管理員 (rust-explorer)", ar: "مدير الملفات (rust-explorer)", uk: "Файловий менеджер (rust-explorer)", pl: "Menedżer plików (rust-explorer)"),
+            Tool::TaskMgr => t!("Диспетчер задач (rtaskmgr)", "Task manager (rtaskmgr)", ja: "タスクマネージャー (rtaskmgr)", pt: "Gerenciador de tarefas (rtaskmgr)", zh: "任务管理器 (rtaskmgr)", tw: "工作管理員 (rtaskmgr)", ar: "إدارة المهام (rtaskmgr)", uk: "Диспетчер завдань (rtaskmgr)", pl: "Menedżer zadań (rtaskmgr)"),
+            Tool::PhotoView => t!("Просмотр фото (photoview)", "Photo viewer (photoview)", ja: "フォトビューアー (photoview)", pt: "Visualizador de fotos (photoview)", zh: "图片查看器 (photoview)", tw: "相片檢視器 (photoview)", ar: "عارض الصور (photoview)", uk: "Перегляд фото (photoview)", pl: "Przeglądarka zdjęć (photoview)"),
+            Tool::WizTree => t!("Анализ диска (wiztree)", "Disk analysis (wiztree)", ja: "ディスク分析 (wiztree)", pt: "Análise de disco (wiztree)", zh: "磁盘分析 (wiztree)", tw: "磁碟分析 (wiztree)", ar: "تحليل القرص (wiztree)", uk: "Аналіз диска (wiztree)", pl: "Analiza dysku (wiztree)"),
         }
     }
     pub fn glyph(self) -> &'static str {
@@ -242,9 +246,8 @@ impl Tool {
             Tool::PhotoView => pf(r"photoview\photoview.exe"),
             Tool::WizTree => {
                 pf(r"winrust-disk\wiztree.exe")
-                    || std::env::var_os("ProgramFiles")
-                        .map(|p| PathBuf::from(p).join(r"wiztree\wiztree.exe"))
-                        .is_some_and(|p| p.is_file() && std::fs::read(p).is_ok_and(|b| b.windows(12).any(|w| w == b"WinRust Disk")))
+                    || std::fs::read(program_file(r"wiztree\wiztree.exe"))
+                        .is_ok_and(|b| b.windows(12).any(|w| w == b"WinRust Disk"))
             }
         }
     }
@@ -400,7 +403,8 @@ pub fn file() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("WINRUST_SHORTCUTS") {
         return Some(p.into());
     }
-    std::env::var_os("APPDATA").or_else(|| std::env::var_os("ProgramData")).map(|p| PathBuf::from(p).join("WinRust").join("shortcuts.txt"))
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(crate::launch::program_data_dir()));
+    Some(base.join("WinRust").join("shortcuts.txt"))
 }
 
 fn legacy_launcher_file() -> Option<PathBuf> {
@@ -505,17 +509,7 @@ pub fn allow_broadcast(hwnd: *mut core::ffi::c_void) {
 }
 
 fn write_atomic(path: &std::path::Path, text: &str) -> Result<(), String> {
-    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-    }
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("shortcuts.txt");
-    let tmp = path.with_file_name(format!("{name}.tmp.{}", std::process::id()));
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", path.display()))?;
-    if let Err(e) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("{}: {e}", path.display()));
-    }
-    Ok(())
+    crate::style::write_atomic_bytes(path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn save(t: &Table) -> Result<(), String> {
@@ -558,9 +552,9 @@ pub fn current_mods() -> u32 {
 
 /// rust-shortcuts.exe: where the installer puts it, else next to this program (a development build).
 pub fn tool_exe() -> Option<PathBuf> {
-    let installed = std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join(r"rust-shortcuts\rust-shortcuts.exe"));
+    let installed = PathBuf::from(crate::launch::program_files_dir()).join(r"rust-shortcuts\rust-shortcuts.exe");
     let beside = std::env::current_exe().ok().map(|e| e.with_file_name("rust-shortcuts.exe"));
-    [installed, beside].into_iter().flatten().find(|p| p.is_file())
+    [Some(installed), beside].into_iter().flatten().find(|p| p.is_file())
 }
 
 /// Opens the shortcut settings, on the page of `tool` (a tool id) when given. With the user's normal rights.

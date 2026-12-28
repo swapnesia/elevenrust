@@ -45,7 +45,11 @@ pub const SHARED_FILES: &[&str] = &[
 
 /// %ProgramData%\WinRust, where shared look and bar settings live.
 pub fn data_dir() -> Option<PathBuf> {
-    std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join("WinRust"))
+    #[cfg(test)]
+    if let Some(root) = std::env::var_os("ELEVENRUST_THEME_CASCADE_FIXTURE") {
+        return Some(PathBuf::from(root).join("data").join("WinRust"));
+    }
+    Some(PathBuf::from(crate::launch::program_data_dir()).join("WinRust"))
 }
 
 /// %ProgramData%\WinRust\`name`.
@@ -90,10 +94,29 @@ fn keep_tmp_on_replace_error(err: &io::Error) -> bool {
     matches!(err.raw_os_error().map(|c| c as u32), Some(ERROR_UNABLE_TO_MOVE_REPLACEMENT | ERROR_UNABLE_TO_MOVE_REPLACEMENT_2))
 }
 
-fn write_tmp(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+fn split_atomic_target(path: &Path) -> io::Result<(&Path, &std::ffi::OsStr)> {
+    let raw = path.as_os_str().as_encoded_bytes();
+    let bad_tail = raw.last().is_some_and(|&b| std::path::is_separator(b as char))
+        || raw == b"."
+        || raw.ends_with(b"/.")
+        || (cfg!(windows) && raw.ends_with(b"\\."));
+    let Some(name) = (!bad_tail).then(|| path.file_name()).flatten() else {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"));
+    };
+    let dir = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    Ok((dir, name))
+}
+
+fn write_tmp(dir: &Path, name: &std::ffi::OsStr, bytes: &[u8]) -> io::Result<PathBuf> {
     use std::io::Write;
     static SEQ: AtomicU64 = AtomicU64::new(0);
-    let tmp = dir.join(format!(".{name}.{}.{}.tmp", std::process::id(), SEQ.fetch_add(1, Relaxed)));
+    let mut tmp_name = std::ffi::OsString::from(".");
+    tmp_name.push(name);
+    tmp_name.push(format!(".{}.{}.tmp", std::process::id(), SEQ.fetch_add(1, Relaxed)));
+    let tmp = dir.join(tmp_name);
     let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
     if let Err(e) = f.write_all(bytes) {
         drop(f);
@@ -111,10 +134,20 @@ fn rename_or_cleanup(tmp: &Path, target: &Path) -> io::Result<()> {
     res
 }
 
+/// Writes `bytes` to `path` via a unique sibling temp file and replaces it atomically with `rename`.
+pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (dir, name) = split_atomic_target(path)?;
+    if path.parent().is_some_and(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = write_tmp(dir, name, bytes)?;
+    rename_or_cleanup(&tmp, path)
+}
+
 /// Writes `text` to `dir/name` via a unique sibling temp file and replaces it atomically with `rename`.
 pub(crate) fn write_atomic(dir: &Path, name: &str, text: &str) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let tmp = write_tmp(dir, name, text.as_bytes())?;
+    let tmp = write_tmp(dir, std::ffi::OsStr::new(name), text.as_bytes())?;
     rename_or_cleanup(&tmp, &dir.join(name))
 }
 
@@ -122,7 +155,7 @@ fn write_file_in(dir: Option<&Path>, name: &str, text: &str) -> io::Result<()> {
     let dir = dir.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "ProgramData"))?;
     std::fs::create_dir_all(dir)?;
     let target = dir.join(name);
-    let res = write_tmp(dir, name, text.as_bytes()).and_then(|tmp| {
+    let res = write_tmp(dir, std::ffi::OsStr::new(name), text.as_bytes()).and_then(|tmp| {
         #[cfg(windows)]
         {
             // Preserve the target file's existing per-file ACL when replacing a shared file.
@@ -181,16 +214,16 @@ impl Style {
     /// The name the user sees.
     pub fn title(self) -> &'static str {
         match self {
-            Style::Normal => crate::t!("Обычный", "Normal", ja: "通常", pt: "Normal", zh: "正常", tw: "標準", ko: "기본"),
-            Style::Terminal => crate::t!("Терминал", "Terminal", ja: "ターミナル", pt: "Terminal", zh: "终端", tw: "終端機", ko: "터미널"),
-            Style::Dock => crate::t!("Плавающий док", "Floating dock", ja: "フローティング ドック", pt: "Dock flutuante", zh: "悬浮停靠", es: "Dock flotante", de: "Schwebendes Dock", fr: "Dock flottant", tr: "Yüzen dock", tw: "懸浮停靠列", ko: "플로팅 도크"),
-            Style::Tiling => crate::t!("Тайлинг", "Tiling", ja: "タイル表示", pt: "Lado a lado", zh: "平铺", es: "Mosaico", de: "Kacheln", fr: "Mosaïque", tr: "Döşeme", tw: "並排", ko: "창 타일링"),
-            Style::Road => crate::t!("Белая дорога", "White road", ja: "白い道", pt: "Estrada branca", zh: "白色道路", es: "Camino blanco", de: "Weiße Straße", fr: "Route blanche", tr: "Beyaz yol", tw: "白色道路", ko: "화이트 로드"),
-            Style::Ruby => crate::t!("Рубин", "Ruby", ja: "ルビー", pt: "Rubi", zh: "红宝石", es: "Rubí", de: "Rubin", fr: "Rubis", tr: "Yakut", tw: "紅寶石", ko: "루비"),
+            Style::Normal => crate::t!("Обычный", "Normal", ja: "通常", pt: "Normal", zh: "正常", tw: "標準", ko: "기본", ar: "عادي", uk: "Звичайний"),
+            Style::Terminal => crate::t!("Терминал", "Terminal", ja: "ターミナル", pt: "Terminal", zh: "终端", tw: "終端機", ko: "터미널", ar: "الوحدة الطرفية", uk: "Термінал", pl: "Terminal"),
+            Style::Dock => crate::t!("Плавающий док", "Floating dock", ja: "フローティング ドック", pt: "Dock flutuante", zh: "悬浮停靠", es: "Dock flotante", de: "Schwebendes Dock", fr: "Dock flottant", tr: "Yüzen dock", tw: "懸浮停靠列", ko: "플로팅 도크", ar: "رصيف عائم", uk: "Плавучий док", pl: "Pływający dok"),
+            Style::Tiling => crate::t!("Тайлинг", "Tiling", ja: "タイル表示", pt: "Lado a lado", zh: "平铺", es: "Mosaico", de: "Kacheln", fr: "Mosaïque", tr: "Döşeme", tw: "並排", ko: "창 타일링", ar: "التجانب", uk: "Тайлінг", pl: "Kafelkowy"),
+            Style::Road => crate::t!("Белая дорога", "White road", ja: "白い道", pt: "Estrada branca", zh: "白色道路", es: "Camino blanco", de: "Weiße Straße", fr: "Route blanche", tr: "Beyaz yol", tw: "白色道路", ko: "화이트 로드", ar: "الطريق الأبيض", uk: "Біла дорога", pl: "Biała droga"),
+            Style::Ruby => crate::t!("Рубин", "Ruby", ja: "ルビー", pt: "Rubi", zh: "红宝石", es: "Rubí", de: "Rubin", fr: "Rubis", tr: "Yakut", tw: "紅寶石", ko: "루비", ar: "ياقوتي", uk: "Рубін", pl: "Rubin"),
             Style::Win98 => "Windows 98",
             Style::Win7 => "Windows 7",
-            Style::Win11Light => crate::t!("Windows 11 (светлая)", "Windows 11 Light", ja: "Windows 11 ライト", pt: "Windows 11 claro", zh: "Windows 11 浅色", tw: "Windows 11 淺色"),
-            Style::Win11Dark => crate::t!("Windows 11 (тёмная)", "Windows 11 Dark", ja: "Windows 11 ダーク", pt: "Windows 11 escuro", zh: "Windows 11 深色", tw: "Windows 11 深色"),
+            Style::Win11Light => crate::t!("Windows 11 (светлая)", "Windows 11 Light", ja: "Windows 11 ライト", pt: "Windows 11 claro", zh: "Windows 11 浅色", tw: "Windows 11 淺色", ar: "Windows 11 فاتح", uk: "Windows 11 (світла)", pl: "Windows 11 (jasny)"),
+            Style::Win11Dark => crate::t!("Windows 11 (тёмная)", "Windows 11 Dark", ja: "Windows 11 ダーク", pt: "Windows 11 escuro", zh: "Windows 11 深色", tw: "Windows 11 深色", ar: "Windows 11 داكن", uk: "Windows 11 (темна)", pl: "Windows 11 (ciemny)"),
             Style::Mac => "Oxid",
         }
     }
@@ -1761,5 +1794,36 @@ mod tests {
         assert!(!keep_tmp_on_replace_error(&io::Error::from_raw_os_error(ERROR_UNABLE_TO_REMOVE_REPLACED as i32)));
         assert!(!keep_tmp_on_replace_error(&io::Error::from_raw_os_error(ERROR_SHARING_VIOLATION as i32)));
         assert!(!keep_tmp_on_replace_error(&io::Error::from_raw_os_error(ERROR_ACCESS_DENIED as i32)));
+    }
+
+    #[test]
+    fn write_atomic_bytes_validates_targets_and_supports_non_utf8_names() {
+        assert_eq!(split_atomic_target(Path::new("bare.txt")).unwrap(), (Path::new("."), std::ffi::OsStr::new("bare.txt")));
+        assert_eq!(split_atomic_target(Path::new("sub/file.txt")).unwrap(), (Path::new("sub"), std::ffi::OsStr::new("file.txt")));
+        for bad in ["", ".", "sub/dir/", "dir/.", "/"] {
+            assert_eq!(write_atomic_bytes(Path::new(bad), b"x").unwrap_err().kind(), io::ErrorKind::InvalidInput, "bad={bad:?}");
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStringExt;
+            for bad in ["C:\\", "sub\\dir\\", "dir\\."] {
+                assert_eq!(write_atomic_bytes(Path::new(bad), b"x").unwrap_err().kind(), io::ErrorKind::InvalidInput, "bad={bad:?}");
+            }
+            let dir = std::env::temp_dir().join(format!("winrust-atomic-nonutf8-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let name = std::ffi::OsString::from_wide(&[b'a' as u16, 0xD800, b'.' as u16, b't' as u16, b'x' as u16, b't' as u16]);
+            let target = dir.join(&name);
+            write_atomic_bytes(&target, b"first").unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), b"first");
+            write_atomic_bytes(&target, b"second").unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), b"second");
+            let leftovers: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_name().as_encoded_bytes().ends_with(b".tmp"))
+                .collect();
+            assert!(leftovers.is_empty(), "leftover tmp files: {leftovers:?}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

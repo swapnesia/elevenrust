@@ -1,4 +1,5 @@
-// Desktop icon recovery. Independent of the roaming settings and of file-operation Undo.
+// Desktop icon recovery. Independent of the roaming settings; the file-operation undo stack can apply a snapshot
+// for Ctrl+Z / Ctrl+Y and records explicit layout actions through callers.
 use super::*;
 use std::{collections::{HashMap, HashSet}, io::{self, Write}, time::{SystemTime, UNIX_EPOCH}};
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
@@ -186,7 +187,7 @@ impl Store {
     fn restore(&self, chosen: &CopyPoint, visible: &str, names: &[String]) -> io::Result<()> {
         let (_, points) = validate(&chosen.data)?;
         if !names.iter().any(|name| points.contains_key(name)) {
-            return Err(io::Error::other(t!("Нет совпадающих значков.", "No matching icons on this desktop.", tw: "此桌面上沒有相符的圖示。")));
+            return Err(io::Error::other(t!("Нет совпадающих значков.", "No matching icons on this desktop.", tw: "此桌面上沒有相符的圖示。", ar: "لا توجد رموز مطابقة على سطح المكتب هذا.", uk: "Немає відповідних значків.", pl: "Brak pasujących ikon na tym pulpicie.")));
         }
         let previous = self.current()?.unwrap_or_else(|| visible.to_owned());
         let rollback = CopyPoint::new(0, &previous)?;
@@ -208,7 +209,7 @@ impl Store {
 }
 
 fn report(h: HWND, error: io::Error) {
-    warn(h, &format!("{}\n{error}", t!("Не удалось сохранить или восстановить расположение значков.", "Could not save or restore the icon layout.", tw: "無法儲存或還原圖示配置。")));
+    warn(h, &format!("{}\n{error}", t!("Не удалось сохранить или восстановить расположение значков.", "Could not save or restore the icon layout.", tw: "無法儲存或還原圖示配置。", ar: "تعذر حفظ تخطيط الرموز أو استعادته.", uk: "Не вдалося зберегти або відновити розташування значків.", pl: "Nie udało się zapisać lub przywrócić układu ikon.")));
 }
 
 pub fn on_first_fill(list: HWND) {
@@ -232,6 +233,16 @@ pub fn persist(list: HWND, text: &str) {
     }
 }
 
+/// Apply a layout snapshot from Ctrl+Z / Ctrl+Y. Unlike the menu restore, this is not a new manual restore point:
+/// it keeps the automatic history up to date and refreshes the live desktop list.
+pub fn apply_snapshot(text: &str) -> Result<(), String> {
+    let list = ST.with_borrow(|st| st.list);
+    Store::local().and_then(|s| s.persist(text))
+        .map_err(|e| format!("{}\n{e}", t!("Не удалось сохранить или восстановить расположение значков.", "Could not save or restore the icon layout.", tw: "無法儲存或還原圖示配置。", ar: "تعذر حفظ تخطيط الرموز أو استعادته.", uk: "Не вдалося зберегти або відновити розташування значків.", pl: "Nie udało się zapisać lub przywrócić układu ikon.")))?;
+    if !list.is_null() { desk::relayout(list); }
+    Ok(())
+}
+
 pub fn before_arrange(h: HWND) -> bool {
     if let Err(e) = Store::local().and_then(|s| s.arrange()) { report(h, e); return false; }
     true
@@ -244,14 +255,14 @@ impl Menu {
     pub unsafe fn append(&mut self, parent: HMENU, store: io::Result<Store>) {
         unsafe {
             let m = CreatePopupMenu();
-            menu::item(m, SAVE as usize, "\u{E74E}", t!("Сохранить расположение", "Save layout", tw: "儲存配置"), false);
+            menu::item(m, SAVE as usize, "\u{E74E}", t!("Сохранить расположение", "Save layout", tw: "儲存配置", ar: "حفظ التخطيط", uk: "Зберегти розташування", pl: "Zapisz układ"), false);
             let mut failed = true;
             if let Ok(s) = store {
                 self.undo = read(&s.undo()).ok().flatten().and_then(|v| CopyPoint::decode(&v).ok());
                 if let (Ok(manual), Ok(auto)) = (s.saved(), s.history()) {
                     failed = false;
-                    for (title, items) in [(t!("Восстановить сохранённое", "Restore saved layout", tw: "還原已儲存的配置"), manual),
-                                           (t!("Восстановить автоматическую копию", "Restore automatic backup", tw: "還原自動備份"), auto)] {
+                    for (title, items) in [(t!("Восстановить сохранённое", "Restore saved layout", tw: "還原已儲存的配置", ar: "استعادة التخطيط المحفوظ", uk: "Відновити збережене", pl: "Przywróć zapisany układ"), manual),
+                                           (t!("Восстановить автоматическую копию", "Restore automatic backup", tw: "還原自動備份", ar: "استعادة النسخة الاحتياطية التلقائية", uk: "Відновити автоматичну копію", pl: "Przywróć automatyczną kopię zapasową"), auto)] {
                         if items.is_empty() { menu::item_off(m, 0, "\u{E8B5}", title); continue; }
                         let sub = CreatePopupMenu();
                         for p in items {
@@ -263,17 +274,18 @@ impl Menu {
                     }
                 }
             }
-            if failed { menu::item_off(m, 0, "", t!("История недоступна", "History unavailable", tw: "無法取得歷史記錄")); }
-            let title = t!("Отменить восстановление", "Undo restore", tw: "復原還原動作");
+            if failed { menu::item_off(m, 0, "", t!("История недоступна", "History unavailable", tw: "無法取得歷史記錄", ar: "المحفوظات غير متوفرة", uk: "Історія недоступна", pl: "Historia niedostępna")); }
+            let title = t!("Отменить восстановление", "Undo restore", tw: "復原還原動作", ar: "التراجع عن الاستعادة", uk: "Скасувати відновлення", pl: "Cofnij przywrócenie");
             if self.undo.is_some() { menu::item(m, UNDO as usize, "\u{E7A7}", title, false); }
             else { menu::item_off(m, UNDO as usize, "\u{E7A7}", title); }
-            menu::submenu(parent, "\u{E8A9}", t!("Расположение значков", "Icon layout", tw: "圖示配置"), m);
+            menu::submenu(parent, "\u{E8A9}", t!("Расположение значков", "Icon layout", tw: "圖示配置", ar: "تخطيط الرموز", uk: "Розташування значків", pl: "Układ ikon"), m);
         }
     }
 
     pub fn run(&self, h: HWND, id: i32) {
         let list = ST.with_borrow(|st| st.list);
         let (visible, names) = desk::snapshot(list);
+        let before = visible.clone();
         let result = Store::local().and_then(|s| {
             if id == SAVE {
                 // A manual save follows the visible desktop except when this is a temporary fit.
@@ -286,7 +298,7 @@ impl Menu {
         match result {
             Err(e) => report(h, e),
             Ok(()) if id == SAVE => unsafe {
-                MessageBoxW(h, w(t!("Расположение значков сохранено.", "Icon layout saved.", tw: "已儲存圖示配置。")).as_ptr(),
+                MessageBoxW(h, w(t!("Расположение значков сохранено.", "Icon layout saved.", tw: "已儲存圖示配置。", ar: "حُفظ تخطيط الرموز.", uk: "Розташування значків збережено.", pl: "Zapisano układ ikon.")).as_ptr(),
                     w("ElevenRust Explorer").as_ptr(), MB_OK | MB_ICONINFORMATION);
             },
             Ok(()) => {
@@ -295,6 +307,10 @@ impl Menu {
                     if let Some(data) = s.current()? { s.remember(&data)?; }
                     Ok(())
                 }) { report(h, e); }
+                let after = desk::snapshot(list).0;
+                if !before.is_empty() && !after.is_empty() {
+                    super::undo::record_layout(before, after);
+                }
             }
         }
     }

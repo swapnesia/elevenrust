@@ -548,6 +548,14 @@ pub(super) unsafe fn draw_thumbnail(dc: HDC, area: RECT, corners: i32, index: us
     });
 }
 
+pub(super) fn set_appearance_focus(i: usize) { FOCUS.set(Some(Target::Appearance(i))); }
+
+pub(super) unsafe fn focus_appearance(hwnd: HWND, i: usize) {
+    let target = Target::Appearance(i);
+    FOCUS.set(Some(target));
+    unsafe { reveal(hwnd,target); appearance_editor::focus(hwnd,i); InvalidateRect(hwnd,null(),0); }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -824,12 +832,4 @@ mod tests {
         assert_eq!(fs::read(&dir).unwrap(), b"not a directory");
         fs::remove_file(&dir).unwrap();
     }
-}
-
-pub(super) fn set_appearance_focus(i: usize) { FOCUS.set(Some(Target::Appearance(i))); }
-
-pub(super) unsafe fn focus_appearance(hwnd: HWND, i: usize) {
-    let target = Target::Appearance(i);
-    FOCUS.set(Some(target));
-    unsafe { reveal(hwnd,target); appearance_editor::focus(hwnd,i); InvalidateRect(hwnd,null(),0); }
 }

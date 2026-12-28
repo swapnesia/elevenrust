@@ -4,6 +4,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 & "$PSScriptRoot\build-plugins.ps1"
-Push-Location $root
-try { cargo build --release -p plugin-launcher; if ($LASTEXITCODE) { throw 'launcher build failed' } } finally { Pop-Location }
-Write-Host "done: $root\target\release\plugin-launcher.exe"
+. "$PSScriptRoot\release-artifacts.ps1"
+$launcher = (Get-ReleaseBinaries $root @('-p', 'plugin-launcher'))['plugin-launcher.exe']
+if (!$launcher) { throw 'No launcher release artifact' }
+Write-Host "done: $launcher"

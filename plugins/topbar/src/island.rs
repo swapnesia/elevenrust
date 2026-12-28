@@ -1,7 +1,7 @@
 //! topbar: the island, a small black pill in the middle of the top of the primary screen that stays out of the way.
 //! At rest it is a tiny dim line (or nothing, or a pill with the clock: the setting), and clicks go through it.
 //! It grows by itself only to say that something changed, for a second or two and still click-through:
-//! the volume, the brightness, Caps Lock, the sound output, the charger, a new track, a reminder, a timer that ran out.
+//! the volume, the brightness, Caps Lock, Num Lock, the sound output, the charger, a new track, a reminder, a timer that ran out.
 //! It opens when the pointer rests on the top edge of the screen over it: the track with its position and
 //! previous / play-pause / next, or the time and date, and four buttons (mute, next sound output, screenshot, timer).
 //! A click keeps it open (a second click lets it go), a right click closes it. It hides while a fullscreen app runs.
@@ -35,8 +35,8 @@ const GRACE_MS: u64 = 220; // and may leave an open island this long without clo
 const IDLE_MS: u64 = 5000; // a pointer that lies still on the open island this long closes it: a player hides the pointer where it was left
 const PIN_MS: u64 = 10_000; // a click keeps it open this long after the pointer last moved on it, or left
 const WM_MEDIA: u32 = WM_APP + 41; // a media event came in: show it now
-const WM_KEYS: u32 = WM_APP + 42; // from the keyboard hook: wp 0 = a volume key, 1 = Caps Lock went down
-const WM_CAPS: u32 = WM_APP + 43; // Caps Lock after that key: wp 1 = on
+const WM_KEYS: u32 = WM_APP + 42; // from the keyboard hook: wp 0 = a volume key, otherwise the lock virtual key
+const WM_LOCK_STATE: u32 = WM_APP + 43; // wp is the key, lp is the new toggle state
 
 // sizes in logical px (width, height)
 const NUB: (f32, f32) = (36.0, 4.0); // at rest
@@ -462,7 +462,7 @@ pub(crate) fn note(app: &str, text: &str) -> bool {
     announce(G_BELL, &line, 4000)
 }
 
-/// From the keyboard hook's thread: a volume key (0) or Caps Lock (1) went down.
+/// From the keyboard hook's thread: a volume key (0) or a lock key went down.
 pub(crate) fn keys(kind: usize) {
     let h = HWND_ISL.load(Relaxed) as HWND;
     if !h.is_null() {
@@ -487,7 +487,7 @@ unsafe fn watch(t: u64) {
         let rang = s.timer_end != 0 && t >= s.timer_end;
         if rang {
             s.timer_end = 0;
-            s.flash(G_TIMER, t!("Таймер закончился", "Timer finished", tw: "計時器時間到").to_string(), -1, 6000);
+            s.flash(G_TIMER, t!("Таймер закончился", "Timer finished", tw: "計時器時間到", ar: "انتهى المؤقّت", uk: "Таймер завершився", pl: "Minutnik zakończony").to_string(), -1, 6000);
         }
         rang
     });
@@ -516,7 +516,7 @@ unsafe fn watch(t: u64) {
                 s.out = name;
             } else if s.vol.is_some_and(|old| old != v) && !open {
                 if v.1 {
-                    s.flash(G_MUTE, t!("Без звука", "Muted", tw: "已靜音").to_string(), -1, 1600);
+                    s.flash(G_MUTE, t!("Без звука", "Muted", tw: "已靜音", ar: "مكتوم", uk: "Без звуку", pl: "Wyciszono").to_string(), -1, 1600);
                 } else {
                     s.flash(vol_glyph(v.0), String::new(), v.0, 1600);
                 }
@@ -525,7 +525,7 @@ unsafe fn watch(t: u64) {
         }
         let plugged = pct >= 0 && s.ac.is_some_and(|a| a != ac);
         if plugged && !open {
-            let what = if ac { t!("Заряжается", "Charging", tw: "充電中") } else { t!("От батареи", "On battery", tw: "使用電池") };
+            let what = if ac { t!("Заряжается", "Charging", tw: "充電中", ar: "جارٍ الشحن", uk: "Заряджається", pl: "Ładowanie") } else { t!("От батареи", "On battery", tw: "使用電池", ar: "على البطارية", uk: "Від батареї", pl: "Na baterii") };
             s.flash(if ac { "\u{E83E}" } else { "\u{E83F}" }, format!("{what} {pct}%"), -1, 2400);
         }
         if pct >= 0 {
@@ -685,11 +685,11 @@ unsafe fn render(hwnd: HWND, m: Option<&crate::quick::Media>) {
         // what the button under the pointer does, in the place of the second line
         let label: Option<String> = match hot {
             Some(Btn::Seek) => m.filter(|m| m.len > 0).map(|m| format!("{} / {}", mmss(pos_now(m)), mmss(m.len))),
-            Some(Btn::Mute) => Some(if muted { t!("Включить звук", "Unmute", tw: "取消靜音") } else { t!("Выключить звук", "Mute", tw: "靜音") }.to_string()),
-            Some(Btn::Output) => Some(OUTPUT_NAME.with_borrow(|n| if n.is_empty() { t!("Устройство звука", "Sound output", tw: "音效輸出").to_string() } else { n.clone() })),
-            Some(Btn::Shot) => Some(t!("Снимок экрана", "Screenshot", tw: "截圖").to_string()),
-            Some(Btn::Timer) if timer => Some(t!("+5 мин, правый клик — стоп", "+5 min, right click stops", tw: "+5 分鐘，按右鍵停止").to_string()),
-            Some(Btn::Timer) => Some(t!("Таймер: 5 мин", "Timer: 5 min", tw: "計時器：5 分鐘").to_string()),
+            Some(Btn::Mute) => Some(if muted { t!("Включить звук", "Unmute", tw: "取消靜音", ar: "إلغاء كتم الصوت", uk: "Увімкнути звук", pl: "Wyłącz wyciszenie") } else { t!("Выключить звук", "Mute", tw: "靜音", ar: "كتم الصوت", uk: "Вимкнути звук", pl: "Wycisz") }.to_string()),
+            Some(Btn::Output) => Some(OUTPUT_NAME.with_borrow(|n| if n.is_empty() { t!("Устройство звука", "Sound output", tw: "音效輸出", ar: "إخراج الصوت", uk: "Пристрій виведення звуку", pl: "Wyjście dźwięku").to_string() } else { n.clone() })),
+            Some(Btn::Shot) => Some(t!("Снимок экрана", "Screenshot", tw: "截圖", ar: "لقطة الشاشة", uk: "Знімок екрана", pl: "Zrzut ekranu").to_string()),
+            Some(Btn::Timer) if timer => Some(t!("+5 мин, правый клик — стоп", "+5 min, right click stops", tw: "+5 分鐘，按右鍵停止", ar: "+5 دقائق، النقر بزر الماوس الأيمن يوقف", uk: "+5 хв, права кнопка — стоп", pl: "+5 min, prawy przycisk zatrzymuje").to_string()),
+            Some(Btn::Timer) => Some(t!("Таймер: 5 мин", "Timer: 5 min", tw: "計時器：5 分鐘", ar: "المؤقّت: 5 دقائق", uk: "Таймер: 5 хв", pl: "Minutnik: 5 min").to_string()),
             _ => None,
         };
         match m {
@@ -701,7 +701,7 @@ unsafe fn render(hwnd: HWND, m: Option<&crate::quick::Media>) {
                 text(dc, G_NOTE, art, accent, DT_CENTER);
                 let right = w - sc(if m.playing { 44 } else { 16 });
                 SelectObject(dc, fonts.title);
-                let title = if m.title.is_empty() { t!("Без названия", "Untitled", ja: "タイトルなし", pt: "Sem título", zh: "无标题", es: "Sin título", de: "Ohne Titel", fr: "Sans titre", tr: "Başlıksız", tw: "未命名") } else { &m.title };
+                let title = if m.title.is_empty() { t!("Без названия", "Untitled", ja: "タイトルなし", pt: "Sem título", zh: "无标题", es: "Sin título", de: "Ohne Titel", fr: "Sans titre", tr: "Başlıksız", tw: "未命名", ar: "بلا عنوان", uk: "Без назви", pl: "Bez tytułu") } else { &m.title };
                 text(dc, title, RECT { left: sc(60), top: y(12), right, bottom: y(31) }, white, DT_LEFT);
                 SelectObject(dc, fonts.small);
                 text(dc, label.as_deref().unwrap_or(&m.artist), RECT { left: sc(60), top: y(31), right, bottom: y(47) }, dim, DT_LEFT);
@@ -1118,13 +1118,13 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
         }
         WM_KEYS => {
             if hud_on() {
-                if wp == 1 {
-                    // Caps Lock switches after the hook has let the key through. A thread's own picture of the keys is
+                if wp != 0 {
+                    // Lock keys switch after the hook has let the key through. A thread's own picture of the keys is
                     // taken when its queue is made, so a fresh thread reads the new state for certain.
                     let hw = h as isize;
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(40));
-                        PostMessageW(hw as HWND, WM_CAPS, (GetKeyState(0x14) & 1) as usize, 0);
+                        PostMessageW(hw as HWND, WM_LOCK_STATE, wp, (GetKeyState(wp as i32) & 1) as isize);
                     });
                 } else {
                     ST.with_borrow_mut(|s| s.burst = now() + 500);
@@ -1133,9 +1133,15 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
             0
         }
-        WM_CAPS => {
+        WM_LOCK_STATE => {
             if hud_on() {
-                ST.with_borrow_mut(|s| s.flash(G_KEYS, if wp == 1 { t!("Caps Lock включён", "Caps Lock on", tw: "Caps Lock 已開啟") } else { t!("Caps Lock выключен", "Caps Lock off", tw: "Caps Lock 已關閉") }.to_string(), -1, 1500));
+                let msg = match (wp as u16, lp != 0) {
+                    (VK_NUMLOCK, true) => t!("Num Lock включён", "Num Lock on", zh: "数字锁定已开", tw: "Num Lock 已開啟", ar: "Num Lock يعمل", uk: "Num Lock увімкнено", pl: "Num Lock włączony"),
+                    (VK_NUMLOCK, false) => t!("Num Lock выключен", "Num Lock off", zh: "数字锁定已关", tw: "Num Lock 已關閉", ar: "Num Lock متوقف", uk: "Num Lock вимкнено", pl: "Num Lock wyłączony"),
+                    (_, true) => t!("Caps Lock включён", "Caps Lock on", zh: "大写锁定已开启", tw: "Caps Lock 已開啟", ar: "Caps Lock يعمل", uk: "Caps Lock увімкнено", pl: "Caps Lock włączony"),
+                    (_, false) => t!("Caps Lock выключен", "Caps Lock off", zh: "大写锁定已关闭", tw: "Caps Lock 已關閉", ar: "Caps Lock متوقف", uk: "Caps Lock вимкнено", pl: "Caps Lock wyłączony"),
+                };
+                ST.with_borrow_mut(|s| s.flash(G_KEYS, msg.to_string(), -1, 1500));
                 SetTimer(h, TIMER, FRAME_MS, None);
             }
             0

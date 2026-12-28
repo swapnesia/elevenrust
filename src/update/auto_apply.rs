@@ -91,7 +91,7 @@ pub(crate) fn reopen_installed(release: &SavedRelease, owner: HWND) -> Result<()
 fn owned_paths() -> Result<Vec<(&'static str, PathBuf)>, String> {
     let base = program_files();
     let mut list = vec![("ElevenRust.exe", PathBuf::from(LAUNCHER))];
-    for (name, _) in PAYLOAD {
+    for &(name, _) in &PAYLOAD {
         for path in targets(name) {
             let relative = path.strip_prefix(&base).map_err(|_| "payload destination is outside Program Files")?;
             if relative.components().count() != 2 { return Err("unexpected payload destination".into()); }

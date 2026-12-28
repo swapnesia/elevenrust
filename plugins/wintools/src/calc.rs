@@ -12,8 +12,9 @@ const WORDS: [&str; 6] = ["exp", "pi", "xor", "and", "or", "e"];
 /// Operators by rising precedence: or, xor, and, shifts, then + -, * /, ^, functions. Trigonometry is in degrees.
 /// None = bad expression or no finite result.
 pub fn eval(s: &str) -> Option<f64> {
-    let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace('−', "-");
-    let s: Vec<char> = s.chars().filter(|c| !c.is_whitespace()).collect();
+    let s: Vec<_> = s.chars().map(math_width).filter(|c| !c.is_whitespace()).map(|c| match c {
+        ',' => '.', '×' => '*', '÷' => '/', '−' => '-', _ => c,
+    }).collect();
     if s.len() > 1000 {
         return None; // also bounds the recursion below
     }
@@ -93,7 +94,12 @@ impl Parser {
             } else if self.eat("/") {
                 v /= self.unary()?;
             } else if self.eat("mod") {
-                v %= self.unary()?;
+                let b = self.unary()?;
+                let r = v % b;
+                // Keep exact integer remainders; decimal roundoff can otherwise leave nearly a whole divisor.
+                let slack = v.abs() * f64::EPSILON;
+                v = if (v.fract() != 0.0 || b.fract() != 0.0) && slack < b.abs() * 1e-3
+                    && (r.abs() <= slack || b.abs() - r.abs() <= slack) { 0.0 } else { r };
             } else {
                 return Some(v);
             }
@@ -191,6 +197,16 @@ fn round(v: f64) -> f64 {
     (v * 1e14).round() / 1e14
 }
 
+/// Fullwidth digits and math punctuation pasted or typed through an East Asian IME.
+fn math_width(c: char) -> char {
+    match c {
+        '０'..='９' | '＋' | '－' | '＊' | '／' | '（' | '）' | '，' | '．' | '％' | '＾' | '！' | '＆' | '｜' | '～' | '＜' | '＞'
+            => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+        '。' => '.',
+        _ => c,
+    }
+}
+
 /// What may stand in the field: digits, operators, the words the buttons write and, for programmers, hex literals.
 pub fn clean(s: &str, programmer: bool) -> String {
     let mut out = String::new();
@@ -212,7 +228,7 @@ pub fn clean(s: &str, programmer: bool) -> String {
         }
         run.clear();
     };
-    for c in s.chars() {
+    for c in s.chars().map(math_width) {
         if c.is_ascii_alphabetic() {
             run.push(c);
             continue;
@@ -247,12 +263,12 @@ fn bases(v: f64) -> String {
 type Units = &'static [(&'static str, f64)];
 fn categories() -> [(&'static str, Units); 6] {
     [
-        (t!("Длина", "Length", tw: "長度"), &[("mm", 0.001), ("cm", 0.01), ("m", 1.0), ("km", 1000.0), ("in", 0.0254), ("ft", 0.3048), ("yd", 0.9144), ("mi", 1609.344)]),
-        (t!("Масса", "Mass", tw: "質量"), &[("g", 0.001), ("kg", 1.0), ("t", 1000.0), ("oz", 0.028349523125), ("lb", 0.45359237)]),
-        (t!("Данные", "Data", tw: "資料"), &[("bit", 0.125), ("B", 1.0), ("KB", 1024.0), ("MB", 1048576.0), ("GB", 1073741824.0), ("TB", 1099511627776.0)]),
-        (t!("Скорость", "Speed", tw: "速度"), &[("m/s", 1.0), ("km/h", 1.0 / 3.6), ("mph", 0.44704), ("knot", 0.514444)]),
-        (t!("Площадь", "Area", tw: "面積"), &[("cm²", 0.0001), ("m²", 1.0), ("ha", 10000.0), ("km²", 1e6), ("ft²", 0.09290304), ("acre", 4046.8564224)]),
-        (t!("Температура", "Temperature", tw: "溫度"), &[("°C", 0.0), ("°F", 1.0), ("K", 2.0)]),
+        (t!("Длина", "Length", tw: "長度", ar: "الطول", uk: "Довжина", pl: "Długość"), &[("mm", 0.001), ("cm", 0.01), ("m", 1.0), ("km", 1000.0), ("in", 0.0254), ("ft", 0.3048), ("yd", 0.9144), ("mi", 1609.344)]),
+        (t!("Масса", "Mass", tw: "質量", ar: "الكتلة", uk: "Маса", pl: "Masa"), &[("g", 0.001), ("kg", 1.0), ("t", 1000.0), ("oz", 0.028349523125), ("lb", 0.45359237)]),
+        (t!("Данные", "Data", tw: "資料", ar: "البيانات", uk: "Дані", pl: "Dane"), &[("bit", 0.125), ("B", 1.0), ("KB", 1024.0), ("MB", 1048576.0), ("GB", 1073741824.0), ("TB", 1099511627776.0)]),
+        (t!("Скорость", "Speed", tw: "速度", uk: "Швидкість", ar: "السرعة"), &[("m/s", 1.0), ("km/h", 1.0 / 3.6), ("mph", 0.44704), ("knot", 0.514444)]),
+        (t!("Площадь", "Area", tw: "面積", ar: "المساحة", uk: "Площа", pl: "Powierzchnia"), &[("cm²", 0.0001), ("m²", 1.0), ("ha", 10000.0), ("km²", 1e6), ("ft²", 0.09290304), ("acre", 4046.8564224)]),
+        (t!("Температура", "Temperature", tw: "溫度", ar: "درجة الحرارة", uk: "Температура", pl: "Temperatura"), &[("°C", 0.0), ("°F", 1.0), ("K", 2.0)]),
     ]
 }
 
@@ -338,7 +354,7 @@ fn equals(h: HWND) {
             LAST.with_borrow_mut(|v| *v = format!("{s} ="));
             unsafe { windows_sys::Win32::Graphics::Gdi::InvalidateRect(h, std::ptr::null(), 0); }
         }
-        None => info(h, t!("Не получается посчитать", "Cannot calculate that", tw: "無法計算此算式")),
+        None => info(h, t!("Не получается посчитать", "Cannot calculate that", tw: "無法計算此算式", ar: "تعذّر حساب ذلك", uk: "Не вдається обчислити", pl: "Nie można tego obliczyć")),
     }
 }
 
@@ -659,6 +675,32 @@ mod tests {
         assert_eq!(clean("sqrt(9)z", false), "sqrt(9)");
         assert_eq!(clean("sin(90)+0xFF", true), "sin(90)+0xff");
         assert_eq!(clean("0xff", false), "0");
+    }
+
+    #[test]
+    fn fullwidth_math_keeps_pasted_numbers_and_operators() {
+        for (text, normalized, result) in [
+            ("1＋2", "1+2", 3.0), ("１+2", "1+2", 3.0), ("（１．５＋２．５）＊２", "(1.5+2.5)*2", 8.0),
+            ("１。５＋２", "1.5+2", 3.5), ("１，５×２", "1,5×2", 3.0), ("３！", "3!", 6.0),
+            ("２＜＜１", "2<<1", 4.0), ("２｜１", "2|1", 3.0), ("６＆３", "6&3", 2.0),
+        ] {
+            assert_eq!(clean(text, true), normalized);
+            assert_eq!(eval(text), Some(result));
+            assert_eq!(eval(&clean(text, true)), Some(result));
+        }
+    }
+
+    #[test]
+    fn mod_preserves_real_remainders_but_not_decimal_roundoff() {
+        for (text, result) in [
+            ("1 mod 0.1", "0"), ("-1 mod 0.1", "0"), ("1 mod -0.1", "0"),
+            ("(0.1+0.2) mod 0.1", "0"), ("0.3 mod 0.1", "0"), ("100 mod 0.01", "0"),
+            ("1 mod 0.3", "0.1"), ("-5.5 mod 2", "-1.5"), ("0.05 mod 0.1", "0.05"),
+            ("1.0009765625 mod 1", "0.0009765625"), ("4503599627370497 mod 65536", "1"),
+        ] {
+            assert_eq!(eval(text).map(show).as_deref(), Some(result), "{text}");
+        }
+        assert_eq!(eval("1.5 mod 0"), None);
     }
 
     #[test]

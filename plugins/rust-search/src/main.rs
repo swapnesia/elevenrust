@@ -542,9 +542,10 @@ fn excluded(idx: &Index, drive: char, mut rec: u32, rules: &[Exclude]) -> bool {
     rules.iter().any(|r| r.hides(drive, &names))
 }
 
-/// `*.mp3` means the name ends with `.mp3` (#967); any other term is looked for anywhere in the name.
+/// A leading `*` anchors a nonempty suffix to the end of the file name; plain terms match anywhere.
 fn term_matches(name: &str, t: &str) -> bool {
-    match t.strip_prefix('*').filter(|e| e.starts_with('.')) {
+    match t.strip_prefix('*').filter(|e| !e.is_empty()) {
+        Some(e) if !e.is_ascii() => !name.is_ascii() && name.to_lowercase().ends_with(e),
         Some(e) => name.len() >= e.len() && name.as_bytes()[name.len() - e.len()..].eq_ignore_ascii_case(e.as_bytes()),
         None => contains_ci(name, t),
     }
@@ -787,7 +788,7 @@ fn ps(script: &str) -> Result<String, String> {
 }
 
 fn install_dir() -> std::path::PathBuf {
-    std::path::Path::new(&env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".into())).join("rs-search")
+    PathBuf::from(winrust_common::launch::program_files_dir()).join("rs-search")
 }
 
 /// Registers and starts one boot task per drive. A drive whose task was disabled (Task Scheduler, `Disable-ScheduledTask`)
@@ -845,9 +846,8 @@ fn install() -> Result<(), String> {
 
 fn uninstall() -> Result<(), String> {
     ps(&format!("Get-ScheduledTask -TaskName '{TASK}*' -ErrorAction SilentlyContinue | ForEach-Object {{ Stop-ScheduledTask -InputObject $_; Unregister-ScheduledTask -InputObject $_ -Confirm:$false }}; Start-Sleep 1"))?;
-    let _ = std::fs::remove_dir_all(install_dir());
-    // the service's saved indexes live in SYSTEM's profile
-    let _ = std::fs::remove_dir_all(PathBuf::from(env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join(r"System32\config\systemprofile\AppData\Local\rs-search"));
+    let cache = PathBuf::from(winrust_common::launch::system32_dir()).join(r"config\systemprofile\AppData\Local\rs-search");
+    winrust_common::install::search_cleanup::uninstall_files(&install_dir(), &cache)?;
     println!("{}", winrust_common::t!("uninstalled", "uninstalled", tw: "已解除安裝"));
     Ok(())
 }
@@ -1239,7 +1239,12 @@ mod tests {
     }
 
     #[test]
-    fn star_dot_term_is_an_extension() {
+    fn leading_star_matches_a_name_suffix() {
+        assert!(term_matches("report123", "*123"));
+        assert!(!term_matches("report123.xls", "*123"));
+        assert!(term_matches("report123.xls", "123"));
+        assert!(term_matches("RÉSUMÉ", "*mé"));
+        assert!(!term_matches("report123", "*"));
         assert!(term_matches("Song.MP3", "*.mp3"));
         assert!(!term_matches("song.mp3.txt", "*.mp3"));
         assert!(!term_matches("a", "*.mp3"));

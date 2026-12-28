@@ -6,11 +6,11 @@ pub fn calculator() -> &'static str {
 }
 
 pub fn event_viewer() -> &'static str {
-    t!("Просмотр событий", "Event Viewer", ja: "イベント ビューアー", pt: "Visualizador de Eventos", zh: "事件查看器", cs: "Prohlížeč událostí", es: "Visor de eventos", de: "Ereignisanzeige", fr: "Observateur d’événements", tr: "Olay Görüntüleyicisi", tw: "事件檢視器", ko: "이벤트 뷰어")
+    t!("Просмотр событий", "Event Viewer", ja: "イベント ビューアー", pt: "Visualizador de Eventos", zh: "事件查看器", cs: "Prohlížeč událostí", es: "Visor de eventos", de: "Ereignisanzeige", fr: "Observateur d’événements", tr: "Olay Görüntüleyicisi", tw: "事件檢視器", ko: "이벤트 뷰어", ar: "عارض الأحداث", uk: "Перегляд подій", pl: "Podgląd zdarzeń")
 }
 
 pub fn history() -> &'static str {
-    t!("Журнал", "History", ja: "履歴", pt: "Histórico", zh: "历史记录", cs: "Historie", es: "Historial", de: "Verlauf", fr: "Historique", tr: "Geçmiş", tw: "歷程記錄", ko: "기록")
+    t!("Журнал", "History", ja: "履歴", pt: "Histórico", zh: "历史记录", cs: "Historie", es: "Historial", de: "Verlauf", fr: "Historique", tr: "Geçmiş", tw: "歷程記錄", ko: "기록", uk: "Журнал", pl: "Historia")
 }
 
 pub fn no_calculations_yet() -> &'static str {
@@ -26,11 +26,11 @@ pub fn event_details() -> &'static str {
 }
 
 pub fn copy() -> &'static str {
-    t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制", cs: "Kopírovat", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製", ko: "복사")
+    t!("Копировать", "Copy", ja: "コピー", pt: "Copiar", zh: "复制", cs: "Kopírovat", es: "Copiar", de: "Kopieren", fr: "Copier", tr: "Kopyala", tw: "複製", ko: "복사", ar: "نسخ", uk: "Копіювати", pl: "Kopiuj")
 }
 
 pub fn text_label() -> &'static str {
-    t!("Текст", "Text", ja: "テキスト", pt: "Texto", zh: "文本", cs: "Text", es: "Texto", de: "Text", fr: "Texte", tr: "Metin", tw: "文字", ko: "텍스트")
+    t!("Текст", "Text", ja: "テキスト", pt: "Texto", zh: "文本", cs: "Text", es: "Texto", de: "Text", fr: "Texte", tr: "Metin", tw: "文字", ko: "텍스트", ar: "النص", uk: "Текст", pl: "Tekst")
 }
 
 pub fn select_event_hint() -> &'static str {
@@ -66,33 +66,33 @@ pub fn converter() -> &'static str {
 }
 
 pub fn all_levels() -> &'static str {
-    t!("Все уровни", "All levels", ja: "すべてのレベル", pt: "Todos os níveis", zh: "所有级别", cs: "Všechny úrovně", es: "Todos los niveles", de: "Alle Stufen", fr: "Tous les niveaux", tr: "Tüm düzeyler", tw: "所有層級", ko: "모든 수준")
+    t!("Все уровни", "All levels", ja: "すべてのレベル", pt: "Todos os níveis", zh: "所有级别", cs: "Všechny úrovně", es: "Todos los niveles", de: "Alle Stufen", fr: "Tous les niveaux", tr: "Tüm düzeyler", tw: "所有層級", ko: "모든 수준", ar: "كل المستويات", uk: "Усі рівні", pl: "Wszystkie poziomy")
 }
 
 pub fn critical_errors() -> &'static str {
-    t!("Критические и ошибки", "Critical and errors", ja: "重大とエラー", pt: "Críticos e erros", zh: "严重和错误", cs: "Kritické a chyby", es: "Críticos y errores", de: "Kritisch und Fehler", fr: "Critiques et erreurs", tr: "Kritik ve hata", tw: "重大與錯誤", ko: "위험 및 오류")
+    t!("Критические и ошибки", "Critical and errors", ja: "重大とエラー", pt: "Críticos e erros", zh: "严重和错误", cs: "Kritické a chyby", es: "Críticos y errores", de: "Kritisch und Fehler", fr: "Critiques et erreurs", tr: "Kritik ve hata", tw: "重大與錯誤", ko: "위험 및 오류", ar: "الحرج والأخطاء", uk: "Критичні та помилки", pl: "Krytyczne i błędy")
 }
 
 pub fn warnings() -> &'static str {
-    t!("Предупреждения", "Warnings", ja: "警告", pt: "Avisos", zh: "警告", cs: "Varování", es: "Advertencias", de: "Warnungen", fr: "Avertissements", tr: "Uyarılar", tw: "警告", ko: "경고")
+    t!("Предупреждения", "Warnings", ja: "警告", pt: "Avisos", zh: "警告", cs: "Varování", es: "Advertencias", de: "Warnungen", fr: "Avertissements", tr: "Uyarılar", tw: "警告", ko: "경고", ar: "التحذيرات", uk: "Попередження", pl: "Ostrzeżenia")
 }
 
 pub fn information() -> &'static str {
-    t!("Сведения", "Information", ja: "情報", pt: "Informações", zh: "信息", cs: "Informace", es: "Información", de: "Information", fr: "Informations", tr: "Bilgi", tw: "資訊", ko: "정보")
+    t!("Сведения", "Information", ja: "情報", pt: "Informações", zh: "信息", cs: "Informace", es: "Información", de: "Information", fr: "Informations", tr: "Bilgi", tw: "資訊", ko: "정보", ar: "المعلومات", uk: "Відомості", pl: "Informacje")
 }
 
 pub fn verbose() -> &'static str {
-    t!("Подробно", "Verbose", ja: "詳細", pt: "Detalhado", zh: "详细", cs: "Podrobné", es: "Detallado", de: "Ausführlich", fr: "Détaillé", tr: "Ayrıntılı", tw: "詳細", ko: "자세히")
+    t!("Подробно", "Verbose", ja: "詳細", pt: "Detalhado", zh: "详细", cs: "Podrobné", es: "Detallado", de: "Ausführlich", fr: "Détaillé", tr: "Ayrıntılı", tw: "詳細", ko: "자세히", ar: "مفصّل", uk: "Докладно", pl: "Pełne")
 }
 
 pub fn critical() -> &'static str {
-    t!("Критический", "Critical", ja: "重大", pt: "Crítico", zh: "严重", cs: "Kritická", es: "Crítico", de: "Kritisch", fr: "Critique", tr: "Kritik", tw: "重大", ko: "위험")
+    t!("Критический", "Critical", ja: "重大", pt: "Crítico", zh: "严重", cs: "Kritická", es: "Crítico", de: "Kritisch", fr: "Critique", tr: "Kritik", tw: "重大", ko: "위험", ar: "حرج", uk: "Критичний", pl: "Krytyczny")
 }
 
 pub fn error() -> &'static str {
-    t!("Ошибка", "Error", ja: "エラー", pt: "Erro", zh: "错误", cs: "Chyba", es: "Error", de: "Fehler", fr: "Erreur", tr: "Hata", tw: "錯誤", ko: "오류")
+    t!("Ошибка", "Error", ja: "エラー", pt: "Erro", zh: "错误", cs: "Chyba", es: "Error", de: "Fehler", fr: "Erreur", tr: "Hata", tw: "錯誤", ko: "오류", ar: "خطأ", uk: "Помилка", pl: "Błąd")
 }
 
 pub fn warning() -> &'static str {
-    t!("Предупреждение", "Warning", ja: "警告", pt: "Aviso", zh: "警告", cs: "Varování", es: "Advertencia", de: "Warnung", fr: "Avertissement", tr: "Uyarı", tw: "警告", ko: "경고")
+    t!("Предупреждение", "Warning", ja: "警告", pt: "Aviso", zh: "警告", cs: "Varování", es: "Advertencia", de: "Warnung", fr: "Avertissement", tr: "Uyarı", tw: "警告", ko: "경고", ar: "تحذير", uk: "Попередження", pl: "Ostrzeżenie")
 }

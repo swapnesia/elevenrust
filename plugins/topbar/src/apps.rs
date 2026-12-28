@@ -315,12 +315,23 @@ pub(super) unsafe fn item_icon(path: &str, px: i32) -> HICON {
 
 /// Recreate cached app icons after the size changes so they remain crisp.
 pub(super) unsafe fn reload_icons() {
+    // Shell icon resolution can pump COM messages. Keep the old icons alive until all calls have returned.
+    let keys: Vec<_> = PINS.with_borrow(|pins| pins.iter().map(|p| (p.lnk.clone(), p.target.clone())).collect());
+    let loaded: Vec<_> = keys.into_iter().map(|(lnk, target)| {
+        let icon = lnk_icon(&lnk, &target);
+        (lnk, target, icon)
+    }).collect();
     mac::forget_icons();
+    icon_contrast::clear_cache();
     PINS.with_borrow_mut(|pins| {
-        for pin in pins.iter_mut() {
-            let icon = lnk_icon(&pin.lnk, &pin.target);
-            if !pin.icon.is_null() { DestroyIcon(pin.icon); }
-            pin.icon = icon;
+        for (lnk, target, icon) in loaded {
+            if icon.is_null() { continue; }
+            if let Some(pin) = pins.iter_mut().find(|p| p.lnk == lnk && p.target == target) {
+                if !pin.icon.is_null() { DestroyIcon(pin.icon); }
+                pin.icon = icon;
+            } else {
+                DestroyIcon(icon);
+            }
         }
     });
     EXE_ICONS.with_borrow_mut(|icons| {
@@ -468,7 +479,7 @@ unsafe fn app_processes(wins: &[HWND]) -> (Vec<bool>, Vec<u32>) {
 
 unsafe fn confirm_end(n: usize) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW};
-    let text = tf!("Завершить все процессы приложения и всё, что они запустили ({})? Несохранённые данные пропадут.", "End all processes of this app and everything they started ({})? Unsaved data will be lost.", ja: "このアプリと、そこから起動されたすべてのプロセス ({}) を終了しますか? 保存していないデータは失われます。", pt: "Finalizar todos os processos deste app e tudo o que eles iniciaram ({})? Dados não salvos serão perdidos.", zh: "结束此应用及其启动的所有进程（{}）？未保存的数据将丢失。", es: "¿Finalizar todos los procesos de esta app y todo lo que iniciaron ({})? Se perderán los datos sin guardar.", de: "Alle Prozesse dieser App und alles, was sie gestartet haben ({}), beenden? Nicht gespeicherte Daten gehen verloren.", fr: "Terminer tous les processus de cette application et tout ce qu’ils ont lancé ({}) ? Les données non enregistrées seront perdues.", tr: "Bu uygulamanın tüm işlemleri ve başlattıkları her şey ({}) sonlandırılsın mı? Kaydedilmemiş veriler kaybolur.", tw: "結束此應用程式及其啟動的所有處理程序（{}）？未儲存的資料將遺失。", n);
+    let text = tf!("Завершить все процессы приложения и всё, что они запустили ({})? Несохранённые данные пропадут.", "End all processes of this app and everything they started ({})? Unsaved data will be lost.", ja: "このアプリと、そこから起動されたすべてのプロセス ({}) を終了しますか? 保存していないデータは失われます。", pt: "Finalizar todos os processos deste app e tudo o que eles iniciaram ({})? Dados não salvos serão perdidos.", zh: "结束此应用及其启动的所有进程（{}）？未保存的数据将丢失。", es: "¿Finalizar todos los procesos de esta app y todo lo que iniciaron ({})? Se perderán los datos sin guardar.", de: "Alle Prozesse dieser App und alles, was sie gestartet haben ({}), beenden? Nicht gespeicherte Daten gehen verloren.", fr: "Terminer tous les processus de cette application et tout ce qu’ils ont lancé ({}) ? Les données non enregistrées seront perdues.", tr: "Bu uygulamanın tüm işlemleri ve başlattıkları her şey ({}) sonlandırılsın mı? Kaydedilmemiş veriler kaybolur.", tw: "結束此應用程式及其啟動的所有處理程序（{}）？未儲存的資料將遺失。", ar: "هل تريد إنهاء جميع عمليات هذا التطبيق وكل ما شغّلته ({})؟ ستُفقد البيانات غير المحفوظة.", uk: "Завершити всі процеси програми та все, що вони запустили ({})? Незбережені дані буде втрачено.", pl: "Zakończyć wszystkie procesy tej aplikacji i wszystko, co uruchomiły ({})? Niezapisane dane zostaną utracone.", n);
     MessageBoxW(null_mut(), wide(&text).as_ptr(), wide("ElevenRust").as_ptr(), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND) == IDYES
 }
 
@@ -758,10 +769,14 @@ pub(super) fn pin_order_file() -> PathBuf {
     appdata_file("topbar-pin-order.txt")
 }
 
-/// The pins' current order, as the .lnk file names, one per line.
+/// The pins' current order, one per line: the pin's key (target and arguments) when it has one, else its .lnk file
+/// name - so a shortcut Windows renames, recreates or duplicates keeps its place after a restart.
 pub(super) unsafe fn save_pin_order() {
-    let text: String = PINS.with_borrow(|p| p.iter().map(|x| format!("{}
-", std::path::Path::new(&wstr_of(&x.lnk)).file_name().unwrap_or_default().to_string_lossy())).collect());
+    let text: String = PINS.with_borrow(|p| p.iter().map(|x| {
+        let k = pin_key(&x.lnk);
+        let line = if k.0.is_empty() { std::path::Path::new(&wstr_of(&x.lnk)).file_name().unwrap_or_default().to_string_lossy().into_owned() } else { crate::pins::key_line(&k) };
+        format!("{line}\n")
+    }).collect());
     let _ = std::fs::write(pin_order_file(), text);
 }
 

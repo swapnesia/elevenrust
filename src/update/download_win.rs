@@ -384,7 +384,7 @@ mod cache_tests {
     }
 
     fn publish(cache: &Cache, version: &str, bytes: &[u8]) -> Slot {
-        let slot = Slot::new(version, &crate::manifest::sha256_hex(bytes)).unwrap();
+        let slot = Slot::new(version, &super::super::manifest::sha256_hex(bytes)).unwrap();
         let src = cache.path.join("fixture.partial");
         fs::write(&src, bytes).unwrap();
         mark_downloaded(&src).unwrap();
