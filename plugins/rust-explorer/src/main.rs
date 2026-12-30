@@ -120,7 +120,7 @@ fn thumb_icon(himl: isize, sys: i32) -> Option<i32> {
     };
     (i >= 0).then(|| { THUMB_ICONS.with_borrow_mut(|m| { m.insert(sys, i); }); i })
 }
-const WM_THUMB: u32 = WM_APP + 2; // worker -> UI: wp = Box<(era, row, HBITMAP)>
+const WM_THUMB: u32 = WM_APP + 2; // worker -> UI: wp = Box<(era, row, HBITMAP, decode slot)>
 static GEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0); // bumped on every new listing; stale thumbnails are dropped
 const WM_GO: u32 = WM_APP + 1; // address bar: Enter (wp 13) / Esc (wp 27)
 static EDIT_OLD: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
@@ -590,7 +590,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
             }
             WM_LOOK => { look(wp); 0 }
             WM_THUMB => {
-                let (era, row, bmp) = *Box::from_raw(wp as *mut (u32, usize, isize));
+                let (era, row, bmp, _slot) = *Box::from_raw(wp as *mut (u32, usize, isize, thumbq::Slot<'static>));
                 let (list, himl, ghiml, grouped) = ST.with_borrow(|st| (st.list, st.himl, st.ghiml, st.grouped_icons));
                 // a picture made for the size before a Ctrl+wheel step does not fit the new image list
                 let mut bm: windows_sys::Win32::Graphics::Gdi::BITMAP = std::mem::zeroed();

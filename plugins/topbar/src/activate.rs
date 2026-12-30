@@ -239,13 +239,11 @@ pub(super) unsafe fn masked_release(vk: u16, extended: bool) -> bool {
     SendInput(v.len() as u32, v.as_ptr(), size_of::<INPUT>() as i32) == v.len() as u32
 }
 
-/// WM_CLOSE. A window of an elevated app ignores it from our normal-rights process (UIPI), so then
-/// ask for admin once (UAC) and let an elevated taskkill send the close request.
+/// Ask for the same close as the title-bar button. The target may ask about unsaved work,
+/// defer closing, or decline; an inaccessible window is never closed by an elevated fallback.
 pub(super) unsafe fn close_window(w: HWND) {
-    if PostMessageW(w, WM_CLOSE, 0, 0) == 0 {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(w, &mut pid);
-        ShellExecuteW(null_mut(), wide("runas").as_ptr(), wide("taskkill.exe").as_ptr(), wide(&format!("/PID {pid}")).as_ptr(), null(), SW_HIDE);
+    if !w.is_null() {
+        PostMessageW(w, WM_SYSCOMMAND, SC_CLOSE as usize, 0);
     }
 }
 
@@ -450,6 +448,55 @@ mod tests {
         assert!(direct_app(r"C:\Program Files\App\App.EXE"));
         for path in ["", "Folder.lnk", "notes.txt", "ApplicationFrameHost.exe", r"C:\Windows\Explorer.exe", r"C:\Program Files\WindowsApps\Package\app.exe"] {
             assert!(!direct_app(path), "{path}");
+        }
+    }
+}
+
+// Hidden, owned test windows only: no taskbar or real application is closed.
+#[cfg(test)]
+mod close_window_tests {
+    use super::*;
+
+    unsafe extern "system" fn test_proc(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        if m == WM_SYSCOMMAND && wp & 0xfff0 == SC_CLOSE as usize && GetWindowLongPtrW(w, GWLP_USERDATA) == 1 {
+            // An app that intercepts its title-bar close to confirm unsaved work.
+            SetWindowLongPtrW(w, GWLP_USERDATA, 2);
+            return 0;
+        }
+        DefWindowProcW(w, m, wp, lp)
+    }
+
+    #[test]
+    fn close_window_respects_system_close_confirmation() {
+        unsafe {
+            let class = wide("ElevenRustOwnedClose4435Test");
+            let instance = windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(null());
+            assert_ne!(RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(test_proc), hInstance: instance, lpszClassName: class.as_ptr(), ..zeroed()
+            }), 0);
+            let create = || CreateWindowExW(WS_EX_NOACTIVATE, class.as_ptr(), null(), WS_OVERLAPPED,
+                0, 0, 100, 100, null_mut(), null_mut(), instance, null());
+            let confirm = create();
+            let ordinary = create();
+            assert!(!confirm.is_null() && !ordinary.is_null());
+            SetWindowLongPtrW(confirm, GWLP_USERDATA, 1);
+            close_window(confirm);
+            close_window(ordinary);
+            let mut message: MSG = zeroed();
+            for w in [confirm, ordinary] {
+                while IsWindow(w) != 0 && PeekMessageW(&mut message, w, 0, 0, PM_REMOVE) != 0 {
+                    DispatchMessageW(&message);
+                }
+            }
+            let stayed_open = IsWindow(confirm) != 0;
+            let confirmation_seen = stayed_open && GetWindowLongPtrW(confirm, GWLP_USERDATA) == 2;
+            let ordinary_closed = IsWindow(ordinary) == 0;
+            for w in [confirm, ordinary] {
+                if IsWindow(w) != 0 { DestroyWindow(w); }
+            }
+            UnregisterClassW(class.as_ptr(), instance);
+            assert!(stayed_open && confirmation_seen, "the application's system-close confirmation was bypassed");
+            assert!(ordinary_closed, "the default window still closes");
         }
     }
 }

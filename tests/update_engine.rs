@@ -140,7 +140,8 @@ fn unreadable_target_returns_error_and_does_not_advance_version_marker() {
     let (transport, pubkey) = build_release(base, "v0.8.8", &[("topbar.exe", b"new")]);
     let resolve = |name: &str| if name == "topbar.exe" { vec![bar.join(name)] } else { vec![] };
     let cfg = ReleaseConfig { base, work: &work, home: &home, running_own: None, key: &pubkey, approved: None };
-    assert!(check_release(&cfg, &transport, &resolve, &copy_place).is_err());
+    let error = check_release(&cfg, &transport, &resolve, &copy_place).unwrap_err();
+    assert!(error.starts_with(&format!("v0.8.8: {}", bar.join("topbar.exe").display())), "{error}");
     assert_eq!(fs::read_to_string(home.join("version.txt")).unwrap(), "v0.8.7");
     let _ = fs::remove_dir_all(&root);
 }

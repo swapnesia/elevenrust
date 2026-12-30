@@ -12,12 +12,16 @@ pub enum Op { Copy, Move, Delete, Erase } // Delete: into the bin. Erase: for go
 pub enum Outcome { Done, Cancelled, Failed(String) }
 
 unsafe fn finish(fo: &IFileOperation, r: Result<()>) -> Outcome {
+    classify_outcome(r, unsafe { fo.GetAnyOperationsAborted() }.map(|flag| flag.as_bool()))
+}
+
+fn classify_outcome(r: Result<()>, aborted: Result<bool>) -> Outcome {
+    if matches!(aborted, Ok(true)) { return Outcome::Cancelled; }
     match r {
         Err(e) if matches!(e.code(), COPYENGINE_E_USER_CANCELLED | COPYENGINE_E_CANCELLED | E_ABORT)
             || e.code() == ERROR_CANCELLED.to_hresult() => Outcome::Cancelled,
         Err(e) => Outcome::Failed(e.message()),
-        Ok(()) => match unsafe { fo.GetAnyOperationsAborted() } {
-            Ok(aborted) if aborted.as_bool() => Outcome::Cancelled,
+        Ok(()) => match aborted {
             Ok(_) => Outcome::Done,
             Err(e) => Outcome::Failed(e.message()),
         },
@@ -505,23 +509,30 @@ pub fn rename(h: *mut c_void, from: &PathBuf, new: &str) -> Outcome {
 /// videos, folders made of their contents), and with one thread the last one waited for all the others.
 pub fn start_thumbs(main: isize) {
     use super::thumbq::{Ask, THUMBS};
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(4, 8));
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4));
     for _ in 0..threads {
         std::thread::spawn(move || unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             loop {
-                let Ask { era, row, path, make } = THUMBS.next(|| super::GEN.load(std::sync::atomic::Ordering::Relaxed));
-                let t = super::thumb();
+                let gen_now = || super::GEN.load(std::sync::atomic::Ordering::Relaxed);
+                let (Ask { era, row, path, make }, t, slot) = THUMBS.next(gen_now, super::thumb, threads);
                 let Some(bmp) = picture(&path, t, make) else {
                     // not in Windows' cache: its turn comes after those on screen that are
-                    if !make { THUMBS.push(Ask { era, row, path, make: true }); }
+                    if !make && gen_now() == era { THUMBS.push(Ask { era, row, path, make: true }); }
                     continue;
                 };
+                if gen_now() != era || super::thumb() != t {
+                    windows_sys::Win32::Graphics::Gdi::DeleteObject(bmp.0 as _);
+                    continue;
+                }
                 let padded = pad(bmp.0, t);
                 windows_sys::Win32::Graphics::Gdi::DeleteObject(bmp.0 as _);
                 if padded.is_null() { continue; }
-                let b = Box::new((era, row, padded as isize));
-                let _ = PostMessageW(Some(HWND(main as *mut c_void)), super::WM_THUMB, WPARAM(Box::into_raw(b) as usize), LPARAM(0));
+                let raw = Box::into_raw(Box::new((era, row, padded as isize, slot)));
+                if PostMessageW(Some(HWND(main as *mut c_void)), super::WM_THUMB, WPARAM(raw as usize), LPARAM(0)).is_err() {
+                    windows_sys::Win32::Graphics::Gdi::DeleteObject(padded as _);
+                    drop(Box::from_raw(raw));
+                }
             }
         });
     }
@@ -857,6 +868,89 @@ fn command_verb(cm: &IContextMenu, id: i32) -> Option<String> {
     }
 }
 
+// Map non-localized command verbs only for plain Shell entries. Never activate a handler or inspect a submenu.
+unsafe fn insert_menu_extras<T: AsRef<str>>(cm: &IContextMenu, menu: HMENU, extra: &[(u32, T)], selection: bool) {
+    if extra.is_empty() { return; }
+    unsafe {
+        let count = GetMenuItemCount(Some(menu)).max(0) as u32;
+        let (mut open, mut delete, mut properties) = (None, None, None);
+        if selection {
+            for pos in 0..count {
+                let mut mi = MENUITEMINFOW { cbSize: size_of::<MENUITEMINFOW>() as u32,
+                    fMask: MIIM_FTYPE | MIIM_ID | MIIM_SUBMENU, ..Default::default() };
+                if GetMenuItemInfoW(menu, pos, true, &mut mi).is_err()
+                    || !is_plain_command(mi.fType.0, !mi.hSubMenu.is_invalid(), mi.wID) { continue; }
+                match command_verb(cm, mi.wID as i32).as_deref() {
+                    Some("open") => { open.get_or_insert(pos); }
+                    Some("delete") => { delete.get_or_insert(pos); }
+                    Some("properties") => { properties.get_or_insert(pos); }
+                    _ => {}
+                }
+            }
+        }
+        let plan = extra_menu_plan(count, open, delete, properties, selection, extra.iter().map(|e| e.0));
+        // Insert backwards into the original layout, keeping native items and equal-position extras in order.
+        for (pos, index) in plan.into_iter().rev() {
+            if let Some(i) = index {
+                let (id, label) = &extra[i];
+                let text: Vec<u16> = label.as_ref().encode_utf16().chain([0]).collect();
+                let _ = InsertMenuW(menu, pos, MF_BYPOSITION | MF_STRING, *id as usize, PCWSTR(text.as_ptr()));
+            } else {
+                let _ = InsertMenuW(menu, pos, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
+            }
+        }
+    }
+}
+
+fn extra_menu_plan(count: u32, open: Option<u32>, delete: Option<u32>, properties: Option<u32>,
+                   selection: bool, ids: impl Iterator<Item = u32>) -> Vec<(u32, Option<usize>)> {
+    let mut plan = Vec::new();
+    let end = properties.unwrap_or(count);
+    let mut tools = Vec::new();
+    for (index, id) in ids.enumerate() {
+        let pos = match id {
+            _ if !selection => 0, // desktop/namespace menus keep their previous ordering
+            super::MENU_OPEN_TAB | super::MENU_LOCATION | super::MENU_PIN | super::MENU_WALLPAPER => open.map_or(end, |p| p+1),
+            super::MENU_RENAME => delete.map_or(end, |p| p+1),
+            _ => { tools.push(index); continue; }
+        };
+        plan.push((pos, Some(index)));
+    }
+    if !selection && !plan.is_empty() && count != 0 { plan.push((0, None)); }
+    if !tools.is_empty() {
+        if end > 0 { plan.push((end, None)); }
+        plan.extend(tools.into_iter().map(|i| (end, Some(i))));
+        if end < count { plan.push((end, None)); }
+    }
+    plan.sort_by_key(|e| e.0);
+    plan
+}
+
+#[cfg(test)]
+mod release_091_shell_tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_takes_precedence_over_provider_errors_but_status_failures_are_not_success() {
+        assert_eq!(classify_outcome(Err(Error::from_hresult(E_FAIL)), Ok(true)), Outcome::Cancelled);
+        assert_eq!(classify_outcome(Ok(()), Ok(true)), Outcome::Cancelled);
+        assert_eq!(classify_outcome(Ok(()), Ok(false)), Outcome::Done);
+        assert_eq!(classify_outcome(Err(Error::from_hresult(E_ABORT)), Ok(false)), Outcome::Cancelled);
+        assert!(matches!(classify_outcome(Ok(()), Err(Error::from_hresult(E_FAIL))), Outcome::Failed(_)));
+        assert!(matches!(classify_outcome(Err(Error::from_hresult(E_ACCESSDENIED)), Ok(false)), Outcome::Failed(_)));
+    }
+
+    #[test]
+    fn native_shell_verbs_remain_first_and_property_sheet_stays_last() {
+        let ids = [crate::MENU_ZIP, crate::MENU_OPEN_TAB, crate::MENU_RENAME];
+        assert_eq!(extra_menu_plan(5, Some(0), Some(2), Some(4), true, ids.into_iter()),
+            vec![(1, Some(1)), (3, Some(2)), (4, None), (4, Some(0)), (4, None)]);
+        assert_eq!(extra_menu_plan(3, None, None, None, true, [crate::MENU_OPEN_TAB].into_iter()), vec![(3,Some(0))]);
+        assert_eq!(extra_menu_plan(3, None, None, None, false, ids.into_iter()),
+            vec![(0,Some(0)),(0,Some(1)),(0,Some(2)),(0,None)]);
+    }
+}
+
 /// Shell verbs that only open, inspect, print or copy data. Unknown extension verbs are treated as possibly
 /// changing files: clearing undo history is safer than later undoing an operation older than such a change.
 fn shell_verb_is_read_only(verb: &str) -> bool {
@@ -914,13 +1008,7 @@ unsafe fn show_inline(hwnd: HWND, paths: &[PathBuf], extra: &[(u32, &str)], pt: 
         cm.QueryContextMenu(menu, 0, 1, 0x7FFF, if shift { CMF_NORMAL | CMF_EXTENDEDVERBS } else { CMF_NORMAL }).ok()?;
         strip_system_zip(menu);
         if extra.iter().any(|&(id, _)| id == super::MENU_PIN) { hide_shell_pins(&cm, menu); }
-        if !extra.is_empty() {
-            let _ = InsertMenuW(menu, 0, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
-            for (id, text) in extra.iter().rev() {
-                let t: Vec<u16> = text.encode_utf16().chain([0]).collect();
-                let _ = InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, *id as usize, PCWSTR(t.as_ptr()));
-            }
-        }
+        insert_menu_extras(&cm, menu, extra, undoable);
         if themed { popup.apply_shell_theme(); }
         let msg = if super::menu::themed_shell_active() { cm.cast::<IContextMenu3>().ok().map(MenuMessages::Themed) } else { None };
         let _guard = MenuMessagesGuard::set(msg.or_else(|| cm.cast::<IContextMenu2>().ok().map(MenuMessages::Native)));
@@ -1072,13 +1160,7 @@ pub fn show(h: *mut c_void, paths: &[PathBuf], extra: &[(u32, &str)], at: Option
 
             strip_system_zip(menu);
             if extra_owned.iter().any(|&(id, _)| id == super::MENU_PIN) { hide_shell_pins(&cm, menu); }
-            if !extra_owned.is_empty() {
-                let _ = InsertMenuW(menu, 0, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
-                for (id, text) in extra_owned.iter().rev() {
-                    let t: Vec<u16> = text.encode_utf16().chain([0]).collect();
-                    let _ = InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, *id as usize, PCWSTR(t.as_ptr()));
-                }
-            }
+            insert_menu_extras(&cm, menu, &extra_owned, undoable);
             if themed { popup.apply_shell_theme(); }
             let msg = if super::menu::themed_shell_active() { cm.cast::<IContextMenu3>().ok().map(MenuMessages::Themed) } else { None };
             let _guard = MenuMessagesGuard::set(msg.or_else(|| cm.cast::<IContextMenu2>().ok().map(MenuMessages::Native)));

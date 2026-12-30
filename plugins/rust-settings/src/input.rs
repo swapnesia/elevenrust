@@ -140,6 +140,13 @@ pub(super) fn note(s: String) {
     }
 }
 
+/// WLAN events may happen before background registration finishes. A fresh list is proof
+/// only when both the SSID and the saved profile match the attempt started in this window.
+fn connected_row(attempt: Option<&(String, String, bool)>, rows: &[Row]) -> bool {
+    let Some((ssid, profile, _)) = attempt else { return false };
+    rows.iter().any(|row| matches!(row, Row::Wifi(n, _) if n.connected && n.ssid == *ssid && n.profile.as_ref() == Some(profile)))
+}
+
 /// Reads the rows of the page on screen again (not while a list is open or something is being dragged). The rows are read
 /// outside the borrow of the state: the Win32/COM calls that read them can run the window procedure (STA message pumping).
 pub(super) unsafe fn refresh_page(hwnd: HWND) {
@@ -164,6 +171,11 @@ pub(super) unsafe fn refresh_page(hwnd: HWND) {
                 a.layout = l;
             }
             if let Some(rows) = rows {
+                if page == NET_PAGE && connected_row(a.connecting.as_ref(), &rows) {
+                    a.connecting = None;
+                    a.msg = None;
+                    KillTimer(hwnd, 3);
+                }
                 if let Some(p) = a.pages.get_mut(page) {
                     if page == SECURITY_PAGE {
                         p.title = security::page_title();
@@ -296,6 +308,10 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
             APP.with_borrow_mut(|a| a.msg = Some(m));
             SetTimer(hwnd, MSG_TIMER, MSG_MS, None);
         };
+        let choose_folder = || match sys::pick_folder(hwnd) {
+            Ok(choice) => choice,
+            Err(error) => { say(format!("{}: {error}", t!("Выбор папки", "Folder selection", ja: "フォルダーの選択", pt: "Seleção de pasta", zh: "选择文件夹", cs: "Výběr složky", es: "Selección de carpeta", de: "Ordnerauswahl", fr: "Sélection du dossier", tr: "Klasör seçimi", tw: "選擇資料夾", ko: "폴더 선택", uk: "Вибір папки", ar: "اختيار المجلد", pl: "Wybór folderu"))); None }
+        };
         match cmd {
             // destructive ones need a second click on the same row
             Cmd::Uninstall(c, _) => {
@@ -421,14 +437,14 @@ pub(super) unsafe fn run_cmd(hwnd: HWND, label: &str, cmd: Cmd) {
                     }
                     Cmd::Defender(args) => security::defender(args.iter().map(|a| a.to_string()).collect()),
                     Cmd::ScanFolder => {
-                        if let Some(folder) = sys::pick_folder(hwnd) {
+                        if let Some(folder) = choose_folder() {
                             security::defender(["-Scan", "-ScanType", "3", "-File"].iter().map(|a| a.to_string()).chain([folder]).collect());
                         }
                     }
                     Cmd::DefenderUri(uri) => security::open_uri(hwnd, uri),
                     Cmd::SecToggle(kind) => security::toggle_defender(hwnd, kind),
                     Cmd::AddExclusion => {
-                        if let Some(folder) = sys::pick_folder(hwnd) {
+                        if let Some(folder) = choose_folder() {
                             security::add_exclusion(folder);
                         }
                     }
@@ -497,7 +513,16 @@ pub(super) unsafe fn sync_ui_font_row(hwnd: HWND) {
     });
     unsafe { InvalidateRect(hwnd, null(), 0) };
 }
-pub(super) unsafe fn clamp_scroll(hwnd: HWND, by: i32) {
+/// Whether a wheel or touch input changed the logical scroll offset. At a bound (or on a short
+/// page) there is no new frame to paint unless clearing hover changed the UI.
+pub(super) fn update_scroll(scroll: &mut i32, by: i32, max: i32) -> bool {
+    let next = scroll.saturating_add(by).clamp(0, max.max(0));
+    let changed = next != *scroll;
+    *scroll = next;
+    changed
+}
+
+pub(super) unsafe fn clamp_scroll(hwnd: HWND, by: i32) -> bool {
     unsafe {
         let mut rc: RECT = std::mem::zeroed();
         GetClientRect(hwnd, &mut rc);
@@ -509,8 +534,8 @@ pub(super) unsafe fn clamp_scroll(hwnd: HWND, by: i32) {
             } else {
                 max_scroll(a.pages.get(a.page).map_or(0, |p| p.rows.len()), rc.bottom * 96 / a.dpi.max(1))
             };
-            a.scroll = (a.scroll + by).clamp(0, max);
-        });
+            update_scroll(&mut a.scroll, by, max)
+        })
     }
 }
 
@@ -538,5 +563,38 @@ unsafe fn pick_ui_font(hwnd: HWND, current: &str) -> Option<String> {
         let end = lf.lfFaceName.iter().position(|&c| c == 0).unwrap_or(lf.lfFaceName.len());
         let name = String::from_utf16_lossy(&lf.lfFaceName[..end]).trim().to_string();
         (!name.is_empty()).then_some(name)
+    }
+}
+
+#[cfg(test)]
+mod scroll_bounds_tests {
+    use super::update_scroll;
+
+    #[test]
+    fn only_visible_movement_needs_a_repaint() {
+        let mut at = 0;
+        assert!(!update_scroll(&mut at, -120, 80));
+        assert!(update_scroll(&mut at, 120, 80));
+        assert_eq!(at, 80);
+        assert!(!update_scroll(&mut at, i32::MAX, 80));
+        assert!(!update_scroll(&mut at, 0, 80));
+        assert!(update_scroll(&mut at, 0, 0)); // viewport was enlarged
+        assert!(!update_scroll(&mut at, 120, 0));
+    }
+}
+
+
+#[cfg(test)]
+mod network_result_tests {
+    use super::*;
+    #[test]
+    fn a_late_watch_uses_only_the_confirmed_matching_profile() {
+        let attempt = ("Guest".into(), "Guest 2".into(), false);
+        let row = |connected, ssid: &str, profile: Option<&str>| Row::Wifi(wifi::Net {
+            ssid: ssid.into(), raw: ssid.as_bytes().into(), quality: 50, connected,
+            profile: profile.map(Into::into), sec: None, eap: None, iface: unsafe { std::mem::zeroed() },
+        }, String::new());
+        assert!(!connected_row(Some(&attempt), &[row(true, "Guest", None), row(false, "Guest", Some("Guest 2")), row(true, "Guest", Some("Guest 1")), row(true, "Other", Some("Guest 2"))]));
+        assert!(connected_row(Some(&attempt), &[row(true, "Guest", Some("Guest 2"))]));
     }
 }

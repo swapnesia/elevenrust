@@ -262,9 +262,9 @@ pub fn poll() {
     });
 }
 
-fn permits(state: i32, unrestricted: bool, fullscreen: bool) -> bool {
+fn permits(state: i32, unrestricted: bool, fullscreen: bool, exclusive: impl FnOnce() -> bool) -> bool {
     use windows_sys::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY};
-    unrestricted && !fullscreen && matches!(state, QUNS_ACCEPTS_NOTIFICATIONS | QUNS_APP | QUNS_BUSY)
+    unrestricted && !fullscreen && matches!(state, QUNS_ACCEPTS_NOTIFICATIONS | QUNS_APP | QUNS_BUSY) && !exclusive()
 }
 
 /// Only called for the replacement desktop. Windows can report BUSY for an ordinary maximized window
@@ -275,7 +275,7 @@ pub fn accepts_banner(bar: super::HWND) -> bool {
     let mut state = 0;
     if unsafe { SHQueryUserNotificationState(&mut state) } < 0 { return false }
     let unrestricted = ToastNotificationManager::GetDefault().and_then(|m| m.NotificationMode()).ok() == Some(ToastNotificationMode::Unrestricted);
-    permits(state, unrestricted, !unsafe { super::fullscreen::fullscreen_monitors(bar) }.is_empty())
+    permits(state, unrestricted, !unsafe { super::fullscreen::fullscreen_monitors(bar) }.is_empty(), super::fullscreen::exclusive_display_owner)
 }
 
 pub(super) fn example() -> Note {
@@ -412,12 +412,13 @@ mod tests {
     fn quiet_hours_lock_presentation_and_fullscreen_block_even_on_the_replacement_desktop() {
         use windows_sys::Win32::UI::Shell::*;
         for state in [QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_BUSY] {
-            assert!(super::permits(state, true, false));
-            assert!(!super::permits(state, false, false));
-            assert!(!super::permits(state, true, true));
+            assert!(super::permits(state, true, false, || false));
+            assert!(!super::permits(state, true, false, || true));
+            assert!(!super::permits(state, false, false, || panic!("quiet state must short-circuit")));
+            assert!(!super::permits(state, true, true, || panic!("already fullscreen")));
         }
         for state in [QUNS_QUIET_TIME, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN, 0] {
-            assert!(!super::permits(state, true, false));
+            assert!(!super::permits(state, true, false, || panic!("blocked by shell")));
         }
     }
 

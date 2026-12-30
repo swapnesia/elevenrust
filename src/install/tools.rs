@@ -111,14 +111,14 @@ pub(crate) fn tool_install(exe: &str, dir: &Path, lnk: Option<&str>) -> Result<(
     })
 }
 
-/// Ends the tool and deletes its folder (one of our own, nothing else lives there). Whatever is still held after the retries
+/// Ends the tool and removes only its known executable. Whatever is still held
 /// is reported instead of left behind silently (#422).
 pub(crate) fn tool_remove(exe: &str, dir: &Path, lnk: Option<&str>) {
     if let Some(n) = lnk {
         soft(n, standalone_link(&dir.join(exe), n, true));
     }
     i18n::proc::kill_exe(&dir.join(exe));
-    soft(&dir.display().to_string(), retry(|| fs::remove_dir_all(dir)));
+    soft(&dir.display().to_string(), super::owned_cleanup::remove_owned_files(dir, &[exe]));
 }
 
 pub(crate) fn wt_dir() -> PathBuf {

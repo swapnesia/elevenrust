@@ -197,21 +197,49 @@ pub fn set_wallpaper(file: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-/// Windows' folder dialog. None when cancelled or what was picked is not a folder on disk.
-pub fn pick_folder(owner: HWND) -> Option<String> {
-    use windows_sys::Win32::UI::Shell::{BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW};
-    let mut info: BROWSEINFOW = unsafe { std::mem::zeroed() };
-    info.hwndOwner = owner;
-    info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-    let mut path = [0u16; 260];
+/// Distinguish Escape / Cancel from shell or COM failures. An action must run only on a
+/// confirmed filesystem path; a failure must not look like a successful selection.
+fn folder_choice<T>(result: windows::core::Result<T>) -> windows::core::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.code() == windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The Windows file dialog in folder mode, with an editable address bar, filesystem
+/// items only and no MAX_PATH-sized workspace. Never changes the process working directory.
+pub fn pick_folder(owner: HWND) -> windows::core::Result<Option<String>> {
+    use windows::Win32::{Foundation as F, System::Com::*, UI::Shell::*};
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) { unsafe { CoUninitialize() }; }
+    }
     unsafe {
-        let item = SHBrowseForFolderW(&info);
-        if item.is_null() {
-            return None;
-        }
-        let ok = SHGetPathFromIDListW(item, path.as_mut_ptr()) != 0;
-        windows_sys::Win32::System::Com::CoTaskMemFree(item as _);
-        ok.then(|| String::from_utf16_lossy(&path[..path.iter().position(|&c| c == 0).unwrap_or(0)]))
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
+        let _apartment = Apartment;
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR | FOS_DONTADDTORECENT)?;
+        if folder_choice(dialog.Show(Some(F::HWND(owner as _))))?.is_none() { return Ok(None); }
+        let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        if path.is_null() { return Err(F::E_UNEXPECTED.into()); }
+        let name = path.to_string();
+        CoTaskMemFree(Some(path.0.cast()));
+        let name = name.map_err(|_| windows::core::Error::from(F::ERROR_NO_UNICODE_TRANSLATION.to_hresult()))?;
+        if name.is_empty() { return Err(F::E_UNEXPECTED.into()); }
+        Ok(Some(name))
+    }
+}
+
+#[cfg(test)]
+mod folder_choice_tests {
+    use super::folder_choice;
+    use windows::Win32::Foundation::{E_ACCESSDENIED, ERROR_CANCELLED};
+    #[test]
+    fn cancel_is_quiet_and_operational_failure_is_reported() {
+        assert_eq!(folder_choice::<()>(Err(ERROR_CANCELLED.to_hresult().into())).unwrap(), None);
+        assert_eq!(folder_choice::<()>(Err(E_ACCESSDENIED.into())).unwrap_err().code(), E_ACCESSDENIED);
+        assert_eq!(folder_choice(Ok("C:\\пример")).unwrap(), Some("C:\\пример"));
     }
 }
 

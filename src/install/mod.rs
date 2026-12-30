@@ -4,6 +4,7 @@ use crate::*;
 mod explorer;
 mod journal;
 mod put;
+mod owned_cleanup;
 mod search;
 mod session;
 mod taskmgr;

@@ -219,8 +219,15 @@ fn move_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     if ok != 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
+/// A missing entry in an accessible bin is gone permanently; an offline volume may return.
+pub(super) fn gone(it: &Item) -> bool {
+    fs::symlink_metadata(&it.data).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        && it.data.parent().is_some_and(|dir| fs::metadata(dir).is_ok_and(|m| m.is_dir()))
+}
+
 /// Puts an item back where it was deleted from (the $R file is on the same drive: a rename).
 pub fn restore(it: &Item) -> io::Result<PathBuf> {
+    fs::symlink_metadata(&it.data)?; // do not recreate an empty parent when nothing can be restored
     let mut to = free_name(&it.orig, |p| fs::symlink_metadata(p).is_ok());
     for _ in 0..100 {
         if let Some(d) = to.parent() { fs::create_dir_all(d)?; }
@@ -961,6 +968,24 @@ mod tests {
     }
 
     use std::os::windows::process::CommandExt; // creation_flags: the test exe has no console, so a console child would open a window
+
+    #[test]
+    fn emptied_entry_is_gone_but_offline_bin_is_retryable() {
+        let d = std::env::temp_dir().join(format!("er091-undo-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let bin = d.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let item = |dir: &std::path::Path| super::Item { info: dir.join("$I123"), data: dir.join("$R123"), orig: d.join("old/file.txt"),
+            size: 1, deleted: 0, dir: false, icon: -1 };
+        let entry = item(&bin);
+        assert!(super::gone(&entry));
+        assert!(!super::gone(&item(&d.join("unplugged"))));
+        assert!(super::restore(&entry).is_err());
+        assert!(!d.join("old").exists(), "no empty parent created for a vanished item");
+        std::fs::write(&entry.data,b"x").unwrap();
+        assert!(!super::gone(&entry));
+        assert_eq!(std::fs::read(super::restore(&entry).unwrap()).unwrap(), b"x");
+        std::fs::remove_dir_all(d).unwrap();
+    }
 
     fn v2(path: &str) -> Vec<u8> {
         let p: Vec<u16> = path.encode_utf16().chain([0]).collect();

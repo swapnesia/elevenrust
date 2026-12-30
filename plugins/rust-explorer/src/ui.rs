@@ -500,13 +500,14 @@ pub(crate) unsafe fn select_rename_stem(edit: HWND, is_dir: bool, name: &str) {
 /// Aligns and styles the native SysListView32 rename EDIT control to match list_draw's custom row layout.
 pub unsafe fn begin_rename(list: HWND, edit: HWND, item: usize, is_dir: bool, name: &str) {
     let (drives, thumbs) = ST.with(|c| c.try_borrow().map_or((false, true), |s| (this_pc(&s.dir) && !searching(), s.thumbs)));
+    let shown = crate::shown_name(name, false); // search-hit rows store an absolute path, but editing targets its basename
     if thumbs && !drives {
         // the thumbnail view hands the list a shortened label: once the list has filled the box, put the full display name back
-        let full = Box::into_raw(Box::new((w(&crate::shown_name(name, false)), stem_utf16_len(name, is_dir))));
+        let full = Box::into_raw(Box::new((w(&shown), stem_utf16_len(&shown, is_dir))));
         PostMessageW(edit, WM_LABEL_FULL, 0, full as isize);
         return;
     }
-    PostMessageW(edit, EM_SETSEL, 0, stem_utf16_len(name, is_dir) as isize);
+    PostMessageW(edit, EM_SETSEL, 0, stem_utf16_len(&shown, is_dir) as isize);
     let mut r = RECT { left: LVIR_BOUNDS as i32, ..std::mem::zeroed() };
     if SendMessageW(list, LVM_GETITEMRECT, item, &mut r as *mut _ as isize) == 0 { return; }
     let cw0 = SendMessageW(list, LVM_GETCOLUMNWIDTH, 0, 0) as i32;
@@ -1857,7 +1858,7 @@ pub unsafe fn clear_remote_tab_drag(_h: HWND) {
 }
 
 fn hit(l: &Layout, x: i32, y: i32) -> i32 {
-    for (i, c) in l.close.iter().enumerate() { if inside(c, x, y) && l.tabs.len() > 1 { return CLOSE + i as i32; } }
+    for (i, c) in l.close.iter().enumerate() { if inside(c, x, y) { return CLOSE + i as i32; } }
     for (i, t) in l.tabs.iter().enumerate() { if inside(t, x, y) { return TAB + i as i32; } }
     for (k, r) in [(BACK, &l.back), (FWD, &l.fwd), (UP, &l.up), (RELOAD, &l.reload), (NEW, &l.new), (SORT_NAME, &l.sort), (SEARCH, &l.search), (VIEW, &l.view), (SIDE, &l.side), (MORE, &l.more), (PLUS, &l.plus)] {
         if inside(r, x, y) { return k; }
@@ -2008,8 +2009,8 @@ unsafe fn paint_chrome(hwnd: HWND) {
         fill(dc, *t, if pulled { mix(base, pal().accent, 0.45) } else if picked { mix(base, pal().bg, 0.55) } else { base }, sc(8));
         if ta > 0.01 { fill(dc, rc(t.left + (t.right - t.left) / 2 - sc(12), t.bottom - sc(3), t.left + (t.right - t.left) / 2 + sc(12), t.bottom), mix(pal().active, pal().accent, ta), sc(3)); }
         SelectObject(dc, f_txt);
-        text(dc, &labels[i], rc(t.left + sc(14), t.top, t.right - sc(if labels.len() > 1 { 30 } else { 10 }), t.bottom), mix(pal().dim, pal().text, ta.max(th)), DT_LEFT);
-        if labels.len() > 1 && (on || th > 0.05) {
+        text(dc, &labels[i], rc(t.left + sc(14), t.top, t.right - sc(30), t.bottom), mix(pal().dim, pal().text, ta.max(th)), DT_LEFT);
+        if on || th > 0.05 {
             let c = l.close[i];
             glow(dc, CLOSE + i as i32, c, mix(pal().bg, pal().active, ta), pal().hover, sc(6), hot == CLOSE + i as i32);
             SelectObject(dc, f_small);
@@ -3908,5 +3909,24 @@ mod workspace_chrome_tests {
         assert!(sidebar_contains(Path::new(r"C:\Work\Today"), Path::new(r"c:\work")));
         assert!(!sidebar_contains(Path::new(r"C:\Workspace"), Path::new(r"C:\Work")));
         assert!(!sidebar_contains(Path::new(r"C:\Work\Today"), Path::new("")));
+    }
+}
+
+#[cfg(test)]
+mod release_091_tab_tests {
+    use super::*;
+
+    #[test]
+    fn only_tab_has_distinct_caption_and_close_hit_targets_at_each_dpi() {
+        let old = sc(96) as u32;
+        for dpi in [96, 144, 192] {
+            set_dpi(dpi);
+            let l = workspace_layout(sc(900), 1, None, false);
+            let c = l.close[0];
+            assert_eq!(hit(&l,(c.left+c.right)/2,(c.top+c.bottom)/2), CLOSE);
+            let t = l.tabs[0];
+            assert_eq!(hit(&l,t.left + sc(10),(t.top+t.bottom)/2), TAB);
+        }
+        set_dpi(old);
     }
 }

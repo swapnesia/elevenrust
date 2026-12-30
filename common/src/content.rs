@@ -24,7 +24,7 @@ const LIMIT: usize = 100;
 const MAX_SIZE: u64 = 16 << 20;
 // OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS: reading a cloud placeholder would download it
 const IN_CLOUD: u32 = 0x1000 | 0x40000 | 0x400000;
-const EXTS: &str = "txt,md,log,csv,tsv,json,xml,yaml,yml,toml,ini,cfg,conf,env,html,htm,css,scss,js,mjs,ts,jsx,tsx,vue,svelte,rs,c,h,cpp,hpp,cc,cs,java,kt,py,go,rb,php,swift,lua,sql,sh,ps1,psm1,bat,cmd,reg,rhai,tex,srt,gradle,properties,pdf,doc,docx,xls,xlsx,ppt,pptx";
+const EXTS: &str = "txt,md,log,csv,tsv,json,xml,yaml,yml,toml,ini,cfg,conf,env,html,htm,css,scss,js,mjs,ts,jsx,tsx,vue,svelte,rs,c,h,cpp,hpp,cc,cs,java,kt,py,go,rb,php,swift,lua,sql,sh,ps1,psm1,bat,cmd,reg,rhai,tex,srt,gradle,properties,pdf,rtf,doc,docx,docm,xls,xlsx,xlsm,ppt,pptx,pptm,odt,ods,odp";
 
 #[derive(Debug, PartialEq)]
 pub struct Query {
@@ -125,7 +125,7 @@ fn newest_first<'a>(paths: &[&'a str], alive: &(impl Fn() -> bool + Sync)) -> Ve
         while alive() {
             let Some(&path) = paths.get(next.fetch_add(1, Relaxed)) else { break };
             let Ok(m) = fs::metadata(path) else { continue };
-            let office = [".pdf", ".docx", ".xlsx", ".pptx"].iter().any(|e| path.len() > e.len() && path.as_bytes()[path.len() - e.len()..].eq_ignore_ascii_case(e.as_bytes()));
+            let office = [".pdf", ".docx", ".docm", ".xlsx", ".xlsm", ".pptx", ".pptm", ".odt", ".ods", ".odp"].iter().any(|e| path.len() > e.len() && path.as_bytes()[path.len() - e.len()..].eq_ignore_ascii_case(e.as_bytes()));
             if m.is_file() && m.len() <= MAX_SIZE * if office { 4 } else { 1 } && m.file_attributes() & IN_CLOUD == 0 {
                 out.lock().unwrap().push(File { path, stamp: (m.last_write_time(), m.len()) });
             }
@@ -206,15 +206,17 @@ fn slot(t: &[u8], len: usize) -> (usize, u8) {
 
 const BLOOM_MAX: usize = 4 << 10;
 // A new number when `extract` finds text in files it used to take for empty: the old cache would go on hiding them.
-const MAGIC: &[u8; 8] = b"RSTXT002";
-// shortcut: entries of deleted files stay; the whole cache starts over past this size.
-const CACHE_MAX: u64 = 512 << 20;
+const MAGIC: &[u8; 8] = b"ERTXT003"; // this fork uses 24-byte headers, not the upstream stamp format
+// Never write a cache too large for the next run to reload.
+const RECORD_HEAD: usize = 24;
+const CACHE_MAX: usize = 512 << 20;
 
 /// What earlier searches learned about each file, so a file that cannot hold the phrase is not opened again.
 /// %LOCALAPPDATA%\rs-search\content.bin, written only after a search: nothing runs in the background.
 #[derive(Default)]
 struct Cache {
     files: HashMap<String, ((u64, u64), Vec<u8>)>,
+    record_bytes: usize,
     dirty: bool,
     loaded: bool, // holds what is on disk: only then may it be written back
 }
@@ -230,12 +232,32 @@ impl Cache {
     }
 
     fn put(&mut self, path: &str, stamp: (u64, u64), bloom: Vec<u8>) {
-        self.files.insert(path.to_string(), (stamp, bloom));
+        self.put_with_limit(path, stamp, bloom, CACHE_MAX);
+    }
+
+    fn put_with_limit(&mut self, path: &str, stamp: (u64, u64), bloom: Vec<u8>, limit: usize) {
+        // Uncached files are still searched. Don't evict another entry or dirty the file
+        // on every miss when a search spans more files than the cache can hold.
+        let budget = limit.saturating_sub(MAGIC.len());
+        if let Some((old_stamp, old_bloom)) = self.files.get_mut(path) {
+            if *old_stamp == stamp && *old_bloom == bloom { return; }
+            let used = self.record_bytes - old_bloom.len();
+            if used + bloom.len() > budget { return; }
+            self.record_bytes = used + bloom.len();
+            *old_stamp = stamp;
+            *old_bloom = bloom;
+        } else {
+            let size = RECORD_HEAD + path.len() + bloom.len();
+            if self.record_bytes + size > budget { return; }
+            self.record_bytes += size;
+            self.files.insert(path.to_owned(), (stamp, bloom));
+        }
         self.dirty = true;
     }
 
     fn to_bytes(&self) -> Vec<u8> {
-        let mut out = MAGIC.to_vec();
+        let mut out = Vec::with_capacity(MAGIC.len() + self.record_bytes);
+        out.extend_from_slice(MAGIC);
         for (path, ((time, size), b)) in &self.files {
             out.extend((path.len() as u32).to_le_bytes());
             out.extend((b.len() as u32).to_le_bytes());
@@ -251,18 +273,19 @@ impl Cache {
     fn from_bytes(data: &[u8]) -> Cache {
         let mut c = Cache::default();
         let Some(mut d) = data.strip_prefix(MAGIC) else { return c };
-        while let Some((head, rest)) = d.split_at_checked(24) {
+        while let Some((head, rest)) = d.split_at_checked(RECORD_HEAD) {
             let num = |at: usize, n: usize| head[at..at + n].iter().rev().fold(0u64, |v, &b| v << 8 | b as u64);
             let (path, blen) = (num(0, 4) as usize, num(4, 4) as usize);
             let Some((path, rest)) = rest.split_at_checked(path) else { break };
             let Some((b, rest)) = rest.split_at_checked(blen) else { break };
             // slot() needs a power of two
-            if !(b.is_empty() || b.len().is_power_of_two()) {
+            if !(b.is_empty() || (b.len().is_power_of_two() && b.len() <= BLOOM_MAX)) {
                 break;
             }
-            c.files.insert(String::from_utf8_lossy(path).into_owned(), ((num(8, 8), num(16, 8)), b.to_vec()));
+            c.put(&String::from_utf8_lossy(path), (num(8, 8), num(16, 8)), b.to_vec());
             d = rest;
         }
+        c.dirty = false;
         c
     }
 
@@ -275,7 +298,15 @@ impl Cache {
     }
 
     fn read() -> Cache {
-        let read = |f: PathBuf| fs::metadata(&f).is_ok_and(|m| m.len() <= CACHE_MAX).then(|| fs::read(f).ok()).flatten();
+        let read = |path: PathBuf| {
+            use std::io::Read;
+            let file = fs::File::open(path).ok()?;
+            let len = file.metadata().ok()?.len();
+            if len > CACHE_MAX as u64 { return None; }
+            let mut data = Vec::with_capacity(len as usize);
+            file.take(CACHE_MAX as u64 + 1).read_to_end(&mut data).ok()?;
+            (data.len() <= CACHE_MAX).then_some(data)
+        };
         Self::file().and_then(read).map_or_else(Cache::default, |d| Self::from_bytes(&d))
     }
 
@@ -327,12 +358,55 @@ mod tests {
     }
 
     #[test]
+    fn full_cache_survives_reloads_without_rewriting_on_every_miss() {
+        let stamp = (1, 24);
+        let path = r"C:\文.txt";
+        let limit = MAGIC.len() + RECORD_HEAD + path.len() + 16;
+        let mut c = Cache::default();
+        c.put_with_limit(path, stamp, vec![0; 16], limit - 1);
+        assert!(!c.dirty && c.files.is_empty());
+        c.put_with_limit(path, stamp, vec![0; 16], limit);
+        assert!(c.dirty);
+        let saved = c.to_bytes();
+        assert_eq!(saved.len(), limit);
+
+        let mut loaded = Cache::from_bytes(&saved);
+        assert!(!loaded.dirty);
+        loaded.put_with_limit(path, stamp, vec![0; 16], limit);
+        loaded.put_with_limit("extra.txt", stamp, vec![], limit);
+        assert_eq!(loaded.may_hold(path, stamp, "needle"), Some(false));
+        assert_eq!(loaded.may_hold("extra.txt", stamp, "needle"), None);
+        assert!(!loaded.dirty);
+        assert_eq!(loaded.to_bytes(), saved);
+    }
+    #[test]
+    fn changed_files_use_their_new_filter_size_and_never_trust_a_stale_filter() {
+        let old = (1, 24);
+        let new = (2, 24);
+        let limit = MAGIC.len() + RECORD_HEAD + 1 + 128;
+        let mut c = Cache::default();
+        c.put_with_limit("a", old, vec![0; 128], limit);
+        let mut c = Cache::from_bytes(&c.to_bytes());
+        c.put_with_limit("a", new, vec![0; 256], limit);
+        assert_eq!(c.may_hold("a", new, "needle"), None);
+        assert!(!c.dirty);
+        c.put_with_limit("a", new, vec![0xff; 16], limit);
+        c.put_with_limit("b", old, vec![], limit);
+        assert!(c.dirty);
+        let saved = c.to_bytes();
+        assert_eq!(saved.len(), MAGIC.len() + 2 * RECORD_HEAD + 2 + 16);
+        let back = Cache::from_bytes(&saved);
+        assert_eq!(back.may_hold("a", new, "needle"), Some(true));
+        assert_eq!(back.may_hold("b", old, "needle"), Some(false));
+    }
+
+    #[test]
     fn a_cache_that_took_utf16_be_files_for_empty_starts_over() {
         let mut c = Cache::default();
-        c.files.insert(r"C:\be.txt".into(), ((1, 2), vec![]));
+        c.put(r"C:\be.txt", (1, 2), vec![]);
         let mut saved = c.to_bytes();
         assert_eq!(Cache::from_bytes(&saved).files.len(), 1);
-        saved[..8].copy_from_slice(b"RSTXT001");
+        saved[..8].copy_from_slice(b"RSTXT002");
         assert!(Cache::from_bytes(&saved).files.is_empty());
     }
 

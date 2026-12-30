@@ -1,6 +1,6 @@
 [package]
 name = "plugin-launcher"
-version = "0.8.26"
+version = "0.8.27"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -43,6 +43,10 @@ path = "src/install/journal/search_retry.rs"
 [[test]]
 name = "explorer-folder-backups"
 path = "src/install/explorer/folder_backup.rs"
+
+[[test]]
+name = "explorer-owned-cleanup"
+path = "src/install/owned_cleanup.rs"
 
 [dependencies]
 winrust-common = { path = "common" }

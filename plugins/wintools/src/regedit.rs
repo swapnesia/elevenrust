@@ -559,6 +559,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mime_key_slash_is_not_a_registry_separator() {
+        let (root, sub) = split(r"HKEY_CLASSES_ROOT\MIME\Database\Content Type\text/plain").unwrap();
+        assert_eq!(root, HKEY_CLASSES_ROOT);
+        assert_eq!(from_w(&sub), r"MIME\Database\Content Type\text/plain");
+    }
+
+    #[test]
     fn typed_values_round_trip() {
         for (ty, s) in [(1, "a b"), (2, "%TEMP%\\x"), (7, "a|b"), (7, ""), (4, "0x1f"), (11, "0xffffffffff"), (3, "00 ff 10")] {
             assert_eq!(show(ty, &parse(ty, s).unwrap()), s);

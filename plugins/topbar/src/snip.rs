@@ -43,6 +43,11 @@ pub(crate) enum Snip {
     Region,
 }
 
+/// The Screenshot action is shared by the island and print-screen. Alt always targets one window.
+pub(crate) fn capture_target(window: bool, region_preference: impl FnOnce() -> bool) -> Snip {
+    if window { Snip::Window } else if region_preference() { Snip::Region } else { Snip::Screen }
+}
+
 /// `no_snip`: the user asked the bar not to intercept the capture keys.
 /// `external_capture`: a recognized screenshot utility is running in this interactive session.
 /// `explorer_up`: Explorer's taskbar runs, so it opens its own capture for the default PrtSc, unless `always`.
@@ -92,6 +97,14 @@ mod tests {
     use crate::i18n::shortcuts::{MOD_CONTROL, MOD_SHIFT, MOD_WIN, NONE};
 
     const S: u32 = b'S' as u32;
+
+    #[test]
+    fn shared_screenshot_action_honours_the_existing_preference_and_alt_target() {
+        for (saved, expect) in [(0,Snip::Screen),(1,Snip::Region),(2,Snip::Screen),(u32::MAX,Snip::Screen)] {
+            assert_eq!(capture_target(false, || crate::options::prtsc_region_of(saved)), expect);
+        }
+        assert_eq!(capture_target(true, || panic!("Alt must not consult region preference")), Snip::Window);
+    }
 
     #[test]
     fn recording_follows_its_shortcut_and_the_switch() {

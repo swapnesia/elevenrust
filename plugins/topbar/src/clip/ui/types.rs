@@ -55,6 +55,8 @@ pub(crate) enum Handle {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum DragKind {
     New(i32, i32),
+    /// A new crop is provisional until release; keep the old crop and marks on an invalid drag.
+    Replace { start: (i32, i32), previous: Rect, preview: bool },
     Move { start: (i32, i32), orig: Rect },
     Resize { handle: Handle, orig: Rect },
 }
@@ -66,6 +68,33 @@ pub(crate) struct Rect {
     pub top: i32,
     pub right: i32,
     pub bottom: i32,
+}
+
+impl DragKind {
+    /// Original crop to show when Windows cancels the interaction before button-up.
+    pub(crate) fn cancelled(self) -> Option<Rect> {
+        match self {
+            Self::New(..) => None,
+            Self::Replace { previous, .. } => Some(previous),
+            Self::Move { orig, .. } | Self::Resize { orig, .. } => Some(orig),
+        }
+    }
+}
+
+/// No allocation or cloning of pen points while dragging a possible replacement.
+pub(crate) fn replacement(start: (i32, i32), end: (i32, i32), scale: f32) -> Option<Rect> {
+    let r = Rect::from_corners(start, end);
+    (r.w() >= 12 && r.h() >= 12 && r.w().max(r.h()) >= (6.0 * scale).round() as i32).then_some(r)
+}
+
+pub(crate) fn finish_replacement(previous: Rect, crop: Option<Rect>, tool: &mut Option<Tool>, strokes: &mut Vec<Stroke>) -> Rect {
+    if let Some(r) = crop {
+        strokes.clear();
+        *tool = None;
+        r
+    } else {
+        previous
+    }
 }
 
 /// Sub-pixel floating-point rectangle for smooth anti-aliased GDI+ animations.
@@ -156,6 +185,7 @@ pub(crate) struct SelBarLayout {
     pub items: Vec<(SelAction, Rect)>,
     pub seps: [i32; 2],
     pub above: bool,
+    pub compact: bool,
 }
 
 impl SelBarLayout {

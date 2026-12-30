@@ -191,6 +191,9 @@ pub(crate) fn check_release(
             Err(e) => errs.push(e),
         }
     }
+    if done.is_empty() && !errs.is_empty() {
+        return Err(format!("{}: {}", m.version, errs.join("; ")));
+    }
     let msg = if done.is_empty() { tf!("{}: всё актуально", "{}: up to date", ja: "{}: 最新です", pt: "{}: atualizado", zh: "{}：已是最新", es: "{}: al día", de: "{}: auf dem neuesten Stand", fr: "{} : à jour", tr: "{}: güncel", tw: "{}：已是最新版本", uk: "{}: усе актуально", pl: "{}: aktualne", m.version) } else { tf!("{}: обновлено {}", "{}: updated {}", ja: "{}: {} を更新しました", pt: "{}: atualizado {}", zh: "{}：已更新 {}", es: "{}: actualizado {}", de: "{}: {} aktualisiert", fr: "{} : {} mis à jour", tr: "{}: {} güncellendi", tw: "{}：已更新 {}", ar: "{}: حُدّث {}", uk: "{}: оновлено {}", pl: "{}: zaktualizowano {}", m.version, done.join(", ")) };
     if errs.is_empty() {
         fs::write(&vfile, &m.version).map_err(|e| format!("{msg}; version.txt: {e}"))?; // failed files are retried: the version is recorded only when all went through

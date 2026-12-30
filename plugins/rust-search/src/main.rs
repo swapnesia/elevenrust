@@ -565,16 +565,19 @@ fn query_page(idx: &Index, drive: char, terms: &[String], rules: &[Exclude], off
 }
 
 fn ranked_page(idx: &Index, drive: char, terms: &[String], rules: &[Exclude], offset: usize) -> (Vec<(u32, String)>, usize) {
+    let Some(first) = terms.first() else { return (Vec::new(), 0) };
+    let first = winrust_common::search::rank_text(first);
+    // Classify patterns once, not once per index entry. Keep the fast suffix/plain matching path.
+    let (wild, plain): (Vec<_>, Vec<_>) = terms.iter().partition(|t| winrust_common::search::is_wildcard(t));
     // Launchable entries are candidates first so a name-length cut cannot drop them behind data files or folders.
     let candidate = |rec, n: &str| {
-        if !terms.iter().all(|t| term_matches(n, t)) || (!rules.is_empty() && excluded(idx, drive, rec, rules)) {
+        if !plain.iter().all(|t| term_matches(n, t)) || !wild.iter().all(|t| winrust_common::search::wildcard_match(n, t)) || (!rules.is_empty() && excluded(idx, drive, rec, rules)) {
             return None;
         }
         // ASCII lowercasing cannot change byte length. Avoid an allocation for each common one-letter hit.
         let lower;
         let n = if n.is_ascii() { n } else { lower = n.to_lowercase(); &lower };
         let stem = strip_app_ext(n);
-        let first = terms[0].as_str();
         let rank = if stem.eq_ignore_ascii_case(first) || n.eq_ignore_ascii_case(first) { 0 }
             else if n.get(..first.len()).is_some_and(|p| p.eq_ignore_ascii_case(first)) { 1 } else { 2 };
         Some((!is_launchable_ext(n) as u8, rank, stem.len(), rec))
@@ -1455,5 +1458,35 @@ mod tests {
         assert!(s.contains("foreach ($d in 'C','W')"));
         assert!(s[reg..].contains("if ($off -contains $n) { Disable-ScheduledTask -TaskName $n"), "{s}");
         assert!(s.contains(r#"-Execute 'C:\Program Files\rs-search\rs.exe' -Argument "-d $d --serve --allow S-1-5-21-1-2-3-1001""#), "{s}");
+    }
+    #[test]
+    fn wildcards_cover_the_whole_name() {
+        let mut idx = Index::new();
+        let names = ["report 2024.pdf", "Report.PDF", "my report.pdf.bak", "annual report.pdf", "img_1.jpg", "img_12.jpg", "IMG_A.JPG", "Ärger 1.txt", "报告.txt", "readme"];
+        for (i, n) in names.iter().enumerate() { idx.insert(i as u64 + 1, 0, n); }
+        idx.insert(20, 0, "Old");
+        idx.insert(21, 20, "report old.pdf");
+        let find = |q: &str, rules: &str| -> Vec<String> {
+            let terms: Vec<String> = q.split_whitespace().map(str::to_lowercase).collect();
+            query(&idx, 'C', &terms, &parse_excludes(rules)).0.into_iter().map(|p| p[3..].to_string()).collect()
+        };
+        for (q, want) in [
+            ("report*.pdf", &["Report.PDF", "report 2024.pdf", r"Old\report old.pdf"][..]),
+            ("*report*", &["Report.PDF", "report 2024.pdf", r"Old\report old.pdf", "annual report.pdf", "my report.pdf.bak"]),
+            ("img_?.jpg", &["IMG_A.JPG", "img_1.jpg"]),
+            ("report*", &["Report.PDF", "report 2024.pdf", r"Old\report old.pdf"]),
+            ("2024 rep*", &["report 2024.pdf"]),
+            ("img*.jpg *.jpg", &["IMG_A.JPG", "img_1.jpg", "img_12.jpg"]),
+            ("port repo*bak", &[]),
+            ("ärger*", &["Ärger 1.txt"]),
+            ("??.txt", &["报告.txt"]),
+            ("read?", &[]),
+            ("*.pdf", &["Report.PDF", "report 2024.pdf", "annual report.pdf", r"Old\report old.pdf"]),
+            ("*", &[]),
+        ] {
+            assert_eq!(find(q, ""), want, "{q}");
+        }
+        assert_eq!(find("report*.pdf", "old"), ["Report.PDF", "report 2024.pdf"]);
+        assert_eq!(find("report*.pdf", "ol?"), find("report*.pdf", ""), "exclusions are whole names");
     }
 }

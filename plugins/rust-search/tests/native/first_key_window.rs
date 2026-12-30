@@ -45,8 +45,8 @@ fn compact_taskbar_first_input() {
     let pins = profile.join("roaming").join("WinRust");
     fs::create_dir_all(&pins).unwrap();
     fs::write(pins.join("search-pins.txt"), pinned.to_string_lossy().as_bytes()).unwrap();
-    // No live installation, app catalog or user's file index participates in this desktop fixture.
-    fs::write(pins.join("search-exclude.txt"), ('A'..='Z').map(|d| format!("{d}:\\\n")).collect::<String>()).unwrap();
+    // The test-only catalog flag makes the actual query collector use no indexed drives.
+    // Exclusions remain real; excluding all drives here would now correctly suppress our fixture pin.
     FIXTURE_CATALOG.set(std::sync::Arc::new(vec![])).unwrap();
     unsafe { run_fixture(&pinned.to_string_lossy()) };
 }
@@ -84,7 +84,13 @@ unsafe fn run_fixture(pinned: &str) {
     apply_style(hwnd);
     let mut first_paints = Vec::new();
     let mut openings = Vec::new();
-    for word in ["settings", "\u{043f}\u{0430}\u{0440}\u{0430}", "2+2", "settings", "\u{043d}\u{0430}\u{0441}", "2+2"] {
+    for (case, word) in ["settings", "\u{043f}\u{0430}\u{0440}\u{0430}", "2+2", "settings", "\u{043d}\u{0430}\u{0441}", "2+2", "\u{043f}\u{0430}\u{0440}\u{0430}"].into_iter().enumerate() {
+        let excluded = case == 6;
+        if excluded {
+            // The same existing pin must disappear when the user excludes its enclosing folder.
+            let dir = PathBuf::from(pinned).parent().unwrap().to_owned();
+            fs::write(winrust_common::search::exclude_file().unwrap(), dir.to_string_lossy().as_bytes()).unwrap();
+        }
         let opened = Instant::now();
         // Same posted message and parameters as topbar::launch::open_launcher for a compact button.
         assert_ne!(PostMessageW(hwnd, WM_HOTKEY, 1, (MOD_ALT | MOD_NOREPEAT) as isize | ((VK_SPACE as isize) << 16)), 0);
@@ -107,7 +113,8 @@ unsafe fn run_fixture(pinned: &str) {
         if word == "settings" {
             assert!(st(|s| s.results.iter().any(|r| quick::split(r).is_some_and(|v| v.3.starts_with("run:ms-settings:")))), "settings destination missing");
         } else if word == "\u{043f}\u{0430}\u{0440}\u{0430}" {
-            assert!(st(|s| s.results.iter().any(|r| r == pinned)), "Cyrillic fixture file missing");
+            assert_eq!(st(|s| s.results.iter().any(|r| r == pinned)), !excluded,
+                "Cyrillic fixture pin should be present unless explicitly excluded");
         } else if word == "2+2" {
             assert!(st(|s| s.results.iter().any(|r| quick::split(r).is_some_and(|r| r.0 == "= 4"))), "current calculator result not delivered");
             if let Some(path) = std::env::var_os("ELEVENRUST_NATIVE_CALC_BMP") {

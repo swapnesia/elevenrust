@@ -1135,8 +1135,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         ALT_UP if wp == 2 => alt_close(SW.with_borrow(|(_, i)| *i)),
         ALT_UP => alt_done(wp == 1),
         TOAST => notif::dispatch(hwnd),
-        SNIP if wp == 1 && !prtsc_region() => screenshot_notice(hwnd, false),
-        SNIP if wp == 3 => screenshot_notice(hwnd, true), // Alt: the window in front
+        SNIP if wp == 1 || wp == 3 => match snip::capture_target(wp == 3, prtsc_region) {
+            snip::Snip::Screen => screenshot_notice(hwnd, false),
+            snip::Snip::Window => screenshot_notice(hwnd, true),
+            snip::Snip::Region => { mac::corner_hide(); clip::start(false); }
+        },
         SNIP if wp == 4 => upload_notice(hwnd),
         SNIP if wp == 2 => clip_notice(hwnd),
         SNIP if wp == 5 => clip::text_notice(hwnd), // OCR of the selection: copied, or why not

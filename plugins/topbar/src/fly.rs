@@ -1466,6 +1466,28 @@ unsafe fn launch(i: usize) -> bool {
     true
 }
 
+/// The owner-drawn search field has no child editor. Only focus an already active Start;
+/// never switch foreground applications or take the rename editor's keyboard input.
+fn start_needs_focus(start: bool, interactive: bool, active: bool, focus_is_own: bool) -> bool {
+    start && interactive && active && !focus_is_own
+}
+
+unsafe fn focus_start_field(hw: HWND, k: Kind) {
+    let focus = GetFocus();
+    let interactive = !PREVIEW.load(Relaxed) && GROUP_RENAME.with_borrow(|r| r.is_none());
+    if start_needs_focus(k == Kind::Start, interactive, GetActiveWindow() == hw, focus == hw || IsChild(hw, focus) != 0) {
+        SetFocus(hw);
+    }
+}
+
+#[test]
+fn start_search_only_takes_keyboard_in_its_own_active_interactive_panel() {
+    assert!(start_needs_focus(true,true,true,false));
+    for args in [(false,true,true,false),(true,false,true,false),(true,true,false,false),(true,true,true,true)] {
+        assert!(!start_needs_focus(args.0,args.1,args.2,args.3));
+    }
+}
+
 unsafe fn run_act(a: Act, rect: RECT, x: i32) {
 
     match a {
@@ -1932,6 +1954,7 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         WM_APP_APPS => {
             InvalidateRect(hw, null(), 0);
         }
+        WM_ACTIVATE if wp & 0xffff != 0 && k == Kind::Start => focus_start_field(hw, k),
         WM_ACTIVATE if wp & 0xffff == 0 && !PREVIEW.load(Relaxed) => {
             // A file drag that began elsewhere (desktop icon, folder window) deactivates this panel with the button still
             // down: keep Start open so the drop can land on it, and close once the button is up (timer 6).
@@ -2074,6 +2097,8 @@ unsafe fn proc_at(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 } else {
                     run_act(a, rc, x);
                 }
+            } else if k == Kind::Start {
+                focus_start_field(hw, k);
             }
             if FLY.get().is_some() {
                 InvalidateRect(hw, null(), 0);

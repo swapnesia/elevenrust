@@ -498,12 +498,36 @@ unsafe fn refresh(h: HWND) {
             deliver_answer(hw, QueryAnswer { seq, rows: local.clone(), index_answered: None });
         }
         Some(move || {
-            let (found, answered) = winrust_common::search::ask_all_while(&mix.q, &mix.pins, current);
+            let (found, answered) = ask_with_layout(&mix.q, current, |q| {
+                #[cfg(test)]
+                if FIXTURE_CATALOG.get().is_some() {
+                    // Exercise the same pinned-path matcher and exclusion predicate without
+                    // contacting any active index on the host. Only the test uses this path.
+                    let rules = winrust_common::search::excludes();
+                    let mut paths = Vec::new();
+                    winrust_common::search::pin_first(&mut paths, q, &mix.pins, |p| {
+                        current() && !winrust_common::search::hidden(&rules, p)
+                            && std::path::Path::new(p).exists()
+                    });
+                    return (paths, false);
+                }
+                winrust_common::search::ask_all_while(q, &mix.pins, current)
+            });
             if !current() { return }
             let rows = if found.is_empty() { local } else { mix.rows(found, &mut keep) };
             deliver_answer(hw, QueryAnswer { seq, rows, index_answered: Some(answered) });
         })
     });
+}
+
+/// Retry literal file names only after an index answered without hits. Do not double IPC on a cold,
+/// unavailable index, superseded input, or reinterpret wildcard syntax / explicit query operators.
+fn ask_with_layout(q: &str, live: impl Fn() -> bool, mut ask: impl FnMut(&str) -> (Vec<String>, bool)) -> (Vec<String>, bool) {
+    let first = ask(q);
+    if !first.0.is_empty() || !first.1 || !live() || q.contains(['*', '?', ':', '\\']) { return first; }
+    let other = winrust_common::search::flip_layout(q);
+    if other == q { return first; }
+    (ask(&other).0, true)
 }
 
 fn providers() -> &'static latest::Providers {
@@ -924,7 +948,14 @@ unsafe fn set_clip(text: &str) {
 // Mod hotkeys: ids from MOD_KEY0 up, re-registered on every open so an edited mod file takes effect without a restart.
 const MOD_KEY0: i32 = 100;
 
-static LAST_HOTKEY_SIG: std::sync::Mutex<Option<([u32; 3], bool)>> = std::sync::Mutex::new(None);
+#[derive(Default)]
+struct HotkeyRegistration {
+    sig: Option<([u32; 3], bool)>,
+    open_taken: bool,
+}
+
+static HOTKEY_REGISTRATION: std::sync::Mutex<HotkeyRegistration> =
+    std::sync::Mutex::new(HotkeyRegistration { sig: None, open_taken: false });
 
 fn launcher_hotkey_sig(table: &winrust_common::shortcuts::Table, bar: bool) -> ([u32; 3], bool) {
     use winrust_common::shortcuts::Action;
@@ -935,40 +966,47 @@ fn launcher_hotkey_sig(table: &winrust_common::shortcuts::Table, bar: bool) -> (
 /// left to topbar's keyboard hook while it runs (it posts the same WM_HOTKEY).
 /// Returns `None` when the relevant shortcuts and topbar state are unchanged (unless `force`), else `Some(search_open_ok)`.
 unsafe fn sync_hotkeys(h: HWND, force: bool) -> Option<bool> {
-    use winrust_common::shortcuts::{self as sc, Action};
     let bar = !FindWindowW(wide("topbar").as_ptr(), null()).is_null();
-    let table = sc::snapshot();
-    let sig = launcher_hotkey_sig(&table, bar);
-    {
-        let mut last = LAST_HOTKEY_SIG.lock().unwrap();
-        if !force && *last == Some(sig) {
-            return None;
+    let table = winrust_common::shortcuts::snapshot();
+    sync_registration(&mut HOTKEY_REGISTRATION.lock().unwrap(), &table, bar, force,
+        |id| { UnregisterHotKey(h, id); },
+        |id, s| RegisterHotKey(h, id, s.mods | MOD_NOREPEAT, s.vk) != 0)
+}
+
+fn sync_registration(state: &mut HotkeyRegistration, table: &winrust_common::shortcuts::Table, bar: bool, force: bool,
+    mut unregister: impl FnMut(i32), mut register: impl FnMut(i32, winrust_common::shortcuts::Shortcut) -> bool) -> Option<bool> {
+    use winrust_common::shortcuts::{self as sc, Action};
+    let sig = launcher_hotkey_sig(table, bar);
+    if !force && state.sig == Some(sig) {
+        if state.open_taken {
+            state.open_taken = !register(1, table[Action::SearchOpen as usize]);
         }
-        *last = Some(sig);
+        return None; // no repeated warning or re-registration of keys we already own
     }
-    let mut ok = true;
+    state.sig = Some(sig);
+    state.open_taken = false;
     for (id, a) in [(1, Action::SearchOpen), (2, Action::SearchRun), (4, Action::SearchWinS)] {
-        UnregisterHotKey(h, id);
+        unregister(id);
         let s = table[a as usize];
-        if s.is_none() || (id != 1 && bar && s.mods & sc::MOD_WIN != 0) {
-            continue;
-        }
-        if RegisterHotKey(h, id, s.mods | MOD_NOREPEAT, s.vk) == 0 && id == 1 {
-            ok = false;
-        }
+        if s.is_none() || (id != 1 && bar && s.mods & sc::MOD_WIN != 0) { continue; }
+        if !register(id, s) && id == 1 { state.open_taken = true; }
     }
-    Some(ok)
+    Some(!state.open_taken)
+}
+
+unsafe fn warn_search_taken() {
+    let key = winrust_common::shortcuts::get(winrust_common::shortcuts::Action::SearchOpen).display();
+    std::thread::spawn(move || {
+        let text = winrust_common::tf!("Горячая клавиша {} занята другой программой", "Shortcut {} is already in use by another program", ja: "ショートカット {} は他のプログラムで使用中です", pt: "O atalho {} já está em uso por outro programa", zh: "快捷键 {} 已被其他程序占用", tw: "快速鍵 {} 已被其他程式使用", ar: "الاختصار {} قيد الاستخدام بالفعل من برنامج آخر", uk: "Гаряча клавіша {} зайнята іншою програмою", pl: "Skrót {} jest już używany przez inny program", key);
+        MessageBoxW(null_mut(), wide(&text).as_ptr(), wide(search_title()).as_ptr(), MB_ICONERROR);
+    });
 }
 
 unsafe fn reload_hotkeys(h: HWND) {
     winrust_common::shortcuts::reload();
     if let Some(ok) = sync_hotkeys(h, false) {
         if !ok {
-            let key = winrust_common::shortcuts::get(winrust_common::shortcuts::Action::SearchOpen).display();
-            std::thread::spawn(move || {
-                let text = winrust_common::tf!("Горячая клавиша {} занята другой программой", "Shortcut {} is already in use by another program", ja: "ショートカット {} は他のプログラムで使用中です", pt: "O atalho {} já está em uso por outro programa", zh: "快捷键 {} 已被其他程序占用", tw: "快速鍵 {} 已被其他程式使用", ar: "الاختصار {} قيد الاستخدام بالفعل من برنامج آخر", uk: "Гаряча клавіша {} зайнята іншою програмою", pl: "Skrót {} jest już używany przez inny program", key);
-                MessageBoxW(null_mut(), wide(&text).as_ptr(), wide("rs launcher").as_ptr(), MB_ICONERROR);
-            });
+            warn_search_taken();
         }
         InvalidateRect(h, null(), 0);
     }
@@ -1586,21 +1624,42 @@ fn start_file() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("topbar-start.txt")
 }
 
-fn start_pins() -> Vec<String> {
-    fs::read_to_string(start_file()).map(|s| s.lines().filter(|l| !l.is_empty()).map(String::from).collect()).unwrap_or_default()
+fn same_pin(line: &str, path: &str) -> bool {
+    line.trim_start_matches('\u{feff}').trim().to_lowercase() == path.trim().to_lowercase()
 }
 
 fn start_pinned(p: &str) -> bool {
-    start_pins().iter().any(|x| x.eq_ignore_ascii_case(p))
+    fs::read_to_string(start_file()).is_ok_and(|s| s.lines().any(|l| same_pin(l, p)))
+}
+
+/// The Start list with `path` added at the end, or taken out wherever it is.
+fn toggled(list: &str, path: &str) -> String {
+    let mut lines: Vec<&str> = list.trim_start_matches('\u{feff}').lines().filter(|l| !l.trim().is_empty()).collect();
+    let before = lines.len();
+    lines.retain(|l| !same_pin(l, path));
+    if lines.len() == before {
+        lines.push(path);
+        return lines.join("\n");
+    }
+    let member = |i: usize| lines.get(i).is_some_and(|l| l.starts_with([' ', '\t']));
+    let mut out = vec![];
+    for (i, line) in lines.iter().enumerate() {
+        if line.starts_with('[') && line.trim_end().ends_with(']') && !(member(i + 1) && member(i + 2)) {
+            continue; // the group has one app left, which is a pin of its own then, or none
+        }
+        let alone = member(i) && !member(i + 1) && (i == 0 || !member(i - 1));
+        out.push(if alone { line.trim() } else { line });
+    }
+    out.join("\n")
 }
 
 fn start_toggle(p: &str) {
-    let mut v = start_pins();
-    match v.iter().position(|x| x.eq_ignore_ascii_case(p)) {
-        Some(i) => drop(v.remove(i)),
-        None => v.push(p.to_string()),
-    }
-    let _ = fs::write(start_file(), v.join("\n"));
+    let list = match fs::read_to_string(start_file()) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(_) => return, // unreadable: a list with this one app would replace all pins
+    };
+    let _ = winrust_common::style::write_atomic_bytes(&start_file(), toggled(&list, p).as_bytes());
 }
 const MENU_W: i32 = 270;
 const MENU_ITEM_H: i32 = 32;
@@ -2778,6 +2837,7 @@ fn main() {
             lpszMenuName: null(),
             lpszClassName: cls.as_ptr(),
         });
+        if !FindWindowW(cls.as_ptr(), null()).is_null() { return; }
         let main = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, cls.as_ptr(), wide(search_title()).as_ptr(), WS_POPUP, 0, 0, 10, 10, null_mut(), null_mut(), hi, null());
         if main.is_null() {
             let msg = wide(&winrust_common::tf!("cannot create window (error {})", "cannot create window (error {})", tw: "無法建立視窗（錯誤 {}）", ar: "تعذر إنشاء النافذة (الخطأ {})", uk: "не вдалося створити вікно (помилка {})", pl: "nie można utworzyć okna (błąd {})", GetLastError()));
@@ -2792,12 +2852,8 @@ fn main() {
         winrust_common::apps::refresh_if_older(std::time::Duration::ZERO); // read once now: the first search must not wait
         apply_style(main);
 
-        if sync_hotkeys(main, true) == Some(false) {
-            let key = winrust_common::shortcuts::get(winrust_common::shortcuts::Action::SearchOpen).display();
-            let text = winrust_common::tf!("{} занят (запускатель уже работает?)", "{} is taken (is the launcher already running?)", ja: "{} は使用中です（ランチャーが既に実行中では？）", pt: "{} está em uso (o iniciador já está em execução?)", zh: "{} 已被占用（启动器是否已在运行？）", tw: "{} 已被佔用（啟動器是否已在執行中？）", ar: "{} مستخدم (هل المشغّل يعمل بالفعل؟)", uk: "{} зайнято (запускач уже працює?)", pl: "{} jest zajęty (czy launcher już działa?)", key);
-            MessageBoxW(null_mut(), wide(&text).as_ptr(), wide("rs launcher").as_ptr(), MB_ICONERROR);
-            return;
-        }
+        // A different program owning this shortcut must not disable the taskbar's Search button or Run.
+        if sync_hotkeys(main, true) == Some(false) { warn_search_taken(); }
         load_mods(main);
         run_startups(&st(|s| s.mods.clone()));
         // SearchHost is started by svchost as a packaged app, which ignores the IFEO block the installer sets: end it whenever it appears.
@@ -3327,6 +3383,24 @@ mod tests {
     }
 
     #[test]
+    fn occupied_search_key_leaves_other_bindings_alone_and_retries_without_repeated_warning() {
+        use winrust_common::shortcuts::{defaults, Action, NONE};
+        let mut t = defaults();
+        let mut state = HotkeyRegistration::default();
+        let mut ids = vec![];
+        assert_eq!(sync_registration(&mut state, &t, false, true, |_| {}, |id, _| { ids.push(id); id != 1 }), Some(false));
+        assert!(ids.contains(&2), "Run remains available when Search is taken");
+        for available in [false, true] {
+            ids.clear();
+            assert_eq!(sync_registration(&mut state, &t, false, false, |_| panic!(), |id, _| { ids.push(id); available }), None);
+            assert_eq!(ids, [1], "never unregister somebody else's shortcut");
+        }
+        assert_eq!(sync_registration(&mut state, &t, false, false, |_| panic!(), |_, _| panic!()), None);
+        t[Action::SearchOpen as usize] = NONE;
+        assert_eq!(sync_registration(&mut state, &t, false, false, |_| {}, |id, _| { assert_ne!(id, 1); true }), Some(true));
+    }
+
+    #[test]
     fn launcher_hotkey_sig_tracks_only_search_hotkeys_and_bar() {
         use winrust_common::shortcuts::{defaults, Action, MOD_CONTROL, Shortcut};
         let t = defaults();
@@ -3377,3 +3451,57 @@ mod query_utf16_tests {
 #[cfg(test)]
 #[path = "../../tests/native/first_key_window.rs"]
 mod first_key_window;
+
+#[cfg(test)]
+mod grouped_pin_tests {
+    use super::{same_pin, toggled};
+
+    const LIST: &str = "C:\\a.lnk\n[Tools]\n  C:\\b.lnk\n  C:\\c.lnk\n  C:\\d.lnk\nC:\\e.lnk";
+
+    #[test]
+    fn a_pin_inside_a_group_is_found_and_taken_out() {
+        assert!(LIST.lines().any(|l| same_pin(l, r"c:\B.lnk")));
+        assert_eq!(toggled(LIST, r"c:\B.lnk"), "C:\\a.lnk\n[Tools]\n  C:\\c.lnk\n  C:\\d.lnk\nC:\\e.lnk");
+        assert_eq!(toggled(LIST, r"C:\a.lnk"), "[Tools]\n  C:\\b.lnk\n  C:\\c.lnk\n  C:\\d.lnk\nC:\\e.lnk");
+        assert_eq!(toggled(LIST, r"C:\new.lnk"), format!("{LIST}\nC:\\new.lnk"));
+    }
+
+    #[test]
+    fn a_group_with_one_app_left_becomes_a_plain_pin() {
+        let two = "[Tools]\r\n  C:\\b.lnk\r\n  C:\\c.lnk\r\nC:\\e.lnk\r\n";
+        assert_eq!(toggled(two, r"C:\b.lnk"), "C:\\c.lnk\nC:\\e.lnk");
+        assert_eq!(toggled("[Tools]\n  C:\\b.lnk", r"C:\b.lnk"), "");
+        assert_eq!(toggled("[One]\n  C:\\b.lnk\n  C:\\c.lnk\n[Two]\n  C:\\f.lnk\n  C:\\g.lnk", r"C:\g.lnk"), "[One]\n  C:\\b.lnk\n  C:\\c.lnk\nC:\\f.lnk");
+    }
+
+    #[test]
+    fn a_byte_order_mark_and_other_letters_do_not_hide_a_pin() {
+        assert!(same_pin("\u{feff}C:\\a.lnk", r"C:\a.lnk") && same_pin(r"  C:\ИГРА.lnk", r"C:\игра.lnk"));
+        assert_eq!(toggled("\u{feff}C:\\a.lnk\nC:\\e.lnk", r"C:\a.lnk"), "C:\\e.lnk");
+        assert_eq!(toggled("", r"C:\a.lnk"), r"C:\a.lnk");
+    }
+}
+
+#[cfg(test)]
+mod layout_fallback_tests {
+    use super::ask_with_layout;
+
+    #[test]
+    fn retries_only_an_answered_live_empty_literal() {
+        for (q, live, direct, answered, expected) in [
+            ("сркщьу", true, false, true, 2), ("сркщьу", true, true, true, 1),
+            ("сркщьу", false, false, true, 1), ("сркщьу", true, false, false, 1),
+            ("abc*.rs", true, false, true, 1), ("123", true, false, true, 1),
+        ] {
+            let mut n = 0;
+            let (rows, flag) = ask_with_layout(q, || live, |request| {
+                n += 1;
+                if n == 2 { assert_eq!(request, "chrome"); }
+                ((direct || n == 2).then(|| "result".to_owned()).into_iter().collect(), answered)
+            });
+            assert_eq!(n, expected);
+            assert_eq!(!rows.is_empty(), direct || expected == 2);
+            assert_eq!(flag, answered);
+        }
+    }
+}

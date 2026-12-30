@@ -9,7 +9,20 @@ use std::sync::{Condvar, Mutex};
 /// One picture: the listing it belongs to (`GEN`), its row, and whether Windows' cache was already asked for it in vain.
 pub(crate) struct Ask { pub era: u32, pub row: usize, pub path: PathBuf, pub make: bool }
 
-pub(crate) struct Queue { asks: Mutex<Vec<Ask>>, more: Condvar, view: AtomicU64 } // view: first row on screen << 32 | last one
+struct State { asks: Vec<Ask>, active: usize }
+pub(crate) struct Slot<'a>(&'a Queue);
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        self.0.state.lock().unwrap_or_else(|e| e.into_inner()).active -= 1;
+        self.0.more.notify_one();
+    }
+}
+
+// Includes both decoding and bitmaps waiting for the UI: scrolling cannot enqueue unbounded GDI objects.
+fn decode_limit(px: i32, workers: usize) -> usize {
+    workers.clamp(1, if px >= 256 { 1 } else if px >= 128 { 2 } else { 4 })
+}
+pub(crate) struct Queue { state: Mutex<State>, more: Condvar, view: AtomicU64 } // view: first row on screen << 32 | last one
 
 pub(crate) static THUMBS: Queue = Queue::new();
 
@@ -20,10 +33,10 @@ fn rank(row: usize, make: bool, (first, last): (usize, usize)) -> (usize, bool, 
 }
 
 impl Queue {
-    const fn new() -> Self { Self { asks: Mutex::new(Vec::new()), more: Condvar::new(), view: AtomicU64::new(0) } }
+    const fn new() -> Self { Self { state: Mutex::new(State { asks: Vec::new(), active: 0 }), more: Condvar::new(), view: AtomicU64::new(0) } }
 
     pub fn push(&self, ask: Ask) {
-        self.asks.lock().unwrap_or_else(|e| e.into_inner()).push(ask);
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).asks.push(ask);
         self.more.notify_one();
     }
 
@@ -36,13 +49,18 @@ impl Queue {
     }
 
     /// The next picture of the listing `now()`; waits for one. Those of older listings are dropped.
-    pub fn next(&self, now: impl Fn() -> u32) -> Ask {
-        let mut asks = self.asks.lock().unwrap_or_else(|e| e.into_inner());
+    pub fn next(&self, now: impl Fn() -> u32, edge: impl Fn() -> i32, workers: usize) -> (Ask, i32, Slot<'_>) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            let (era, view) = (now(), self.view());
-            asks.retain(|a| a.era == era);
-            if let Some(i) = (0..asks.len()).min_by_key(|&i| rank(asks[i].row, asks[i].make, view)) { return asks.swap_remove(i); }
-            asks = self.more.wait(asks).unwrap_or_else(|e| e.into_inner());
+            let (era, view, px) = (now(), self.view(), edge());
+            if s.active < decode_limit(px, workers) {
+                s.asks.retain(|a| a.era == era);
+                if let Some(i) = (0..s.asks.len()).min_by_key(|&i| rank(s.asks[i].row, s.asks[i].make, view)) {
+                    s.active += 1;
+                    return (s.asks.swap_remove(i), px, Slot(self));
+                }
+            }
+            s = self.more.wait(s).unwrap_or_else(|e| e.into_inner());
         }
     }
 }
@@ -57,7 +75,7 @@ pub(crate) fn neighbours(first: usize, last: usize, rows: usize) -> impl Iterato
 mod tests {
     use super::*;
 
-    fn order(q: &Queue, n: usize) -> Vec<(usize, bool)> { (0..n).map(|_| { let a = q.next(|| 1); (a.row, a.make) }).collect() }
+    fn order(q: &Queue, n: usize) -> Vec<(usize, bool)> { (0..n).map(|_| { let (a, _, _slot) = q.next(|| 1, || 96, 4); (a.row, a.make) }).collect() }
     fn ask(row: usize, make: bool) -> Ask { Ask { era: 1, row, path: PathBuf::new(), make } }
 
     #[test]
@@ -82,7 +100,32 @@ mod tests {
         q.push(Ask { era: 0, ..ask(0, false) });
         q.push(ask(7, false));
         assert_eq!(order(&q, 1), [(7, false)]);
-        assert!(q.asks.lock().unwrap().is_empty());
+        assert!(q.state.lock().unwrap().asks.is_empty());
+    }
+
+    #[test]
+    fn large_thumbnail_gate_holds_until_delivery_and_then_picks_current_view() {
+        use std::sync::mpsc::channel;
+        let q = Queue::new();
+        for row in [0, 1, 2] { q.push(ask(row, false)); }
+        let (first, _, held) = q.next(|| 1, || 256, 8);
+        assert_eq!(first.row, 0);
+        std::thread::scope(|s| {
+            let (tx,rx) = channel();
+            let qr = &q;
+            let waiter = s.spawn(move || {
+                tx.send(()).unwrap();
+                let (next, _, _slot) = qr.next(|| 1, || 256, 8);
+                next.row
+            });
+            rx.recv().unwrap();
+            q.look_at(2,2);
+            assert_eq!(q.state.lock().unwrap().active,1);
+            drop(held);
+            assert_eq!(waiter.join().unwrap(), 2);
+        });
+        assert_eq!(q.state.lock().unwrap().active,0);
+        assert_eq!((decode_limit(256,8),decode_limit(128,8),decode_limit(64,8),decode_limit(64,1)),(1,2,4,1));
     }
 
     #[test]

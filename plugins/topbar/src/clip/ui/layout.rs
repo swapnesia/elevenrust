@@ -119,16 +119,20 @@ pub(crate) fn sel_bar_layout(sel: Rect, bounds: Rect, top_bar: Rect, video: bool
     }
     specs.push((SelAction::Clear, px(32, scale), false));
 
-    let mut inner_w = 0;
-    for (i, &(_, w, has_sep)) in specs.iter().enumerate() {
-        inner_w += w;
-        if i + 1 < specs.len() {
-            inner_w += if has_sep { sep } else { gap };
-        }
-    }
-    let total_w = pad * 2 + inner_w;
-    let total_h = pad * 2 + btn_h;
+    let n = specs.len() as i32;
     let margin = px(10, scale);
+    let available = (bounds.w() - 2 * margin).max(1);
+    let dividers: i32 = specs.iter().take(specs.len()-1).map(|e| if e.2 { sep } else { gap }).sum();
+    let normal_w = 2 * pad + dividers + specs.iter().map(|e| e.1).sum::<i32>();
+    let compact = normal_w > available;
+    // Narrow/portrait monitors use the same centered icon drawing as Undo/Clear. Compute
+    // the compact rectangles once; painting, hit testing and keyboard annotations share them.
+    if compact {
+        let slot = ((available - 2 * pad - dividers) / n).clamp(1, btn_h);
+        for (_, width, _) in &mut specs { *width = slot; }
+    }
+    let total_w = 2 * pad + dividers + specs.iter().map(|e| e.1).sum::<i32>();
+    let total_h = pad * 2 + btn_h;
 
     let max_left = (bounds.right - total_w - margin).max(bounds.left + margin);
     let left = (sel.right - total_w).clamp(bounds.left + margin, max_left);
@@ -160,7 +164,7 @@ pub(crate) fn sel_bar_layout(sel: Rect, bounds: Rect, top_bar: Rect, video: bool
         }
         x = r.right + if has_sep { sep } else { gap };
     }
-    SelBarLayout { bar, items, seps, above }
+    SelBarLayout { bar, items, seps, above, compact }
 }
 
 /// Position and dynamic width of the `W × H` size tag.

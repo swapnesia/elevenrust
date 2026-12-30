@@ -97,23 +97,73 @@ pub fn encode(s: &str, e: Enc) -> Option<Vec<u8>> {
     })
 }
 
-/// Case-insensitive replacement of every match; returns the new text and how many there were.
-pub fn replace_all(text: &str, needle: &str, with: &str) -> (String, usize) {
-    let low = |c: char| c.to_lowercase().next().unwrap_or(c);
-    let n: Vec<char> = needle.chars().map(low).collect();
-    let t: Vec<char> = text.chars().collect();
-    let (mut out, mut i, mut count) = (String::new(), 0, 0);
-    while i < t.len() {
-        if !n.is_empty() && t.len() - i >= n.len() && t[i..i + n.len()].iter().map(|&c| low(c)).eq(n.iter().copied()) {
-            out.push_str(with);
-            i += n.len();
-            count += 1;
-        } else {
-            out.push(t[i]);
-            i += 1;
+#[path = "notepad_replace.rs"]
+mod replace_plan;
+
+/// Read the existing disk snapshot before the save conflict check.
+pub(super) fn read_before_save(p: &Path, base: Option<&[u8]>) -> std::io::Result<Option<Vec<u8>>> {
+    // A missing file or a verified unchanged oversized file needs no conflict dialog.
+    let file = match std::fs::File::open(p) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let len = file.metadata()?.len();
+    snapshot(file, len, base, MAX)
+}
+
+fn snapshot(mut file: impl std::io::Read, len: u64, base: Option<&[u8]>, limit: u64) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::{Error, ErrorKind, Read};
+    let too_large = || Error::from(ErrorKind::FileTooLarge);
+    if len > limit {
+        // Save As can create a larger file than Open accepts. Compare that baseline
+        // in chunks, without loading another copy or offering an oversized reload.
+        let old = base.filter(|b| b.len() as u64 == len).ok_or_else(too_large)?;
+        let mut buf = [0; 64 * 1024];
+        for chunk in old.chunks(buf.len()) {
+            file.read_exact(&mut buf[..chunk.len()])?;
+            if &buf[..chunk.len()] != chunk { return Err(too_large()); }
         }
+        if file.read(&mut buf[..1])? != 0 { return Err(too_large()); }
+        return Ok(None);
     }
-    (out, count)
+    // A log can keep growing after metadata was read.
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit { return Err(too_large()); }
+    Ok(Some(bytes))
+}
+
+#[test]
+fn checking_an_externally_grown_log_leaves_the_disk_file_alone() {
+    use std::fs::{File, remove_file};
+    let path = std::env::temp_dir().join(format!("elevenrust-notepad-size-{}.log", std::process::id()));
+    let file = File::create_new(&path).unwrap();
+    file.set_len(MAX + 1).unwrap();
+    drop(file);
+    let check = read_before_save(&path, Some(b"initial log"));
+    let remaining = std::fs::metadata(&path).unwrap().len();
+    remove_file(&path).unwrap();
+    assert_eq!(check.unwrap_err().kind(), std::io::ErrorKind::FileTooLarge);
+    assert_eq!(remaining, MAX + 1, "the oversize source must not be truncated");
+}
+
+#[test]
+fn save_checks_growth_and_large_previous_saves() {
+    use std::io::ErrorKind::FileTooLarge;
+    let mut growing = &b"abcdef"[..];
+    assert_eq!(snapshot(&mut growing, 2, None, 4).unwrap_err().kind(), FileTooLarge);
+    assert_eq!(growing, b"f");
+    assert_eq!(snapshot(&b"abcd"[..], 4, None, 4).unwrap().unwrap(), b"abcd");
+    let old = vec![b'a'; 65537];
+    let check = |bytes: &[u8]| snapshot(bytes, old.len() as u64, Some(&old), 4);
+    assert!(check(&old).unwrap().is_none());
+    assert!(check(&old[..65536]).is_err());
+    let mut changed = old.clone();
+    changed.push(b'b');
+    assert_eq!(check(&changed).unwrap_err().kind(), FileTooLarge);
+    changed.remove(0);
+    assert_eq!(check(&changed).unwrap_err().kind(), FileTooLarge);
 }
 
 /// Writes beside the target and swaps it in: a failed write leaves the old file whole. An existing file keeps its
@@ -492,11 +542,30 @@ enum Change {
     Editor,
 }
 
+// The table only covers changed lines. Even an empty table can have millions of
+// unchanged or inserted rows to index and send to RichEdit.
+const MAX_ROWS: usize = 250_000;
+const MAX_BODY: usize = 16 << 20;
+
+fn line_count(text: &str) -> Option<usize> {
+    let count = text.split('\n').take(MAX_ROWS + 1).count();
+    (count <= MAX_ROWS).then_some(count)
+}
+
+fn index_lines(text: &str, count: usize) -> Option<Vec<&str>> {
+    let mut lines = Vec::new();
+    lines.try_reserve_exact(count).ok()?;
+    lines.extend(text.split('\n'));
+    Some(lines)
+}
+
 /// Line diff for the compare view: disk lines that differ come before the editor's replacement lines.
-/// None when the two sides are too large for a line-by-line table.
-fn diff(disk: &str, editor: &str) -> Option<Vec<(Change, String)>> {
-    let a: Vec<&str> = disk.split('\n').collect();
-    let b: Vec<&str> = editor.split('\n').collect();
+/// Every input line appears in the output at least once, including the shared ends.
+fn diff<'a>(disk: &'a str, editor: &'a str) -> Option<Vec<(Change, &'a str)>> {
+    if disk.len().max(editor.len()) > MAX_BODY { return None; }
+    let (rows_a, rows_b) = (line_count(disk)?, line_count(editor)?);
+    let a = index_lines(disk, rows_a)?;
+    let b = index_lines(editor, rows_b)?;
     let (mut start, mut end_a, mut end_b) = (0, a.len(), b.len());
     while start < end_a && start < end_b && a[start] == b[start] {
         start += 1;
@@ -510,8 +579,10 @@ fn diff(disk: &str, editor: &str) -> Option<Vec<(Change, String)>> {
     if n.saturating_mul(m) > 4_000_000 {
         return None;
     }
-    let mut out: Vec<(Change, String)> = a[..start].iter().map(|l| (Change::Same, (*l).to_string())).collect();
-    let mut dp = vec![0u32; (n + 1) * (m + 1)];
+    let cells = if n == 0 || m == 0 { 0 } else { (n + 1) * (m + 1) };
+    let mut dp = Vec::new();
+    dp.try_reserve_exact(cells).ok()?;
+    dp.resize(cells, 0u32);
     for i in (0..n).rev() {
         for j in (0..m).rev() {
             dp[i * (m + 1) + j] = if mid_a[i] == mid_b[j] {
@@ -521,23 +592,31 @@ fn diff(disk: &str, editor: &str) -> Option<Vec<(Change, String)>> {
             };
         }
     }
+    // Each common line is shown once. The rest have a sign, a space and CRLF too.
+    let rows = a.len() + m - dp.first().copied().unwrap_or(0) as usize;
+    if rows > MAX_ROWS { return None; }
+    let mut out = Vec::new();
+    out.try_reserve_exact(rows).ok()?;
+    out.extend(a[..start].iter().map(|&l| (Change::Same, l)));
     let (mut i, mut j) = (0, 0);
     while i < n && j < m {
         if mid_a[i] == mid_b[j] {
-            out.push((Change::Same, mid_a[i].to_string()));
+            out.push((Change::Same, mid_a[i]));
             i += 1;
             j += 1;
         } else if dp[(i + 1) * (m + 1) + j] >= dp[i * (m + 1) + j + 1] {
-            out.push((Change::Disk, mid_a[i].to_string()));
+            out.push((Change::Disk, mid_a[i]));
             i += 1;
         } else {
-            out.push((Change::Editor, mid_b[j].to_string()));
+            out.push((Change::Editor, mid_b[j]));
             j += 1;
         }
     }
-    out.extend(mid_a[i..].iter().map(|l| (Change::Disk, (*l).to_string())));
-    out.extend(mid_b[j..].iter().map(|l| (Change::Editor, (*l).to_string())));
-    out.extend(a[end_a..].iter().map(|l| (Change::Same, (*l).to_string())));
+    out.extend(mid_a[i..].iter().map(|&l| (Change::Disk, l)));
+    out.extend(mid_b[j..].iter().map(|&l| (Change::Editor, l)));
+    out.extend(a[end_a..].iter().map(|&l| (Change::Same, l)));
+    let bytes = out.iter().map(|(_, line)| line.len() + 4).sum::<usize>();
+    if bytes > MAX_BODY { return None; }
     Some(out)
 }
 
@@ -562,7 +641,10 @@ fn compare_view(owner: HWND, file: &str, disk: &str, editor: &str) {
             Change::Disk => '-',
             Change::Editor => '+',
         };
-        body.push_str(&format!("{sign} {line}\r\n"));
+        body.push(sign);
+        body.push(' ');
+        body.push_str(line);
+        body.push_str("\r\n");
     }
     let title = tf!("Сравнение — {file}", "Compare — {file}", tw: "比較 — {file}", ar: "مقارنة — {file}", uk: "Порівняння — {file}", pl: "Porównanie — {file}");
     read_only_view(owner, &title, &body);
@@ -619,7 +701,14 @@ fn save(ask: bool) -> bool {
         d.disk = None;
     } else if let Some(p) = d.path.clone() {
         // the file may have changed on disk since it was opened or saved here
-        if let Ok(on_disk) = std::fs::read(&p) {
+        let on_disk = match read_before_save(&p, d.disk.as_deref().map(Vec::as_slice)) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                info(main, &tf!("Не удалось проверить файл {}: {}. Повторите сохранение или выберите «Сохранить как».", "Could not check the disk version of {}: {}. Retry saving or use Save As.", ar: "تعذّر التحقق من نسخة {} على القرص: {}. أعد محاولة الحفظ أو استخدم حفظ باسم.", ja: "{} のディスク版を確認できませんでした: {}。もう一度保存するか「名前を付けて保存」を使ってください。", pt: "Não foi possível verificar a versão em disco de {}: {}. Tente salvar novamente ou use Salvar como.", zh: "无法检查磁盘上的文件 {}：{}。请重试保存或使用另存为。", cs: "Nelze ověřit verzi souboru {} na disku: {}. Zkuste uložit znovu nebo použijte Uložit jako.", ko: "{}의 디스크 버전을 확인할 수 없습니다: {}. 다시 저장하거나 다른 이름으로 저장을 사용하세요.", tw: "無法檢查磁碟上的檔案 {}：{}。請重試儲存或使用另存新檔。", uk: "Не вдалося перевірити файл {}: {}. Повторіть збереження або виберіть «Зберегти як».", es: "No se pudo comprobar la versión en disco de {}: {}. Vuelve a guardar o usa Guardar como.",de: "Die Version von {} auf dem Datenträger konnte nicht geprüft werden: {}. Erneut speichern oder „Speichern unter“ verwenden.", pl: "Nie udało się sprawdzić wersji {} na dysku: {}. Ponów zapis lub użyj Zapisz jako.",  p.display(), e));
+                return false;
+            }
+        };
+        if let Some(on_disk) = on_disk {
             if d.disk.as_deref() != Some(&on_disk) {
                 match external_choice(main, &name(&d)) {
                     Choice::Cancel => return false,
@@ -739,7 +828,10 @@ fn open(p: PathBuf) {
     if let Some(i) = tab_of(&p) {
         return switch(i);
     }
-    let read = std::fs::metadata(&p).and_then(|m| if m.len() > MAX { Err(std::io::Error::other("> 50 MB")) } else { std::fs::read(&p) });
+    let read = std::fs::File::open(&p).and_then(|f| {
+        let len = f.metadata()?.len();
+        snapshot(f, len, None, MAX)?.ok_or_else(|| std::io::ErrorKind::InvalidData.into())
+    });
     let bytes = match read {
         Ok(b) => b,
         Err(e) => return info(main, &format!("{}: {e}", p.display())),
@@ -804,17 +896,24 @@ fn replace() {
     }
     let last = FIND.with_borrow(|f| f.1.clone());
     let Some(with) = prompt(main_h(), t!("Заменить на", "Replace with", tw: "取代為", ar: "استبدال بـ", uk: "Замінити на", pl: "Zamień na"), &last) else { return };
-    FIND.with_borrow_mut(|f| f.1 = with.clone());
+    let needle = FIND.with_borrow_mut(|f| { f.1.clone_from(&with); f.0.clone() });
     let e = edit();
     let old = text(e).replace("\r\n", "\n").replace('\r', "\n");
-    let (new, n) = replace_all(&old, &FIND.with_borrow(|f| f.0.clone()), &with);
+    let too_large = || info(main_h(), t!("Результат замены слишком велик. Текст не изменён.", "The replacement result is too large. The text is unchanged.", ar: "نتيجة الاستبدال كبيرة جدًا. لم يتغير النص.", ja: "置換結果が大きすぎます。テキストは変更されていません。", pt: "O resultado da substituição é muito grande. O texto não foi alterado.", zh: "替换结果过大。文本未更改。", cs: "Výsledek nahrazení je příliš velký. Text nebyl změněn.", ko: "바꾸기 결과가 너무 큽니다. 텍스트가 변경되지 않았습니다.", tw: "取代結果過大。文字未變更。", uk: "Результат заміни завеликий. Текст не змінено.", es: "El resultado del reemplazo es demasiado grande. El texto no se ha modificado.", fr: "Le résultat du remplacement est trop volumineux. Le texte reste inchangé.", de: "Das Ergebnis der Ersetzung ist zu groß. Der Text wurde nicht geändert.", tr: "Değiştirme sonucu çok büyük. Metin değişmedi.", pl: "Wynik zamiany jest zbyt duży. Tekst nie został zmieniony."));
+    let Some(plan) = replace_plan::Plan::new(&old, &needle, &with, false) else { return too_large() };
+    let n = plan.count;
     if n == 0 {
         return info(main_h(), t!("Не найдено", "Not found", tw: "找不到", ar: "غير موجود", uk: "Не знайдено", pl: "Nie znaleziono"));
     }
     if confirm(main_h(), &tf!("Заменить совпадений: {n}?", "Replace {n} matches?", tw: "要取代 {n} 個符合項目嗎？", uk: "Замінити збігів: {n}?", ar: "استبدال {n} تطابقات؟", pl: "Zamienić dopasowania: {n}?")) {
+        let mut sel: CHARRANGE = unsafe { std::mem::zeroed() };
+        send(e, EM_EXGETSEL, 0, &mut sel as *mut _ as isize);
+        let Some((new, at)) = plan.build(sel.cpMin.max(0) as usize) else { return too_large() };
         // one replacement of everything, so one Ctrl+Z takes it all back
         send(e, EM_SETSEL, 0, -1);
-        send(e, EM_REPLACESEL, 1, w(&new).as_ptr() as isize);
+        send(e, EM_REPLACESEL, 1, new.as_ptr() as isize);
+        send(e, EM_SETSEL, at, at as isize);
+        send(e, EM_SCROLLCARET, 0, 0);
         titles();
     }
 }
@@ -1116,8 +1215,38 @@ mod tests {
 
     #[test]
     fn replaces_every_match_in_any_case() {
+        let replace_all = |text: &str, needle: &str, with: &str| {
+            let p = replace_plan::Plan::new(text, needle, with, false).unwrap();
+            let (buf, _) = p.build(0).unwrap();
+            (String::from_utf16(&buf[..buf.len() - 1]).unwrap(), p.count)
+        };
         assert_eq!(replace_all("Да да дА!", "да", "нет"), ("нет нет нет!".to_string(), 3));
         assert_eq!(replace_all("aaa", "aa", "b"), ("ba".to_string(), 1));
         assert_eq!(replace_all("abc", "", "x"), ("abc".to_string(), 0));
+    }
+}
+
+#[cfg(test)]
+mod compare_limits_tests {
+    use super::*;
+
+    #[test]
+    fn compare_bounds_the_shared_lines_and_one_sided_changes() {
+        let many = "x\n".repeat(MAX_ROWS);
+        assert!(diff(&many, "x").is_none());
+        assert!(diff("x", &many).is_none());
+        assert!(diff(&many, &many).is_none());
+        let shared = "x\n".repeat(MAX_ROWS - 1);
+        assert!(diff(&shared, &shared).is_some());
+        assert!(diff(&format!("{shared}a"), &format!("{shared}b")).is_none());
+        assert_eq!(diff("end", "new\nend").unwrap(), [(Change::Editor, "new"), (Change::Same, "end")]);
+    }
+
+    #[test]
+    fn compare_counts_markers_and_both_sides_of_a_replacement() {
+        let line = "a".repeat(MAX_BODY / 2);
+        let other = "b".repeat(MAX_BODY / 2);
+        assert!(diff(&line, &other).is_none());
+        assert!(diff(&line, &line).is_some());
     }
 }

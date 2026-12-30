@@ -499,7 +499,7 @@ pub(crate) fn restore_windows_shell() -> Result<(), String> {
 fn finish_rx_cleanup() -> Result<(), String> {
     remove_optional(&rx_lnk(), |p| fs::remove_file(p))?;
     remove_optional(&start_lnk("Rust Explorer"), |p| fs::remove_file(p))?;
-    remove_optional(&rx_dir(), |p| fs::remove_dir_all(p))?;
+    super::owned_cleanup::remove_explorer_files(&rx_dir())?;
     run("reg", &["delete", RX_STATE, "/f"])
 }
 

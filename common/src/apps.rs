@@ -195,20 +195,36 @@ fn app_rows_in(found: &mut Vec<String>, apps: &[App], q: &str, menus: &[String],
     app_rows_checked(found, apps, q, menus, uses, |_| true)
 }
 
+struct Query<'a> {
+    whole: String,
+    whole_chars: usize,
+    terms: Vec<(&'a str, usize)>,
+}
+
+impl<'a> Query<'a> {
+    fn new(lower_q: &'a str) -> Self {
+        let terms: Vec<(&str, usize)> = lower_q.split_whitespace().map(|t| (t, t.chars().count())).collect();
+        let whole = terms.iter().map(|t| t.0).collect::<Vec<_>>().join(" ");
+        Self { whole_chars: whole.chars().count(), whole, terms }
+    }
+}
+
+/// [`score_pre`] for the whole query; a query of several words that does not match as a whole still matches (as 3) when
+/// every word does on its own ("code visual").
+fn score_query(lower: &str, initials: &str, q: &Query) -> Option<u8> {
+    score_pre(lower, initials, &q.whole, q.whole_chars)
+        .or_else(|| (q.terms.len() > 1 && q.terms.iter().all(|&(t, n)| score_pre(lower, initials, t, n).is_some())).then_some(3))
+}
+
 fn app_rows_checked(found: &mut Vec<String>, apps: &[App], q: &str, menus: &[String], uses: impl Fn(&str) -> u32, keep: impl Fn(&str) -> bool) -> Vec<String> {
     use std::cmp::Reverse;
     let lower_q = q.to_lowercase();
-    let terms: Vec<&str> = lower_q.split_whitespace().collect();
-    if terms.is_empty() {
-        return vec![];
-    }
-    // Normalize once per keystroke, not once per installed application or shortcut.
-    let phrase = terms.join(" ");
-    let phrase_len = phrase.chars().count();
-    let term_lens: Vec<_> = terms.iter().map(|term| term.chars().count()).collect();
-    let score = |name: &str, initials: &str| score_pre(name, initials, &phrase, phrase_len).or_else(|| {
-        (terms.len() > 1 && terms.iter().zip(&term_lens).all(|(term, &len)| score_pre(name, initials, term, len).is_some())).then_some(3)
-    });
+    let query = Query::new(&lower_q);
+    if query.terms.is_empty() { return vec![]; }
+    let flipped_q = crate::search::flip_layout(&lower_q);
+    let flipped = (flipped_q != lower_q).then(|| Query::new(&flipped_q));
+    let score = |lower: &str, initials: &str| score_query(lower, initials, &query)
+        .or_else(|| flipped.as_ref().and_then(|q| score_query(lower, initials, q)).map(|s| s + 4));
     let own = apps.iter().filter(|a| a.branded_settings).collect::<Vec<_>>();
     let own_row = |p: &str| own.iter().any(|a| a.row.eq_ignore_ascii_case(p));
     let own_preferred = own.iter().copied().filter(|a| keep(&a.row)).min_by_key(|a| settings_path_priority(&a.row));
@@ -559,6 +575,15 @@ mod tests {
         let expected: Vec<_> = [0, 2, 3, 4, 5, 6, 7, 8].map(|i| format!("{ROW_PREFIX}Package!App{i:02}")).into();
         assert_eq!(rows, expected);
         assert_eq!(calls.get(), MAX_APP_ROWS + 2, "probe the two dead rows, not the whole catalog");
+    }
+
+    #[test]
+    fn direct_app_name_outranks_keyboard_layout_fallback() {
+        let exact = App::new("Сркщьу", "Exact");
+        let flip = App::new("Chrome", "Other");
+        let (a,b) = (exact.row.clone(), flip.row.clone());
+        let apps = [exact, flip];
+        assert_eq!(app_rows_in(&mut vec![], &apps, "сркщьу", &[], |_| 0), [a, b]);
     }
 
     #[test]

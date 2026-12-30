@@ -204,12 +204,8 @@ pub(crate) fn bar_uninstall() -> Result<(), String> {
         let _ = run("taskkill", &["/f", "/im", "oxid-settings.exe"]);
         // An old installed helper may exit successfully without restoring the native taskbar.
         run(&d.join("topbar.exe").to_string_lossy(), &["--restore"])?;
-        let dir = bar_dir();
-        match fs::remove_dir_all(&dir) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{}: {e}", dir.display())),
-        }
+        // Settings and unrelated neighbors are not installer payload files.
+        super::owned_cleanup::remove_owned_files(&bar_dir(), &["topbar.exe", "reshell.exe", "oxid-settings.exe"])?;
         cleaner_release(tm_dir().join("rtaskmgr-win32.exe").is_file());
         run(&d.join("topbar.exe").to_string_lossy(), &["--forget-restored-taskbar-state"])
     })

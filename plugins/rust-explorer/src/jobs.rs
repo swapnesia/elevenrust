@@ -1014,9 +1014,25 @@ fn extract_with(archive: &Path, out: &Path, p: &Progress) -> Result<(), String> 
     if !p.wait() { return Err(t!("Отменено", "Cancelled", ja: "キャンセルされました", pt: "Cancelado", zh: "已取消", es: "Cancelado", de: "Abgebrochen", fr: "Annulé", tr: "İptal edildi", tw: "已取消", ar: "أُلغي", uk: "Скасовано", pl: "Anulowano").to_string()); }
     let is7z = archive.extension().is_some_and(|e| e.eq_ignore_ascii_case("7z"));
     if is7z {
-        let r = sevenz_rust2::decompress_file_with_extract_fn(archive, out, |entry, data, path| {
+        let zone = crate::zipx::archive_zone(archive).map_err(|e| e.to_string())?;
+        let r = sevenz_rust2::decompress_file_with_extract_fn(archive, out, |entry, data, _| {
+            use std::{io::Write, os::windows::fs::FileTimesExt};
             if !p.wait() { return Ok(false); }
-            sevenz_rust2::default_entry_extract_fn(entry, &mut Stoppable(data, p), path)
+            let Some(path) = crate::zipx::safe_path(out, entry.name()).map_err(|e| sevenz_rust2::Error::Other(e.into()))? else { return Ok(true); };
+            if entry.is_directory() { fs::create_dir_all(path)?; return Ok(true); }
+            if let Some(parent) = path.parent() { fs::create_dir_all(parent)?; }
+            let file = crate::zipx::create_output(&path, zone)?;
+            let mut buf = std::io::BufWriter::new(file);
+            std::io::copy(&mut Stoppable(data, p), &mut buf)?;
+            buf.flush()?;
+            // FILETIME >= 2^63 is not representable by Windows SystemTime; zero means unspecified.
+            let time = |v: sevenz_rust2::NtTime| (1..=i64::MAX as u64).contains(&u64::from(v)).then(|| std::time::SystemTime::from(v));
+            let mut times = fs::FileTimes::new();
+            if let Some(t) = time(entry.access_date()) { times = times.set_accessed(t); }
+            if let Some(t) = time(entry.last_modified_date()) { times = times.set_modified(t); }
+            if let Some(t) = time(entry.creation_date()) { times = times.set_created(t); }
+            let _ = buf.get_ref().set_times(times);
+            Ok(true)
         });
         if p.cancelled() { return Err("cancelled".into()); }
         return r.map_err(|e| e.to_string());
@@ -1450,6 +1466,7 @@ mod tests {
         tree(&d);
         let a = d.join("t.7z");
         sevenz_rust2::compress_to_path(d.join("src"), &a).unwrap();
+        fs::write(d.join("t.7z:Zone.Identifier"), "[ZoneTransfer]\\r\\nZoneId=4\\r\\n").unwrap();
         extract_one(&a, &d.join("back")).unwrap();
         let found: Vec<PathBuf> = {
             let mut v = vec![];
@@ -1457,6 +1474,7 @@ mod tests {
             v.into_iter().filter(|e| e.2.is_some()).map(|e| e.1).collect()
         };
         assert_eq!(found.len(), 3, "{found:?}");
+        assert!(found.iter().all(|f| crate::zipx::archive_zone(&d.join("back").join(f)).unwrap() == Some(4)));
         let two = found.iter().find(|p| p.ends_with("two.bin")).unwrap();
         assert_eq!(fs::read(d.join("back").join(two)).unwrap(), vec![7u8; 300_000]);
         let _ = fs::remove_dir_all(&d);

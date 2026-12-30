@@ -189,6 +189,13 @@ impl Parser {
         while self.s.get(self.i).is_some_and(|c| c.is_ascii_digit() || *c == '.') {
             self.i += 1;
         }
+        if self.i > start && self.s.get(self.i).is_some_and(|c| matches!(c, 'E' | 'e')) {
+            self.i += 1;
+            if matches!(self.s.get(self.i), Some('+' | '-')) { self.i += 1; }
+            let digits = self.i;
+            while self.s.get(self.i).is_some_and(char::is_ascii_digit) { self.i += 1; }
+            if digits == self.i { return None; }
+        }
         self.s[start..self.i].iter().collect::<String>().parse().ok()
     }
 }
@@ -200,11 +207,23 @@ fn round(v: f64) -> f64 {
 /// Fullwidth digits and math punctuation pasted or typed through an East Asian IME.
 fn math_width(c: char) -> char {
     match c {
-        '０'..='９' | '＋' | '－' | '＊' | '／' | '（' | '）' | '，' | '．' | '％' | '＾' | '！' | '＆' | '｜' | '～' | '＜' | '＞'
+        '０'..='９' | '＋' | '－' | '＊' | '／' | '（' | '）' | '，' | '．' | '％' | '＾' | '！' | '＆' | '｜' | '～' | '＜' | '＞' | 'Ｅ' | 'ｅ'
             => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
         '。' => '.',
         _ => c,
     }
+}
+
+/// Recognize a decimal exponent (including a partially typed uppercase E), but not the E in hex digits.
+fn exponent(s: &[char], i: usize, hex: bool) -> bool {
+    let digit = |i: usize| s.get(i).is_some_and(char::is_ascii_digit);
+    let signed = matches!(s.get(i + 1), Some('+' | '-' | '−'));
+    let follows = match s[i] {
+        'E' => digit(i + 1) || i + 1 == s.len() || signed && (digit(i + 2) || i + 2 == s.len()),
+        'e' => digit(i + 1) || signed && digit(i + 2),
+        _ => return false,
+    };
+    follows && !hex && i > 0 && (digit(i - 1) || s[i - 1] == '.')
 }
 
 /// What may stand in the field: digits, operators, the words the buttons write and, for programmers, hex literals.
@@ -228,7 +247,15 @@ pub fn clean(s: &str, programmer: bool) -> String {
         }
         run.clear();
     };
-    for c in s.chars().map(math_width) {
+    let chars: Vec<_> = s.chars().map(math_width).collect();
+    let mut hex = false;
+    for (i, &c) in chars.iter().enumerate() {
+        if !c.is_ascii_hexdigit() { hex = c == 'x' && i > 0 && chars[i - 1] == '0'; }
+        if exponent(&chars, i, hex) {
+            flush(&mut run, &mut out);
+            out.push('E');
+            continue;
+        }
         if c.is_ascii_alphabetic() {
             run.push(c);
             continue;
@@ -580,6 +607,33 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scientific_literals_round_trip_through_the_field_without_changing_hex_or_euler() {
+        for (input, want) in [("1.5E+10",15_000_000_000.0),("4e-3",0.004),("２Ｅ＋３",2000.0),("2E3+1",2001.0)] {
+            assert_eq!(eval(&clean(input, false)), Some(want));
+        }
+        assert_eq!(clean("1.5E-", false), "1.5E-");
+        assert_eq!(eval("1.5E-"), None);
+        assert_eq!(eval("1E999"), None);
+        assert_eq!(eval(&clean("0x1E5+1", true)), Some(486.0));
+        assert_eq!(eval("e+1"), Some(std::f64::consts::E + 1.0));
+    }
+
+    #[test]
+    fn history_recalls_the_full_result_even_when_it_extends_the_display() {
+        let h = window("elevenrust-calc-recall-test", "Calculator", 560, 500, proc, MAIN, 0);
+        put("75*2");
+        equals(h);
+        put("3*5");
+        equals(h);
+        assert_eq!(text(item(FIELD)), "15");
+        send(item(HISTORY), LB_SETCURSEL, 1, 0);
+        recall();
+        let actual = text(item(FIELD));
+        unsafe { DestroyWindow(h); }
+        assert_eq!(actual, "150");
+    }
 
     /// Uses only an invisible calculator window, its own edit, buttons and history.
     #[test]

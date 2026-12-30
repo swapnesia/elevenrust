@@ -5,6 +5,7 @@ use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
 
 const TIMEOUT: u32 = 6000;
 const TIMER: usize = 1;
+const DISPLAY_TIMER: usize = 2;
 
 struct Card {
     sender: String,
@@ -84,6 +85,7 @@ pub(super) unsafe fn hide() {
     CARD.set(None);
     AT.set(None);
     KillTimer(hwnd, TIMER);
+    KillTimer(hwnd, DISPLAY_TIMER);
     ShowWindow(hwnd, SW_HIDE);
 }
 
@@ -125,6 +127,12 @@ unsafe fn show(bar: HWND, card: Card) -> bool {
         }
     }
     if SetTimer(hwnd, TIMER, TIMEOUT, None) == 0 { return false }
+    // Only sample while a card is visible. An exclusive game can start with the same foreground HWND.
+    if SetTimer(hwnd, DISPLAY_TIMER, 500, None) == 0 {
+        KillTimer(hwnd, TIMER);
+        hide();
+        return false;
+    }
     CARD.set(Some(card));
     if !move_card(hwnd, bounds) { hide(); return false }
     AT.set(Some(bounds));
@@ -161,6 +169,10 @@ unsafe fn paint_card(dc: HDC, rect: RECT, dpi: i32, card: &Card, p: i18n::style:
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_TIMER if wp == TIMER => { hide(); 0 }
+        WM_TIMER if wp == DISPLAY_TIMER => {
+            if CARD.with_borrow(Option::is_some) && fullscreen::exclusive_display_owner() { hide(); }
+            0
+        }
         WM_NCHITTEST => HTTRANSPARENT as LRESULT,
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
         WM_ERASEBKGND => 1,

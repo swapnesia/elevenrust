@@ -8,6 +8,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+mod zone;
+pub(crate) use zone::{archive_zone, create_output};
+
 // ---------- CRC-32 ----------
 
 const fn crc_tables() -> [[u32; 256]; 8] {
@@ -1170,7 +1173,7 @@ fn decode_name(b: &[u8], flags: u16, code_page: u32) -> String {
 }
 
 /// The path of an entry under `out`, or None for one that would land outside it (zip-slip) or has no name.
-fn safe_path(out: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+pub(crate) fn safe_path(out: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     let mut p = out.to_path_buf();
     let mut any = false;
     for c in name.replace('\\', "/").split('/') {
@@ -1261,6 +1264,7 @@ pub fn extract_some_with(archive: &Path, names: &[String], out: &Path, total: im
 fn extract_where(archive: &Path, out: &Path, pick: impl Fn(&str) -> Option<String>, total: impl FnOnce(u64), mut step: impl FnMut(u64) -> bool) -> Result<(), String> {
     let mut f = fs::File::open(archive).map_err(|e| e.to_string())?;
     let entries = central_directory(&mut f).map_err(|e| e.to_string())?;
+    let zone = archive_zone(archive).map_err(|e| e.to_string())?;
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
     total(entries.iter().filter(|e| pick(&e.name).is_some()).map(|e| e.usize).sum());
     let mut dirs = vec![];
@@ -1285,12 +1289,7 @@ fn extract_where(archive: &Path, out: &Path, pick: impl Fn(&str) -> Option<Strin
         if let Some(d) = path.parent() {
             fs::create_dir_all(d).map_err(ctx)?;
         }
-        // entries that differ only in case (or repeat) must not overwrite each other
-        let path = match (path.parent(), path.file_name()) {
-            (Some(d), Some(n)) if path.is_file() => crate::jobs::free_name(d, &n.to_string_lossy(), false),
-            _ => path,
-        };
-        let mut w = BufWriter::with_capacity(1 << 20, fs::File::create(&path).map_err(ctx)?);
+        let mut w = BufWriter::with_capacity(1 << 20, create_output(&path, zone).map_err(ctx)?);
         let src = io::BufReader::with_capacity(1 << 16, (&mut f).take(e.csize));
         let (crc, size) = match e.method {
             0 => {

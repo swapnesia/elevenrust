@@ -225,6 +225,9 @@ pub(crate) unsafe fn run(video: bool) {
     );
     let (o1, o2, o3, o4) = (SelectObject(mem, orig), SelectObject(dd, dim), SelectObject(ds, dim_sel), SelectObject(one, black));
     BitBlt(mem, 0, 0, w, h, scr, vx, vy, SRCCOPY | 0x4000_0000); // CAPTUREBLT: layered windows too
+    // Snapshot candidate windows while they still match the captured frame, before dimming it.
+    let bounds = Rect { left: 0, top: 0, right: w, bottom: h };
+    let (windows, handles) = collect_windows(vx, vy, bounds);
     BitBlt(dd, 0, 0, w, h, mem, 0, 0, SRCCOPY);
     PatBlt(one, 0, 0, 1, 1, BLACKNESS);
     AlphaBlend(dd, 0, 0, w, h, one, 0, 0, 1, 1, BLENDFUNCTION { BlendOp: 0, BlendFlags: 0, SourceConstantAlpha: 120, AlphaFormat: 0 });
@@ -240,9 +243,7 @@ pub(crate) unsafe fn run(video: bool) {
     DeleteObject(black);
     ReleaseDC(null_mut(), scr);
 
-    let bounds = Rect { left: 0, top: 0, right: w, bottom: h };
     let primary = Rect { left: -vx, top: -vy, right: -vx + GetSystemMetrics(SM_CXSCREEN), bottom: -vy + GetSystemMetrics(SM_CYSCREEN) }.clamp_to(bounds);
-    let (windows, handles) = collect_windows(vx, vy, bounds);
     let top_bar = ui::top_bar_layout(primary, scale);
     let f_ui = CreateFontW(-((13.0 * scale).round() as i32), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, super::wide(ui_face()).as_ptr());
     let f_ico = CreateFontW(-((15.0 * scale).round() as i32), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, super::wide(icon_face()).as_ptr());
@@ -541,13 +542,30 @@ fn current_top_bar(s: &St) -> TopBarLayout {
     s.top_bar.offset_y(dy)
 }
 
+/// Place the controls on the monitor containing the crop, inside its usable work area.
+fn selection_bounds(s: &St, sel: Rect) -> (Rect, Rect) {
+    let all = Rect { left: 0, top: 0, right: s.w, bottom: s.h };
+    let work = unsafe {
+        let point = POINT { x: s.vx + sel.left + sel.w()/2, y: s.vy + sel.top + sel.h()/2 };
+        let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..zeroed() };
+        if GetMonitorInfoW(MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST), &mut info) != 0 {
+            let r = info.rcWork;
+            Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom }.offset(-s.vx,-s.vy)
+        } else { all }
+    };
+    let avoid = if s.top_bar.bar.intersects(work) { s.top_bar.bar } else {
+        Rect {right: work.left, bottom: work.top, ..work}
+    };
+    (work, avoid)
+}
+
 fn current_sel_bar(s: &St) -> Option<SelBarLayout> {
     let sel = s.sel?;
     if s.drag.is_some() || sel.w() < 12 || sel.h() < 12 {
         return None;
     }
-    let bounds = Rect { left: 0, top: 0, right: s.w, bottom: s.h };
-    let sb = ui::sel_bar_layout(sel, bounds, s.top_bar.bar, s.video, !s.strokes.is_empty(), s.scale);
+    let (bounds, avoid) = selection_bounds(s, sel);
+    let sb = ui::sel_bar_layout(sel, bounds, avoid, s.video, !s.strokes.is_empty(), s.scale);
     let dy = if let Some(at) = s.sel_bar_at {
         let elapsed = at.elapsed().as_secs_f32() * 1000.0;
         let dist = (10.0 * s.scale).round() as i32;
@@ -588,7 +606,7 @@ unsafe fn paint(hw: HWND) {
                 let clip_rgn = CreateRectRgn(r.left - p.left, r.top - p.top, r.right - p.left, r.bottom - p.top);
                 SelectClipRgn(hdc, clip_rgn);
                 // a recording has no marks; they are back when the user returns to Photo
-                for st in s.strokes.iter().filter(|_| !s.video) {
+                for st in s.strokes.iter().filter(|_| !s.video && !matches!(s.drag, Some(DragKind::Replace {preview: true,..}))) {
                     draw_stroke(hdc, mem, st, 0, 0, s.scale);
                 }
                 if let Some(st) = &s.active_stroke {
@@ -604,8 +622,8 @@ unsafe fn paint(hw: HWND) {
                 draw_selection_chrome(hdc, r, pal.accent, s.sel.is_some(), s.scale);
             }
 
-            let bounds = Rect { left: 0, top: 0, right: s.w, bottom: s.h };
-            let chip = ui::dim_chip_rect(r, bounds, top_bar.bar, s.scale);
+            let (bounds, avoid) = selection_bounds(s, r);
+            let chip = ui::dim_chip_rect(r, bounds, avoid, s.scale);
             if chip.intersects(paint_r) {
                 draw_rrect(hdc, chip, pal.bg, Some(pal.line), (8.0 * s.scale).round() as i32);
                 SetBkMode(hdc, TRANSPARENT as i32);
@@ -689,7 +707,7 @@ unsafe fn paint(hw: HWND) {
                 } else {
                     BtnStyle { fg: pal.dim, bg: None }
                 };
-                draw_btn(hdc, r, glyph, label, s.f_ico, s.f_ui, st, s.scale);
+                draw_btn(hdc, r, glyph, if sb.compact { "" } else { label }, s.f_ico, s.f_ui, st, s.scale);
             }
             let ind_from = if s.tool_anim.is_some() { tool_from } else { tool_to };
             if let Some(ind) = ui::indicator_rect(ind_from, tool_to, tool_t, press_width_scale(s.sel_press_anim), s.scale) {
@@ -1134,8 +1152,8 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     && sel.w() >= 12
                     && sel.h() >= 12
                 {
-                    let bounds = Rect { left: 0, top: 0, right: s.w, bottom: s.h };
-                    let sb = ui::sel_bar_layout(sel, bounds, s.top_bar.bar, s.video, !s.strokes.is_empty(), s.scale);
+                    let (bounds, avoid) = selection_bounds(s, sel);
+                    let sb = ui::sel_bar_layout(sel, bounds, avoid, s.video, !s.strokes.is_empty(), s.scale);
                     let b = sb.bar;
                     dirty[1] = Some(RECT { left: b.left - pad, top: (b.top - sel_slide).max(0), right: b.right + pad, bottom: b.bottom + sel_slide });
                 }
@@ -1237,6 +1255,11 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     }
                     return;
                 }
+                if let Some(previous) = s.sel {
+                    s.drag = Some(DragKind::Replace {start: pt, previous, preview: false});
+                    need_capture = true;
+                    return;
+                }
                 s.drag = Some(DragKind::New(pt.0, pt.1));
                 s.sel = Some(Rect::from_corners(pt, pt));
                 s.sel_bar_at = None;
@@ -1274,6 +1297,11 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                         match drag {
                             DragKind::New(ax, ay) => {
                                 s.sel = Some(Rect::from_corners((ax, ay), clamped));
+                            }
+                            DragKind::Replace { start, previous, .. } => {
+                                let crop = ui::replacement(start, clamped, s.scale);
+                                s.sel = Some(crop.unwrap_or(previous));
+                                s.drag = Some(DragKind::Replace { start, previous, preview: crop.is_some() });
                             }
                             DragKind::Resize { handle, orig } => {
                                 s.sel = Some(ui::apply_resize(orig, handle, clamped, bounds));
@@ -1329,8 +1357,24 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
             }
             0
         }
+        WM_CANCELMODE | WM_CAPTURECHANGED => {
+            ST.with_borrow_mut(|slot| {
+                let Some(s) = slot.as_mut() else { return };
+                if let Some(drag) = s.drag.take() {
+                    s.sel = drag.cancelled();
+                    s.sel_bar_at = None;
+                }
+                s.active_stroke = None;
+                s.top_pressed = false;
+                s.sel_pressed = false;
+            });
+            if msg == WM_CANCELMODE && GetCapture() == hw {
+                ReleaseCapture();
+            }
+            InvalidateRect(hw, null(), 0);
+            0
+        }
         WM_LBUTTONUP => {
-            ReleaseCapture();
             let mut changed = false;
             let mut start_anim = false;
             ST.with_borrow_mut(|slot| {
@@ -1354,7 +1398,11 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     changed = true;
                     return;
                 }
-                if s.drag.take().is_some() {
+                if let Some(drag) = s.drag.take() {
+                    if let DragKind::Replace {start, previous, ..} = drag {
+                        let end = (pt.0.clamp(0,s.w),pt.1.clamp(0,s.h));
+                        s.sel = Some(ui::finish_replacement(previous, ui::replacement(start, end, s.scale), &mut s.tool, &mut s.strokes));
+                    }
                     if s.sel.is_some_and(|r| r.w() < 12 || r.h() < 12) {
                         s.sel = None;
                         s.sel_bar_at = None;
@@ -1365,6 +1413,8 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LR
                     changed = true;
                 }
             });
+            // Release only after committing: WM_CAPTURECHANGED is delivered synchronously.
+            if GetCapture() == hw { ReleaseCapture(); }
             if start_anim {
                 SetTimer(hw, ANIM_TIMER, ANIM_TICK_MS, None);
             }

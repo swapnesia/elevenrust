@@ -826,6 +826,13 @@ pub struct PerfItem<'a> {
     pub composition: Option<(String, Vec<(f32, Rgb)>)>,
 }
 
+/// Windows counts modified pages in "used", not "available". The counters are sampled separately.
+fn memory_segments(total: u64, used: u64, modified: u64, standby: u64) -> (u64, u64, u64) {
+    let used = used.min(total);
+    let modified = modified.min(used);
+    (used - modified, modified, standby.min(total - used))
+}
+
 fn gb(b: u64) -> String {
     tf!("{} ГБ", "{} GB", ja: "{} GB", pt: "{} GB", zh: "{} GB", fr: "{} Go", tw: "{} GB", ar: "{} GB", uk: "{} ГБ", pl: "{} GB", dec(b as f64 / 1_073_741_824.0, 1))
 }
@@ -940,6 +947,7 @@ pub fn perf_items<'a>(d: &'a Data, dark: bool) -> Vec<PerfItem<'a>> {
 
             PerfKind::Mem => {
                 let avail = total.saturating_sub(used);
+                let (in_use, modified, standby) = memory_segments(total, used, d.sample.mem_modified, d.sample.mem_standby);
                 let mh = &d.hw_mem;
                 let kind_txt = mh.kind();
                 let reserved = (mh.installed_mb() * 1_048_576).saturating_sub(total);
@@ -960,15 +968,15 @@ pub fn perf_items<'a>(d: &'a Data, dark: bool) -> Vec<PerfItem<'a>> {
                 }
                 let t = total.max(1) as f32;
                 let (mut seg, mut parts): (Vec<(f32, Rgb)>, Vec<String>) = (vec![], vec![]);
-                seg.push((used as f32 / t, col(1)));
-                parts.push(tf!("Используется {}", "In use {}", ja: "使用中 {}", pt: "Em uso {}", zh: "使用中 {}", es: "En uso {}", de: "In Verwendung {}", fr: "Utilisée {}", tr: "Kullanımda {}", tw: "使用中 {}", ar: "قيد الاستخدام {}", uk: "Використовується {}", pl: "W użyciu {}", gb(used)));
-                if d.sample.mem_modified > 0 {
-                    seg.push((d.sample.mem_modified as f32 / t, col(1).lerp(Rgb(255, 255, 255), 0.25)));
-                    parts.push(tf!("Изменено {}", "Modified {}", ja: "変更済み {}", pt: "Modificada {}", zh: "已修改 {}", es: "Modificada {}", de: "Geändert {}", fr: "Modifiée {}", tr: "Değiştirildi {}", tw: "已修改 {}", ar: "معدّل {}", uk: "Змінено {}", pl: "Zmodyfikowane {}", gb(d.sample.mem_modified)));
+                seg.push((in_use as f32 / t, col(1)));
+                parts.push(tf!("Используется {}", "In use {}", ja: "使用中 {}", pt: "Em uso {}", zh: "使用中 {}", es: "En uso {}", de: "In Verwendung {}", fr: "Utilisée {}", tr: "Kullanımda {}", tw: "使用中 {}", ar: "قيد الاستخدام {}", uk: "Використовується {}", pl: "W użyciu {}", gb(in_use)));
+                if modified > 0 {
+                    seg.push((modified as f32 / t, col(1).lerp(Rgb(255, 255, 255), 0.25)));
+                    parts.push(tf!("Изменено {}", "Modified {}", ja: "変更済み {}", pt: "Modificada {}", zh: "已修改 {}", es: "Modificada {}", de: "Geändert {}", fr: "Modifiée {}", tr: "Değiştirildi {}", tw: "已修改 {}", ar: "معدّل {}", uk: "Змінено {}", pl: "Zmodyfikowane {}", gb(modified)));
                 }
-                if d.sample.mem_standby > 0 {
-                    seg.push(((d.sample.mem_standby.min(avail)) as f32 / t, col(1).lerp(Rgb(128, 128, 128), 0.6)));
-                    parts.push(tf!("В режиме ожидания {}", "Standby {}", ja: "スタンバイ {}", pt: "Em espera {}", zh: "备用 {}", es: "En espera {}", fr: "En attente {}", tr: "Beklemede {}", tw: "待命 {}", ar: "الاستعداد {}", uk: "В очікуванні {}", pl: "Rezerwowa {}", gb(d.sample.mem_standby)));
+                if standby > 0 {
+                    seg.push((standby as f32 / t, col(1).lerp(Rgb(128, 128, 128), 0.6)));
+                    parts.push(tf!("В режиме ожидания {}", "Standby {}", ja: "スタンバイ {}", pt: "Em espera {}", zh: "备用 {}", es: "En espera {}", fr: "En attente {}", tr: "Beklemede {}", tw: "待命 {}", ar: "الاستعداد {}", uk: "В очікуванні {}", pl: "Rezerwowa {}", gb(standby)));
                 }
                 if d.sample.mem_free > 0 {
                     parts.push(tf!("Свободно {}", "Free {}", ja: "空き {}", pt: "Livre {}", zh: "可用 {}", es: "Libre {}", de: "Frei {}", fr: "Libre {}", tr: "Boş {}", tw: "可用 {}", ar: "الحر {}", uk: "Вільно {}", pl: "Wolne {}", gb(d.sample.mem_free)));
@@ -983,7 +991,7 @@ pub fn perf_items<'a>(d: &'a Data, dark: bool) -> Vec<PerfItem<'a>> {
                     big_title: t!("Память", "Memory", ja: "メモリ", pt: "Memória", zh: "内存", es: "Memoria", de: "Arbeitsspeicher", fr: "Mémoire", tr: "Bellek", tw: "記憶體", ar: "الذاكرة", uk: "Пам'ять", pl: "Pamięć").into(),
                     device: if kind_txt.is_empty() { gb(total) } else { format!("{} {}", gb(total), kind_txt) },
                     stats: vec![
-                        (if compressed > 0 { t!("Используется (сжато)", "In use (compressed)", ja: "使用中 (圧縮)", pt: "Em uso (comprimida)", zh: "使用中（已压缩）", es: "En uso (comprimida)", de: "In Verwendung (komprimiert)", fr: "Utilisée (compressée)", tr: "Kullanımda (sıkıştırılmış)", tw: "使用中（已壓縮）", ar: "قيد الاستخدام (مضغوط)", uk: "Використовується (стиснуто)", pl: "W użyciu (skompresowane)") } else { t!("Используется", "In use", ja: "使用中", pt: "Em uso", zh: "使用中", es: "En uso", de: "In Verwendung", fr: "Utilisée", tr: "Kullanımda", tw: "使用中", ar: "قيد الاستخدام", uk: "Використовується", pl: "W użyciu") }.into(), if compressed > 0 { format!("{} ({})", gb(used), gb(compressed)) } else { gb(used) }),
+                        (if compressed > 0 { t!("Используется (сжато)", "In use (compressed)", ja: "使用中 (圧縮)", pt: "Em uso (comprimida)", zh: "使用中（已压缩）", es: "En uso (comprimida)", de: "In Verwendung (komprimiert)", fr: "Utilisée (compressée)", tr: "Kullanımda (sıkıştırılmış)", tw: "使用中（已壓縮）", ar: "قيد الاستخدام (مضغوط)", uk: "Використовується (стиснуто)", pl: "W użyciu (skompresowane)") } else { t!("Используется", "In use", ja: "使用中", pt: "Em uso", zh: "使用中", es: "En uso", de: "In Verwendung", fr: "Utilisée", tr: "Kullanımda", tw: "使用中", ar: "قيد الاستخدام", uk: "Використовується", pl: "W użyciu") }.into(), if compressed > 0 { format!("{} ({})", gb(in_use), gb(compressed)) } else { gb(in_use) }),
                         (t!("Доступно", "Available", ja: "利用可能", pt: "Disponível", zh: "可用", es: "Disponible", de: "Verfügbar", fr: "Disponible", tr: "Kullanılabilir", tw: "可用", ar: "متوفر", uk: "Доступно", pl: "Dostępne").into(), gb(avail)),
                         (t!("Выделено", "Committed", ja: "コミット済み", pt: "Confirmada", zh: "已提交", es: "Confirmada", de: "Zugesichert", fr: "Validée", tr: "Taahhüt edilen", tw: "已認可", ar: "مُثبّت", uk: "Виділено", pl: "Zadeklarowane").into(), format!("{}/{}", dec(m.commit_total as f64 / 1_073_741_824.0, 1), gb(m.commit_limit))),
                         (t!("Кэшировано", "Cached", ja: "キャッシュ済み", pt: "Em cache", zh: "已缓存", es: "En caché", de: "Zwischengespeichert", fr: "En cache", tr: "Önbelleğe alınmış", tw: "已快取", ar: "مخزّن مؤقتًا", uk: "Кешовано", pl: "Buforowane").into(), gb(cached)),
@@ -1139,6 +1147,16 @@ pub fn ru_date(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn memory_composition_counts_modified_pages_once() {
+        let (used, modified, standby) = memory_segments(64_000, 12_000, 1_200, 9_800);
+        assert_eq!((used, modified, standby), (10_800, 1_200, 9_800));
+        assert_eq!(64_000 - used - modified - standby, 42_200);
+        // Sampling different counters on adjacent ticks cannot paint beyond the chart.
+        assert_eq!(memory_segments(100, 12, 18, 95), (0, 12, 88));
+        assert_eq!(memory_segments(0, 12, 18, 95), (0, 0, 0));
+    }
 
     #[test]
     fn long_device_name_gets_the_header_room_it_needs() {

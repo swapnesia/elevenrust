@@ -471,7 +471,7 @@ fn perform_undo(h: HWND, action: &UndoAction) -> UndoOutcome {
                     Ok(restored) => completed.push(it.at_restored_path(restored)),
                     Err(e) => {
                         failed_text.push(format!("{}: {e}", it.orig.display()));
-                        remaining.push(it.clone());
+                        if !recycle::gone(it) { remaining.push(it.clone()); }
                     }
                 }
             }

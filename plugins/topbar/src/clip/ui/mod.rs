@@ -4,13 +4,62 @@ mod types;
 mod layout;
 mod hit;
 
-pub(crate) use types::{Mode, Tool, TopAction, SelAction, Handle, DragKind, Rect, RectF, Stroke, TopBarLayout, SelBarLayout};
+pub(crate) use types::{Mode, Tool, TopAction, SelAction, Handle, DragKind, Rect, RectF, Stroke, TopBarLayout, SelBarLayout, replacement, finish_replacement};
 pub(crate) use layout::{ease_out_cubic, anim_offset, lerp_rect, indicator_rect, top_bar_layout, sel_bar_layout, dim_chip_rect};
 pub(crate) use hit::{hit_top_bar, hit_sel_bar, top_rect, sel_tool_rect, hit_handle, apply_resize, apply_move, pin_aspect_rect, window_at, arrow_wings};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn narrow_and_high_dpi_work_areas_keep_copy_and_clear_reachable() {
+        for (w,h,scale) in [(1080,1920,1.5),(1280,720,1.75),(768,1366,2.0)] {
+            let sel = Rect {left: -w, top: 95, right: 0, bottom: 95+h};
+            let work = Rect {left: sel.left + 60, top: sel.top, right: 0, bottom: sel.bottom - 60};
+            let bar = sel_bar_layout(sel, work, Rect { right: work.left, bottom: work.top, ..work }, false, true, scale);
+            assert!(bar.compact && bar.bar.left >= work.left && bar.bar.right <= work.right && bar.bar.bottom <= work.bottom);
+            assert_eq!(bar.items.last().map(|i|i.0), Some(SelAction::Clear));
+            assert!(bar.items.iter().any(|i|i.0 == SelAction::Copy));
+            for &(act, r) in &bar.items {
+                assert_eq!(hit_sel_bar(&bar, ((r.left + r.right)/2, (r.top + r.bottom)/2)), Some(act));
+            }
+        }
+    }
+
+    #[test]
+    fn replacing_an_annotated_selection_only_commits_a_valid_final_drag() {
+        let old = Rect::from_corners((40, 40), (180, 280));
+        let mut marks = vec![Stroke::Pen(vec![(50, 50), (70, 70)])];
+        let mut tool = Some(Tool::Pen);
+        let start = (200, 310);
+        // A replacement can be large enough to preview and then shrink again before release.
+        assert!(replacement(start, (250, 380), 1.0).is_some());
+        for end in [start, (260, 311), (211, 360)] {
+            assert_eq!(finish_replacement(old, replacement(start, end, 1.0), &mut tool, &mut marks), old);
+            assert_eq!(tool, Some(Tool::Pen));
+            assert_eq!(marks.len(), 1);
+        }
+        assert!(replacement(start, (212, 322), 3.0).is_none());
+        let target = replacement(start, (170, 290), 3.0);
+        assert_eq!(finish_replacement(old, target, &mut tool, &mut marks), Rect::from_corners(start, (170, 290)));
+        assert_eq!(DragKind::Replace { start, previous: old, preview: true }.cancelled(), Some(old));
+        assert_eq!(DragKind::New(0,0).cancelled(), None);
+        assert!(tool.is_none() && marks.is_empty());
+    }
+
+    #[test]
+    fn fullscreen_snip_controls_stay_on_the_selected_monitor_above_its_taskbar() {
+        let sel = Rect { left: 1920, top: 120, right: 3840, bottom: 1200 };
+        let work = Rect { left: 1960, top: 160, right: 3840, bottom: 1160 };
+        // The primary monitor has the capture mode bar; it must not reserve space on this monitor.
+        let avoid = Rect {left: work.left, top: work.top, right: work.left, bottom: work.top};
+        let bar = sel_bar_layout(sel, work, avoid, false, true, 1.25);
+        assert!(bar.bar.left >= work.left && bar.bar.right <= work.right && bar.bar.top >= work.top && bar.bar.bottom <= work.bottom);
+        for &(action, r) in &bar.items {
+            assert_eq!(hit_sel_bar(&bar, ((r.left+r.right)/2,(r.top+r.bottom)/2)), Some(action));
+        }
+    }
 
     #[test]
     fn top_bar_centers_on_primary_and_hits_every_mode() {

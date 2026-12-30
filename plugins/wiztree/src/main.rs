@@ -657,6 +657,37 @@ fn main() {
 mod tests {
     use super::*;
 
+    // Use the real Win32 size message on an owned window without starting a disk scan.
+    #[test]
+    fn resizing_invalidates_the_whole_client() {
+        unsafe extern "system" fn size_proc(w: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+            if m == WM_SIZE { return unsafe { proc(w, m, wp, lp) }; }
+            unsafe { DefWindowProcW(w, m, wp, lp) }
+        }
+        unsafe {
+            use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+            let instance = GetModuleHandleW(null());
+            let class = wide("ElevenRustDiskResizeTest");
+            assert_ne!(RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(size_proc), hInstance: instance, lpszClassName: class.as_ptr(), ..std::mem::zeroed()
+            }), 0);
+            let w = CreateWindowExW(WS_EX_NOACTIVATE, class.as_ptr(), null(), WS_POPUP,
+                0, 0, 240, 180, std::ptr::null_mut(), std::ptr::null_mut(), instance, null());
+            assert!(!w.is_null());
+            SetWindowPos(w, HWND_BOTTOM, -2000, -2000, 240, 180, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            ValidateRect(w, null());
+            // Windows need not invalidate old pixels on growth without CS_H/VREDRAW.
+            // A size message must explicitly request a whole-client redraw.
+            SendMessageW(w, WM_SIZE, SIZE_RESTORED as usize, (180 << 16) | 240);
+            let mut update: RECT = std::mem::zeroed();
+            let pending = GetUpdateRect(w, &mut update, 0) != 0;
+            DestroyWindow(w);
+            UnregisterClassW(class.as_ptr(), instance);
+            assert!(pending);
+            assert_eq!((update.left, update.top, update.right, update.bottom), (0, 0, 240, 180));
+        }
+    }
+
     #[test]
     fn desktop_layout_has_separate_map_summary_and_status_bands() {
         for (w, h, dpi) in [(1220, 790, 96), (1400, 720, 144), (520, 300, 96), (0, 0, 96)] {

@@ -162,7 +162,7 @@ unsafe fn sort_browser(h: HWND, list: HWND, column: usize) {
 pub(super) unsafe fn on_ui(h: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match wp {
             1 => { let n = ST.with_borrow(|st| st.tabs.len()); if (lp as usize) < n { tab_select(h, lp as usize); } }
-            2 => tab_close_at(h, lp as usize),
+            2 => if lp == 0 && ST.with_borrow(|st| st.tabs.len()) == 1 { tab_close(h) } else { tab_close_at(h, lp as usize) },
             3 => tab_new(),
             4 => nav(h, true),
             5 => nav(h, false),
@@ -453,7 +453,7 @@ pub(super) unsafe fn on_notify(h: HWND, lp: LPARAM) -> LRESULT {
             LVN_BEGINLABELEDITW => {
                 preview::hide();
                 EDITING.take();
-                if showing_drives() { return 1; }
+                if !can_rename_view(&cur_dir(), ui::searching()) { return 1; }
                 let idx = usize::try_from((*(lp as *const NMLVDISPINFOW)).item.iItem).ok();
                 let row = idx.and_then(|i| ST.with_borrow(|st| st.rows.get(i).map(|r| (r.hdr, r.dir, r.name.clone()))));
                 if row.as_ref().is_some_and(|(hdr, _, name)| *hdr || name == BIN) { return 1; } // a heading or the Recycle Bin cannot be renamed
@@ -608,6 +608,11 @@ fn resolve_explorer_shortcut(table: &winrust_common::shortcuts::Table, vk: u32, 
     None
 }
 
+// This PC's ordinary rows are drives; a search there contains actual files.
+fn can_rename_view(dir: &Path, searching: bool) -> bool {
+    (!this_pc(dir) || searching) && zipx::split_zip(dir).is_none()
+}
+
 /// Handles configurable shortcuts and fixed list keys for the file list. Returns true when consumed.
 pub(super) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
     use winrust_common::shortcuts::{self as sc, Action};
@@ -653,7 +658,7 @@ pub(super) unsafe fn handle_list_key(h: HWND, vk: u32, mods: u32) -> bool {
             Action::ExplorerBack => unsafe { PostMessageW(h, WM_NAV, 1, 0); },
             Action::ExplorerForward => unsafe { PostMessageW(h, WM_NAV, 2, 0); },
             Action::ExplorerProperties => unsafe { PostMessageW(h, WM_NAV, 3, 0); },
-            Action::ExplorerRename => if !this_pc(&dir) && !in_zip() {
+            Action::ExplorerRename => if can_rename_view(&dir, ui::searching()) {
                 let i = put(list, LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
                 if i >= 0 { put(list, LVM_EDITLABELW, i as usize, 0); }
             }
@@ -848,5 +853,23 @@ mod tests {
         assert_eq!(decoded, "中");
         let full = String::from_utf16(&s.encode_utf16().take(super::utf16_prefix_len(s, 3)).collect::<Vec<_>>()).unwrap();
         assert_eq!(full, s);
+    }
+}
+
+#[cfg(test)]
+mod release_091_rename_tests {
+    use super::*;
+
+    #[test]
+    fn this_pc_search_hits_can_be_renamed_but_drive_roots_cannot() {
+        let pc = Path::new(THIS_PC);
+        assert!(!can_rename_view(pc, false));
+        assert!(can_rename_view(pc, true));
+        assert!(can_rename_view(Path::new(r"C:\Documents"), false));
+        let zip = std::env::temp_dir().join(format!("er091-rename-{}.zip", std::process::id()));
+        let _file = std::fs::File::create_new(&zip).unwrap();
+        assert!(!can_rename_view(&zip.join("inner"), true));
+        drop(_file);
+        std::fs::remove_file(zip).unwrap();
     }
 }

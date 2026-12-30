@@ -15,6 +15,10 @@ use windows_sys::Win32::{
 };
 
 mod drives;
+mod layout;
+mod wildcard;
+pub use layout::flip_layout;
+pub use wildcard::{is_wildcard, rank_text, wildcard_match};
 pub mod interactive;
 pub use drives::drive_replies;
 
@@ -187,7 +191,7 @@ fn rank_key(path: &str, full_q: &str, first: &str) -> (u8, u8, u8, usize, usize,
 
 /// Re-ranks merged cross-drive paths with Start Menu apps and closer name matches first.
 pub fn sort_paths(paths: &mut [String], q: &str) {
-    let terms: Vec<String> = q.split_whitespace().map(|t| t.to_lowercase()).collect();
+    let terms: Vec<String> = q.split_whitespace().map(|t| rank_text(&t.to_lowercase()).to_owned()).filter(|t| !t.is_empty()).collect();
     let full_q = terms.join(" ");
     let first = terms.first().map(String::as_str).unwrap_or("");
     paths.sort_by_cached_key(|p| rank_key(p, &full_q, first));
@@ -251,6 +255,7 @@ pub fn excludes() -> Vec<Exclude> {
 
 /// A result path (`D:\a\b.txt`) one of the rules hides. Other lines (`... 5 more`) are never hidden.
 pub fn hidden(rules: &[Exclude], path: &str) -> bool {
+    if rules.is_empty() { return false; }
     let mut it = path.split('\\');
     let Some(d) = it.next().and_then(|r| r.strip_suffix(':')).filter(|r| r.len() == 1).and_then(|r| r.chars().next()) else { return false };
     let comps: Vec<&str> = it.filter(|c| !c.is_empty()).collect();
@@ -343,7 +348,7 @@ pub fn pin_first(paths: &mut Vec<String>, q: &str, pins: &[String], exists: impl
     for pin in pins {
         let l = pin.to_lowercase();
         let file = l.rsplit('\\').next().unwrap_or(&l);
-        if !terms.iter().all(|t| file.contains(t.as_str())) || front.iter().any(|f| f.eq_ignore_ascii_case(pin)) {
+        if !terms.iter().all(|t| if t.contains(['*', '?']) { t.contains(|c| c != '*') && wildcard_match(file, t) } else { file.contains(t.as_str()) }) || front.iter().any(|f| f.eq_ignore_ascii_case(pin)) {
             continue;
         }
         match paths.iter().position(|p| p.eq_ignore_ascii_case(pin)) {
@@ -367,23 +372,25 @@ pub fn ask_all(q: &str) -> Vec<String> {
 
 /// Also says whether at least one file index answered. No additional pipe requests are made.
 pub fn ask_all_with_index_status(q: &str) -> (Vec<String>, bool) {
-    let (mut paths, answered) = collect_paths(q, ask, || true);
-    pin_first(&mut paths, q, &pins(), |p| Path::new(p).exists());
+    let rules = excludes();
+    let (mut paths, answered) = collect_paths(q, &rules, ask, || true);
+    pin_first(&mut paths, q, &pins(), |p| !hidden(&rules, p) && Path::new(p).exists());
     (paths, answered)
 }
 
 /// Interactive clients do not leave superseded or unresponsive named-pipe reads queued ahead of new queries.
 pub fn ask_all_while(q: &str, pins: &[String], alive: impl Fn() -> bool + Sync) -> (Vec<String>, bool) {
-    let (mut paths, answered) = collect_paths(q, |d, q| interactive::ask(d, q, &alive), &alive);
+    let rules = excludes();
+    let (mut paths, answered) = collect_paths(q, &rules, |d, q| interactive::ask(d, q, &alive), &alive);
     if alive() {
-        pin_first(&mut paths, q, pins, |p| alive() && Path::new(p).exists());
+        pin_first(&mut paths, q, pins, |p| alive() && !hidden(&rules, p) && Path::new(p).exists());
     }
     (paths, answered)
 }
 
-fn collect_paths(q: &str, ask: impl Fn(char, &str) -> Option<io::Result<String>> + Sync, alive: impl Fn() -> bool + Sync) -> (Vec<String>, bool) {
+fn collect_paths(q: &str, rules: &[Exclude], ask: impl Fn(char, &str) -> Option<io::Result<String>> + Sync, alive: impl Fn() -> bool + Sync) -> (Vec<String>, bool) {
     if !alive() { return (Vec::new(), false); }
-    collect_from_drives(&drive_letters(), q, &excludes(), ask, alive)
+    collect_from_drives(&drive_letters(), q, rules, ask, alive)
 }
 
 fn collect_from_drives(drives: &[char], q: &str, rules: &[Exclude], ask: impl Fn(char, &str) -> Option<io::Result<String>> + Sync, alive: impl Fn() -> bool + Sync) -> (Vec<String>, bool) {
@@ -683,5 +690,15 @@ mod tests {
         assert!(q.lines().skip(1).all(|l| l.contains(':') || l.starts_with('\\')));
         let long: Vec<Exclude> = (0..1000).map(|i| Exclude { drive: None, parts: vec![format!("folder{i}")] }).collect();
         assert!(request("x", &long.iter().collect::<Vec<_>>()).len() <= REQUEST_MAX);
+    }
+    #[test]
+    fn wildcard_queries_rank_and_pin_by_their_text() {
+        let mut paths = vec![r"D:\a report.pdf".to_string(), r"D:\report 2.pdf".to_string(), r"D:\my_report.pdf".to_string()];
+        sort_paths(&mut paths, "report*.pdf");
+        assert_eq!(paths, [r"D:\report 2.pdf", r"D:\a report.pdf", r"D:\my_report.pdf"]);
+        let pins = [r"D:\my_report.pdf".to_string(), r"D:\report 2.pdf".to_string()];
+        assert_eq!(pin_first(&mut paths, "*my*.pdf", &pins, |_| false), 1);
+        assert_eq!(paths, [r"D:\my_report.pdf", r"D:\report 2.pdf", r"D:\a report.pdf"]);
+        assert_eq!(pin_first(&mut paths, "report?", &pins, |_| true), 0);
     }
 }

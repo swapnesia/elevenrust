@@ -10,6 +10,16 @@ thread_local! {
     static FS_FRONT: Cell<(isize, u64)> = const { Cell::new((0, 0)) }; // the window that holds the front and since when, ms
 }
 
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    /// Read-only Windows display ownership query (d3dkmthk.h); requires no device handle or elevation.
+    fn D3DKMTCheckExclusiveOwnership() -> u8;
+}
+
+pub(crate) fn exclusive_display_owner() -> bool {
+    unsafe { D3DKMTCheckExclusiveOwnership() != 0 }
+}
+
 /// How long another program's window must have held the front before a minimized full screen window counts as left.
 const FRONT_STABLE_MS: u64 = 200;
 

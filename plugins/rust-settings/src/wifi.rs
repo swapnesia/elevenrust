@@ -5,8 +5,9 @@
 //! PEAP with MSCHAPv2: user name and password) get a profile with the credentials stored for the user.
 // shortcut: PEAP-MSCHAPv2 only; EAP-TLS (certificates) is not offered. The server certificate is checked against the trusted roots.
 use std::ptr::{null, null_mut};
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::{
-    Win32::{Foundation::*, NetworkManagement::WiFi::*, UI::WindowsAndMessaging::PostMessageW},
+    Win32::{Foundation::*, NetworkManagement::WiFi::*},
     core::GUID,
 };
 
@@ -152,14 +153,33 @@ fn tidy(v: Vec<Net>) -> Vec<Net> {
     out
 }
 
-/// Asks the adapter for a fresh scan; the result comes later as `wlan_notification_acm_scan_complete`.
-/// Not on every refresh: a scan makes a connected adapter leave its channel for a moment (ping spikes).
+static SCANNING: AtomicBool = AtomicBool::new(false);
+
+struct ScanGuard(&'static AtomicBool);
+impl Drop for ScanGuard { fn drop(&mut self) { self.0.store(false, Ordering::Release); } }
+
+fn try_start_scan_with(flag: &'static AtomicBool, spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> bool, run: impl FnOnce() + Send + 'static) -> bool {
+    if flag.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() { return false; }
+    let ok = spawn(Box::new(move || { let _guard = ScanGuard(flag); run(); }));
+    if !ok { flag.store(false, Ordering::Release); }
+    ok
+}
+
+fn try_start_scan(flag: &'static AtomicBool, run: impl FnOnce() + Send + 'static) -> bool {
+    try_start_scan_with(flag, |job| std::thread::Builder::new().name("wifi-scan".into()).spawn(job).is_ok(), run)
+}
+
+/// Asks the adapter for a fresh scan on a background thread; the result comes later as
+/// `wlan_notification_acm_scan_complete`. Single-flight so stalled drivers cannot pile up threads or
+/// freeze the UI thread. Not on every refresh: a scan makes a connected adapter leave its channel for a moment (ping spikes).
 pub fn scan() {
-    if let Some((c, guids)) = open_all() {
-        for g in guids {
-            unsafe { WlanScan(c.0, &g, null(), null(), null()) };
+    let _ = try_start_scan(&SCANNING, || {
+        if let Some((c, guids)) = open_all() {
+            for g in guids {
+                unsafe { WlanScan(c.0, &g, null(), null(), null()) };
+            }
         }
-    }
+    });
 }
 
 /// Windows 11 24H2 hides the networks while location access is off for desktop apps (#279).
@@ -359,32 +379,8 @@ pub fn add_eap_and_connect(ssid: &str, raw: &[u8], auth: &str, user: &str, pass:
     Ok(ssid.to_string())
 }
 
-unsafe extern "system" fn on_event(d: *mut L2_NOTIFICATION_DATA, ctx: *mut core::ffi::c_void) {
-    let d = unsafe { &*d };
-    if d.NotificationSource != WLAN_NOTIFICATION_SOURCE_ACM {
-        return;
-    }
-    let code = d.NotificationCode as i32;
-    let lp = if code == wlan_notification_acm_connection_complete && !d.pData.is_null() && d.dwDataSize as usize >= size_of::<WLAN_CONNECTION_NOTIFICATION_DATA>() {
-        let c = unsafe { &*(d.pData as *const WLAN_CONNECTION_NOTIFICATION_DATA) };
-        Box::into_raw(Box::new((c.wlanReasonCode, utf16(&c.strProfileName)))) as isize
-    } else if [wlan_notification_acm_scan_complete, wlan_notification_acm_scan_fail, wlan_notification_acm_disconnected, wlan_notification_acm_interface_arrival, wlan_notification_acm_interface_removal].contains(&code) {
-        0
-    } else {
-        return;
-    };
-    if unsafe { PostMessageW(ctx as HWND, WM_WIFI, code as usize, lp) } == 0 && lp != 0 {
-        drop(unsafe { Box::from_raw(lp as *mut (u32, String)) }); // the window is gone
-    }
-}
-
-/// Sends the window WLAN events for as long as the process lives (the handle is kept open on purpose).
-pub fn watch(hwnd: HWND) {
-    let (mut ver, mut h) = (0u32, null_mut());
-    if winrust_common::wlan_api() && unsafe { WlanOpenHandle(WLAN_API_VERSION_2_0, null(), &mut ver, &mut h) } == 0 {
-        unsafe { WlanRegisterNotification(h, WLAN_NOTIFICATION_SOURCE_ACM, 1, Some(on_event), hwnd as _, null(), null_mut()) };
-    }
-}
+mod watch;
+pub use watch::watch;
 
 #[cfg(test)]
 mod tests {
@@ -457,5 +453,71 @@ mod live {
         for n in list() {
             println!("{} q={} connected={} profile={:?} sec={:?} eap={:?}", n.ssid, n.quality, n.connected, n.profile, n.sec, n.eap);
         }
+    }
+}
+
+#[cfg(test)]
+mod scan_tests {
+    use super::*;
+    #[test]
+    fn single_flight_scan_blocks_concurrent_and_resets_after_completion() {
+        use std::sync::{Arc, mpsc};
+        use std::time::{Duration, Instant};
+
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+
+        assert!(try_start_scan(&BUSY, move || {
+            started_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+        }));
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(BUSY.load(Ordering::Acquire));
+
+        let second_ran = Arc::new(AtomicBool::new(false));
+        let second_ran_bg = second_ran.clone();
+        assert!(!try_start_scan(&BUSY, move || second_ran_bg.store(true, Ordering::SeqCst)));
+        assert!(!second_ran.load(Ordering::SeqCst));
+
+        release_tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while BUSY.load(Ordering::Acquire) {
+            assert!(Instant::now() < deadline, "SCANNING flag did not reset");
+            std::thread::yield_now();
+        }
+
+        let (done_tx, done_rx) = mpsc::channel();
+        assert!(try_start_scan(&BUSY, move || done_tx.send(()).unwrap()));
+        done_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while BUSY.load(Ordering::Acquire) {
+            assert!(Instant::now() < deadline, "SCANNING flag did not reset after second scan");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn single_flight_scan_resets_on_spawn_failure_and_panic() {
+        use std::sync::Arc;
+
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        let ran = Arc::new(AtomicBool::new(false));
+        let ran_bg = ran.clone();
+        assert!(!try_start_scan_with(&BUSY, |_| false, move || ran_bg.store(true, Ordering::SeqCst)));
+        assert!(!BUSY.load(Ordering::Acquire));
+        assert!(!ran.load(Ordering::SeqCst));
+
+        let panicked = std::panic::catch_unwind(|| {
+            try_start_scan_with(&BUSY, |job| { job(); true }, || panic!("boom"))
+        });
+        assert!(panicked.is_err());
+        assert!(!BUSY.load(Ordering::Acquire));
+
+        let ran_after = Arc::new(AtomicBool::new(false));
+        let ran_after_bg = ran_after.clone();
+        assert!(try_start_scan_with(&BUSY, |job| { job(); true }, move || ran_after_bg.store(true, Ordering::SeqCst)));
+        assert!(ran_after.load(Ordering::SeqCst));
+        assert!(!BUSY.load(Ordering::Acquire));
     }
 }

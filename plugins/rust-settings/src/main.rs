@@ -307,6 +307,12 @@ const SECURITY_PAGE: usize = 10;
 const SHORTCUTS_PAGE: usize = 11;
 const ABOUT_PAGE: usize = 12;
 
+/// Apps are refreshed on navigation or explicit edits. About has no live values.
+fn needs_periodic_refresh(page: usize) -> bool {
+    !matches!(page, APPS_PAGE | ABOUT_PAGE)
+}
+
+
 thread_local! { static EXPANDED: RefCell<Option<String>> = const { RefCell::new(None) } } // the adapter whose details show
 thread_local! { static RADIO: std::cell::Cell<Option<(bool, bool)>> = const { std::cell::Cell::new(None) } }
 
@@ -482,7 +488,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         APP.with_borrow_mut(|a| a.msg = m);
                     }
                 }
-                if APP.with_borrow(|a| a.page == NET_PAGE) {
+                if APP.with_borrow(|a| !a.home && a.page == NET_PAGE) {
                     refresh_page(hwnd);
                 }
                 0
@@ -539,9 +545,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             WM_MOUSEWHEEL => {
                 let by = home::FX.with_borrow_mut(|f| f.wheel((wp >> 16) as i16));
-                APP.with_borrow_mut(|a| a.hover = None);
-                clamp_scroll(hwnd, by);
-                InvalidateRect(hwnd, null(), 0);
+                let cleared = APP.with_borrow_mut(|a| a.hover.take().is_some());
+                if clamp_scroll(hwnd, by) || cleared { InvalidateRect(hwnd, null(), 0); }
                 0
             }
             winrust_common::touch::WM_GESTURENOTIFY => {
@@ -573,9 +578,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 let dpi = APP.with_borrow(|a| a.dpi.max(96) as u32);
                 if let Some(dy) = winrust_common::touch::vertical_pan_logical(hwnd, lp, dpi) {
                     if dy != 0 {
-                        APP.with_borrow_mut(|a| a.hover = None);
-                        clamp_scroll(hwnd, dy);
-                        InvalidateRect(hwnd, null(), 0);
+                        let cleared = APP.with_borrow_mut(|a| a.hover.take().is_some());
+                        if clamp_scroll(hwnd, dy) || cleared { InvalidateRect(hwnd, null(), 0); }
                     }
                     0
                 } else {
@@ -585,16 +589,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_TIMER if wp == 2 => {
                 let (page, n) = APP.with_borrow_mut(|a| {
                     a.ticks += 1;
-                    (a.page, a.ticks)
+                    ((!a.home).then_some(a.page), a.ticks)
                 });
-                if page == NET_PAGE && n % 8 == 0 {
+                if page == Some(NET_PAGE) && n % 8 == 0 {
                     wifi::scan(); // about every 30 s; the result arrives as an event
                 }
-                if page == BT_PAGE {
+                if page == Some(BT_PAGE) {
                     bt::refresh(ping);
                 }
                 // not in the middle of a scroll: reading the rows would stall a frame
-                if page != APPS_PAGE && !APP.with_borrow(|a| a.home) && !home::FX.with_borrow(|f| f.moving()) {
+                if page.is_some_and(needs_periodic_refresh) && !home::FX.with_borrow(|f| f.moving()) {
                     refresh_page(hwnd); // the pages whose values change by themselves
                 }
                 SetTimer(hwnd, 2, 4000, None);
@@ -758,6 +762,18 @@ mod tests {
             assert!(matches!(&rows[0], Row::Header(s) if s.contains("2 / 3")));
             assert!(matches!(&rows[2], Row::Item(name, _, Cmd::Uninstall(cmd, _)) if name == first && cmd == &format!("remove {first}")));
         }
+    }
+
+    #[test]
+    fn app_search_matches_visible_version_and_reordered_words_only() {
+        let mut app = program("Sample Audio Workbench", "20240101");
+        app.version = "2.8 Beta".into();
+        for q in ["work sample", "2.8 audio beta", "workbench"] {
+            assert!(matches!(&apps_rows(std::slice::from_ref(&app), q, false)[2], Row::Item(name, _, _) if name == &app.name));
+        }
+        assert!(matches!(&apps_rows(&[app], "remove", false)[2], Row::Info(..)));
+        assert!(!needs_periodic_refresh(ABOUT_PAGE));
+        assert!(needs_periodic_refresh(SOUND_PAGE));
     }
 
     #[test]
