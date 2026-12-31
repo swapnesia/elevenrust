@@ -9,7 +9,7 @@
 <a href="docs/showcase/studio/frames/README.md#light"><picture><source media="(max-width: 700px)" srcset="docs/showcase/studio/light-phone.png"><img width="100%" src="docs/showcase/studio/light.png" alt="Light mode: Notepad and Calculator. Two real 0.8.27 window captures arranged on Silk Current."></picture></a><br>
 <a name="setup-and-recovery"></a><a href="#install-and-restore"><picture><source media="(max-width: 700px)" srcset="docs/showcase/studio/setup-phone.svg"><img width="100%" src="docs/showcase/studio/setup.svg" alt="Choose Standalone apps first. Press F5 to check for updates. Use Restore Windows Desktop to switch back."></picture></a></p>
 
-**[View all eight original screenshots ↗](docs/showcase/studio/frames/README.md)** · The gallery pairs real 0.8.27 windows on the Silk Current wallpaper. Each app was captured separately with sample files.
+**[View all eight windows ↗](docs/showcase/studio/frames/README.md)** · The gallery pairs real 0.8.27 windows on the Silk Current wallpaper. Each app was captured separately with sample files.
 
 **First install?** Choose **Standalone apps** to keep Windows Explorer in charge. Shell replacement is experimental. Installing File search changes Windows indexing. [Check what changes first.](#what-changes-in-windows)
 
