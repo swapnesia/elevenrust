@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="398" viewBox="0 0 1080 398" role="img" aria-label="ElevenRust • A native Rust desktop for Windows 11"><title>ElevenRust • A native Rust desktop for Windows 11</title>
+<path fill="#080b10" d="M0 0h1080v398H0z"/>
+<defs>
+<radialGradient id="a"><stop stop-color="#0254c2" stop-opacity=".46"/><stop offset="1" stop-color="#0c3570" stop-opacity="0"/></radialGradient>
+<linearGradient id="b"><stop stop-color="#2687ff" stop-opacity="0"/><stop offset=".68" stop-color="#237afe" stop-opacity=".84"/><stop offset="1" stop-color="#83caff" stop-opacity=".94"/></linearGradient>
+<pattern id="d" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 0h1v1H0z" fill="#fff" opacity=".11"/></pattern>
+</defs><ellipse cx="1005" cy="360" rx="408" ry="206" fill="url(#a)"/>
+<path d="M 560 418 C 694 407, 786 184, 1090 215" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.48"/>
+<path d="M 560 419 C 697 403, 788 190, 1090 218" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.49"/>
+<path d="M 560 420 C 701 399, 791 196, 1090 221" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.50"/>
+<path d="M 560 421 C 704 394, 794 202, 1090 225" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.50"/>
+<path d="M 560 422 C 708 390, 797 208, 1090 228" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.51"/>
+<path d="M 560 423 C 711 386, 800 214, 1090 232" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.52"/>
+<path d="M 560 425 C 715 381, 803 221, 1090 235" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.53"/>
+<path d="M 560 426 C 718 377, 806 227, 1090 238" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.54"/>
+<path d="M 560 427 C 722 373, 809 233, 1090 242" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.55"/>
+<path d="M 560 428 C 725 368, 812 239, 1090 245" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.55"/>
+<path d="M 560 429 C 729 364, 815 245, 1090 249" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.56"/>
+<path d="M 560 431 C 733 360, 818 251, 1090 252" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.57"/>
+<path d="M 560 432 C 736 355, 821 258, 1090 255" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.58"/>
+<path d="M 560 433 C 740 351, 824 264, 1090 259" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.59"/>
+<path d="M 560 434 C 743 346, 827 270, 1090 262" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.60"/>
+<path d="M 560 435 C 747 342, 830 276, 1090 266" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.60"/>
+<path d="M 560 437 C 750 338, 833 282, 1090 269" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.61"/>
+<path d="M 560 438 C 754 333, 836 288, 1090 273" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.62"/>
+<path d="M 560 439 C 757 329, 838 295, 1090 276" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.63"/>
+<path d="M 560 440 C 761 325, 841 301, 1090 279" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.64"/>
+<path d="M 560 441 C 764 320, 844 307, 1090 283" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.65"/>
+<path d="M 560 442 C 768 316, 847 313, 1090 286" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.65"/>
+<path d="M 560 444 C 772 312, 850 319, 1090 290" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.66"/>
+<path d="M 560 445 C 775 307, 853 325, 1090 293" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.67"/>
+<path d="M 560 446 C 779 303, 856 332, 1090 296" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.68"/>
+<path d="M 560 447 C 782 299, 859 338, 1090 300" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.69"/>
+<path d="M 560 448 C 786 294, 862 344, 1090 303" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.70"/>
+<path d="M 560 450 C 789 290, 865 350, 1090 307" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.70"/>
+<path d="M 560 451 C 793 285, 868 356, 1090 310" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.71"/>
+<path d="M 560 452 C 796 281, 871 362, 1090 314" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.72"/>
+<path d="M 560 453 C 800 277, 874 369, 1090 317" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.73"/>
+<path d="M 560 454 C 803 272, 877 375, 1090 320" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.74"/>
+<path d="M 560 456 C 807 268, 880 381, 1090 324" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.75"/>
+<path d="M 560 457 C 811 264, 883 387, 1090 327" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.75"/>
+<path d="M 560 458 C 814 259, 886 393, 1090 331" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.76"/>
+<path d="M 560 459 C 818 255, 889 399, 1090 334" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.77"/>
+<path d="M 560 460 C 821 251, 891 406, 1090 337" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.78"/>
+<path d="M 560 461 C 825 246, 894 412, 1090 341" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.79"/>
+<path d="M 560 463 C 828 242, 897 418, 1090 344" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.80"/>
+<path d="M 560 464 C 832 238, 900 424, 1090 348" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.80"/>
+<path d="M 560 465 C 835 233, 903 430, 1090 351" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.81"/>
+<path d="M 560 466 C 839 229, 906 436, 1090 355" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.82"/>
+<path d="M 560 467 C 842 224, 909 443, 1090 358" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.83"/>
+<path d="M 560 469 C 846 220, 912 449, 1090 361" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.84"/>
+<path d="M 560 470 C 850 216, 915 455, 1090 365" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.85"/>
+<path d="M 560 471 C 853 211, 918 461, 1090 368" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.85"/>
+<path d="M 560 472 C 857 207, 921 467, 1090 372" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.86"/>
+<path d="M 560 473 C 860 203, 924 473, 1090 375" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.87"/>
+<path d="M 560 475 C 864 198, 927 480, 1090 378" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.88"/>
+<path d="M 560 476 C 867 194, 930 486, 1090 382" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.89"/>
+<path d="M 560 477 C 871 190, 933 492, 1090 385" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.90"/>
+<path d="M 560 478 C 874 185, 936 498, 1090 389" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.90"/>
+<path d="M 560 479 C 878 181, 939 504, 1090 392" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.91"/>
+<path d="M 560 481 C 882 176, 942 511, 1090 396" stroke="url(#b)" fill="none" stroke-width="1.3" opacity="0.92"/>
+<rect x="0" y="0" width="1080" height="398" fill="url(#d)"/>
+<text x="44" y="43" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="19" font-weight="400" text-anchor="start">WINDOWS 11   /   X64</text>
+<text x="1036" y="43" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="19" font-weight="400" text-anchor="end">OPEN SOURCE    +    RUST</text>
+<g fill="#4999ff"><path transform="translate(44 83) scale(6.631579) translate(-2.5 -2.5)" d="M5 2.5H10.8Q11 2.5 11 2.7V10.7Q11 11 10.7 11H2.7Q2.5 11 2.5 10.8V5Q2.5 2.5 5 2.5ZM13.2 2.5H19Q21.5 2.5 21.5 5V10.8Q21.5 11 21.3 11H13.3Q13 11 13 10.7V2.7Q13 2.5 13.2 2.5ZM2.7 13H10.7Q11 13 11 13.3V21.3Q11 21.5 10.8 21.5H5Q2.5 21.5 2.5 19V13.2Q2.5 13 2.7 13ZM13.3 13H21.3Q21.5 13 21.5 13.2V19Q21.5 21.5 19 21.5H13.2Q13 21.5 13 21.3V13.3Q13 13 13.3 13Z"/><g transform="translate(194 209) scale(0.091671 -0.070312) translate(0 16)">
+<path transform="translate(0)" d="M78 0V1760H782V1420H436V1077H768V746H436V343H805V0Z"/>
+<path transform="translate(859)" d="M78 0V1760H430V300H792V0Z"/>
+<path transform="translate(1689)" d="M78 0V1760H782V1420H436V1077H768V746H436V343H805V0Z"/>
+<path transform="translate(2548)" d="M240 0 23 1761H358L487 563L602 1761H937L720 0Z"/>
+<path transform="translate(3525)" d="M78 0V1760H782V1420H436V1077H768V746H436V343H805V0Z"/>
+<path transform="translate(4384)" d="M78 0V1760H440L602 917V1760H942V0H598L422 880V0Z"/>
+<path transform="translate(5420)" d="M78 0V1760H618Q753 1760 822.0 1698.5Q891 1637 914.5 1526.5Q938 1416 938 1267Q938 1123 901.5 1037.0Q865 951 764 918Q847 901 880.5 835.5Q914 770 914 666V0H567V689Q567 766 535.5 784.5Q504 803 434 803V0ZM436 1108H521Q594 1108 594 1267Q594 1370 578.0 1402.0Q562 1434 518 1434H436Z"/>
+<path transform="translate(6412)" d="M485 -16Q265 -16 161.0 107.5Q57 231 57 471V1760H399V485Q399 441 404.0 400.5Q409 360 427.0 334.0Q445 308 485 308Q526 308 544.0 333.5Q562 359 566.5 400.0Q571 441 571 485V1760H913V471Q913 231 809.0 107.5Q705 -16 485 -16Z"/>
+<path transform="translate(7398)" d="M496 -16Q255 -16 148.5 104.0Q42 224 42 486V658H390V438Q390 377 408.5 342.5Q427 308 473 308Q521 308 539.5 336.0Q558 364 558 428Q558 509 542.0 563.5Q526 618 486.5 667.5Q447 717 377 783L219 933Q42 1100 42 1315Q42 1540 146.5 1658.0Q251 1776 449 1776Q691 1776 792.5 1647.0Q894 1518 894 1255H536V1376Q536 1412 515.5 1432.0Q495 1452 460 1452Q418 1452 398.5 1428.5Q379 1405 379 1368Q379 1331 399.0 1288.0Q419 1245 478 1189L681 994Q742 936 793.0 871.5Q844 807 875.0 721.5Q906 636 906 513Q906 265 814.5 124.5Q723 -16 496 -16Z"/>
+<path transform="translate(8359)" d="M229 0V1422H20V1760H790V1422H581V0Z"/>
+</g></g>
+<text x="45" y="281" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="28" font-weight="400" text-anchor="start">Keep</text>
+<rect x="126" y="257" width="140" height="31" fill="#4999ff"/>
+<text x="129" y="281" fill="#080b10" font-family="'Liberation Mono', monospace" font-size="28" font-weight="700" text-anchor="start">Windows.</text>
+<text x="290" y="281" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="28" font-weight="400" text-anchor="start">Choose your desktop.</text>
+<text x="45" y="325" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="28" font-weight="400" text-anchor="start">Start with</text>
+<rect x="227" y="301" width="124" height="31" fill="#4999ff"/>
+<text x="230" y="325" fill="#080b10" font-family="'Liberation Mono', monospace" font-size="28" font-weight="700" text-anchor="start">one app</text>
+<text x="375" y="325" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="28" font-weight="400" text-anchor="start">or swap the shell.</text>
+</svg>

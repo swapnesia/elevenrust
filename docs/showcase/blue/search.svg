@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="350" viewBox="0 0 1080 350" role="img" aria-label="Repeat search for *.pdf across 8,192 files"><title>Repeat search for *.pdf across 8,192 files</title>
+<path fill="#080b10" d="M0 0h1080v350H0z"/>
+<rect x="0" y="0" width="1080" height="3" fill="#4999ff"/>
+<text x="36" y="53" fill="#edf3ff" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" text-anchor="start">Repeat filename search</text>
+<text x="1044" y="52" fill="#8bc8ff" font-family="'Liberation Mono', monospace" font-size="20" font-weight="400" text-anchor="end">WARM INDEX   /   MEDIAN</text>
+<rect x="36" y="80" width="1008" height="1" fill="#2a3442"/>
+<text x="40" y="132" fill="#8bc8ff" font-family="'Liberation Mono', monospace" font-size="32" font-weight="700" text-anchor="start">&gt;  *.pdf</text>
+<text x="1040" y="130" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="24" font-weight="400" text-anchor="end">64 matches  /  8,192 files</text>
+<text x="40" y="192" fill="#8bc8ff" font-family="'Liberation Mono', monospace" font-size="24" font-weight="700" text-anchor="start">01  ElevenRust</text>
+<text x="40" y="250" fill="#8bc8ff" font-family="'Liberation Mono', monospace" font-size="45" font-weight="700" text-anchor="start">0.0117</text>
+<text x="224" y="250" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="23" font-weight="400" text-anchor="start">ms</text>
+<rect x="359" y="172" width="1" height="92" fill="#343e4a"/>
+<text x="383" y="192" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="24" font-weight="700" text-anchor="start">02  WinRust</text>
+<text x="383" y="250" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="45" font-weight="700" text-anchor="start">0.6778</text>
+<text x="567" y="250" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="23" font-weight="400" text-anchor="start">ms</text>
+<rect x="702" y="172" width="1" height="92" fill="#343e4a"/>
+<text x="726" y="192" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="24" font-weight="700" text-anchor="start">03  Win32 scan</text>
+<text x="726" y="250" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="45" font-weight="700" text-anchor="start">3.3343</text>
+<text x="910" y="250" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="23" font-weight="400" text-anchor="start">ms</text>
+<rect x="36" y="286" width="1008" height="1" fill="#2a3442"/>
+<text x="40" y="325" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="20" font-weight="400" text-anchor="start">Windows: directory enumeration, not the indexed Windows Search service.</text>
+</svg>

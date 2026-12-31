@@ -1,38 +1,117 @@
-# ElevenRust Desktop
+[![ElevenRust Desktop. Keep Windows. Choose your desktop. Start with one app or swap the shell.](docs/showcase/blue/elevenrust.svg)](https://github.com/swapnesia/elevenrust/releases/latest)
 
-**A native Rust desktop for Windows 11.** Start with a single app or replace the taskbar, Start menu and desktop together. Keep your existing Windows installation.
+**[Download ElevenRust.exe ↗](https://github.com/swapnesia/elevenrust/releases/latest/download/ElevenRust.exe)**　 [Tour](#desktop-tour)　 [Benchmarks](#performance)　 [What changes](#what-changes-in-windows)　 [Restore Windows](#setup-and-recovery)
 
-**[Download ElevenRust.exe · Windows x64](https://github.com/swapnesia/elevenrust/releases/latest/download/ElevenRust.exe)**　 [Release notes](https://github.com/swapnesia/elevenrust/releases/latest)　 [What changes](#what-changes-in-windows)　 [Benchmarks](#performance)　 [Setup and recovery](#setup-and-recovery)
+ElevenRust is a set of native Rust apps for Windows 11. Try the file manager alongside Explorer, or let ElevenRust handle Start, the taskbar and your desktop.
 
-[![Task Manager and File Explorer in the dark teal theme over Stillwater](docs/showcase/desktop.png)](docs/showcase/desktop.png)
+**[0.8.27 release notes](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.27)** · [Matching source](https://github.com/swapnesia/elevenrust/tree/v0.8.27) · [Changes from WinRust 0.9.1](https://github.com/swapnesia/elevenrust/blob/v0.8.27/docs/winrust-0.9.1-integration.md)
 
-*ElevenRust 0.8.24 · Stillwater in teal. The desktop composition combines fresh English window captures with sample processes and folders. The taskbar is illustrated.*
+> **First install?** Choose **Standalone apps**. Replacing the shell is experimental. Installing File search changes Windows indexing. [Review the changes before installing.](#what-changes-in-windows)
 
-## From Start to your files
+## Performance
 
-Press **Ctrl+Esc** to open Start. Pin apps together, right-click a group and choose **Launch missing apps** to open just the ones you still need. [See which shortcuts qualify](docs/launch-profiles.md).
+**ElevenRust vs WinRust vs Windows 11** · [Launch](#launch) · [Memory](#memory) · [Search](#search) · [Raw results](docs/showcase/benchmarks/README.md)
 
-![Dark teal Start, search results for Settings and the Settings home page](docs/showcase/dark.png)
+These rankings use published samples, **not a new test of 0.8.27**. The app tests compare [ElevenRust revision 137349f](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad), WinRust 0.8.9 and Windows 11 Pro build 26300. Each row ranks one task. Shorter bars are better.
 
-Press **Alt+Space** to find apps, commands and files. Open **File Explorer** with **Win+E** in shell mode. Select a local PDF and press **Space** to preview it, use the arrow keys to turn pages and press **Esc** to return. If a file is busy, choose **Who is using this file?** to identify the app holding it open.
+### Launch
 
-### The same desktop in daylight
+Opening the same text file in Notepad took **81.45 ms** in ElevenRust, **85.84 ms** in WinRust and **223.55 ms** in Windows. The timer stopped at the first responsive window.
 
-![Light violet Start, Search and Settings with the same layout](docs/showcase/light.png)
+[![Launch medians in milliseconds, ElevenRust / WinRust / Windows: Calculator 112.03 / 145.07 / 300.81, Notepad 81.45 / 85.84 / 223.55, Open file 43.44 / 45.62 / 400.07.](docs/showcase/blue/launch.svg)](docs/showcase/benchmarks/README.md#windows-apps)
 
-In **Settings → Personalization**, choose Light or Dark and an accent. Apply a [built-in wallpaper](docs/showcase/wallpapers-4k.jpg) once and leave **Match built-in wallpaper to theme** on to recolor it with the desktop. Personal photos and video backgrounds keep their colors.
+The Windows Calculator and Notepad figures are references: packaged apps launched on an interactive desktop, while the Rust apps ran on a separate test desktop. **Open file** measures the file picker, not File Explorer.
 
-## Everyday apps
+### Memory
 
-**Event Viewer** keeps the selected event beside the activity feed. Filter by source, severity or event ID, then switch between the message and XML. **Calculator** keeps a history of expressions and results. Click an answer to reuse it.
+With the same 4K PNG open, ElevenRust Photo Viewer used **23.0% less private memory than WinRust** and **50.1% less than Microsoft Photos**. The measurement covers the window process, not total desktop or GPU memory.
 
-![Event Viewer inspecting a sample event next to Calculator with three calculations in history](docs/showcase/utilities.png)
+[![Private memory in MiB, ElevenRust / WinRust / Windows: Photo Viewer 30.04 / 38.99 / 60.17, Open file 3.82 / 3.89 / 10.21.](docs/showcase/blue/memory.svg)](docs/showcase/benchmarks/README.md#what-the-numbers-mean)
 
-**Notepad** opens documents in tabs. **Media Player** opens audio and video files and supports subtitles and playback speed controls.
+<details>
+<summary><strong>All three systems in numbers</strong> · smaller is better</summary>
+
+| Median | ElevenRust | WinRust | Windows 11 |
+| :--- | ---: | ---: | ---: |
+| Calculator · ms | **112.03** | 145.07 | 300.81 |
+| Notepad · ms | **81.45** | 85.84 | 223.55 |
+| Open file · ms | **43.44** | 45.62 | 400.07 |
+| Photo Viewer · MiB | **30.04** | 38.99 | 60.17 |
+| Open file · MiB | **3.82** | 3.89 | 10.21 |
+
+</details>
+
+<details>
+<summary><strong>Where WinRust won</strong> · launch time and memory trade-offs</summary>
+
+Photo Viewer used less memory in ElevenRust, but WinRust opened its window sooner. These rows have no matching Windows sample.
+
+| Task | ElevenRust | WinRust 0.8.9 |
+| :--- | ---: | ---: |
+| Photo Viewer launch | 34.87 ms | **28.62 ms** |
+| Media Player launch | 51.50 ms | **48.91 ms** |
+| Calculator private memory | 5.15 MiB | **4.98 MiB** |
+| File Explorer private memory | 5.93 MiB | **5.90 MiB** |
+
+Small differences can reverse between runs. [Every app and repaint test](docs/showcase/benchmarks/README.md#all-desktop-results) · [Process samples](docs/showcase/benchmarks/timings.json) · [Windows samples](docs/showcase/benchmarks/windows.json)
+
+</details>
+
+### Search
+
+Run the same `*.pdf` query twice. On the second request, ElevenRust can reuse the result. In this test, all three paths returned the same 64 files.
+
+[![Repeated PDF filename match: ElevenRust 0.0117 ms, WinRust 0.6778 ms, Windows directory enumeration 3.3343 ms.](docs/showcase/blue/search.svg)](docs/showcase/search/README.md)
+
+This test used ElevenRust **0.8.24** and WinRust **0.8.9** with warm indexes. A fresh client took **0.4495 ms** and **1.1154 ms** respectively. The Windows reference reads the directory directly. It does **not** measure indexed Windows Search, UI or startup. [Reproduce the test](docs/showcase/search/README.md#reproduce) · [Raw samples](docs/showcase/search/samples.json)
+
+## Desktop tour
+
+[![Task Manager and File Explorer over the Stillwater wallpaper](docs/showcase/desktop.png)](docs/showcase/desktop.png)
+
+*English gallery, 0.8.24. The composition uses captured windows, sample data and an illustrated taskbar. [Capture notes](docs/showcase/validation.md)*
+
+### Open a workspace without duplicates
+
+Press <kbd>Ctrl</kbd> + <kbd>Esc</kbd> with the ElevenRust taskbar active. Pin two desktop apps, then drag one onto the other. Right-click the group and choose **Launch missing apps**. If your editor is already open, only the other app starts. [Supported shortcuts](docs/launch-profiles.md)
+
+![Start, Search and Settings in dark teal](docs/showcase/dark.png)
+
+### Find a PDF and read it in place
+
+1. Open Search with <kbd>Alt</kbd> + <kbd>Space</kbd> and type `*.pdf`.
+2. Press <kbd>Ctrl</kbd> + <kbd>Enter</kbd> to open the result's folder.
+3. In ElevenRust File Explorer, select a local PDF and press <kbd>Space</kbd>. Turn pages with the arrow keys. Press <kbd>Esc</kbd> to return.
+
+### Match the wallpaper to your accent
+
+Choose **Settings → Personalization**, pick Light or Dark and set an accent. Apply a [built-in wallpaper](docs/showcase/wallpapers-4k.jpg) once. Leave **Match built-in wallpaper to theme** on to recolor it automatically. Personal photos and videos keep their original colors.
+
+<details>
+<summary>See the same three windows in light violet</summary>
+
+![Start, Search and Settings in light violet](docs/showcase/light.png)
+
+</details>
+
+### Capture just the part you need
+
+Right-click the ElevenRust taskbar, open **Settings → Screenshots**, and turn on **The key captures a region**. Press <kbd>PrtSc</kbd> if it is your screenshot key. Drag over the part you want, then mark it up. In 0.8.27, an interrupted or tiny replacement drag keeps the existing crop and annotations.
+
+### Everyday apps
+
+Filter **Event Viewer** by source, severity or event ID. Switch between the selected message and its XML without losing your place. In **Calculator**, try `2+3*4` and click **14** in the history to reuse it.
+
+![Event Viewer with a selected item next to Calculator and its history](docs/showcase/utilities.png)
+
+<details>
+<summary>Notepad and Media Player</summary>
+
+Edit multiple files in **Notepad** tabs. Open a video in **Media Player**, load subtitles and change playback speed.
 
 ![Tabbed Notepad with sample project notes and the dark Media Player window](docs/showcase/tools.png)
 
-[How the English gallery was captured](docs/showcase/validation.md)
+</details>
 
 ## What changes in Windows
 
@@ -55,32 +134,12 @@ Choose components in the installer. The desktop replacement is experimental. Som
 
 **Optional cleanup tools** are separate from the desktop. **Turn off the junk** changes policies and services. **Remove apps** can permanently remove bundled apps for all users and from the Windows image. Restoring the desktop does not reverse that removal.
 
-## Performance
-
-**Selected results with at least 5% less time or private RAM than WinRust 0.8.9.** Each chart shows the time or memory saved against both WinRust and Windows. Shorter bars are better. Each comparison has its own scale.
-
-### Filename search
-
-![Repeated search took 98.27% less time than WinRust and 99.65% less than Windows folder enumeration.](docs/showcase/benchmarks/search-v0825.svg)
-
-The query matched 64 PDFs among 8,192 files. Both Rust engines used warm indexes. ElevenRust 0.8.24 could reuse the previous result for the repeated query. The Windows bar measures Win32 directory enumeration. Indexed Windows Search was disabled.
-
-### Apps
-
-![Explorer used 30.4% less launch time than WinRust and 70.8% less than the separate Windows reference. Photo Viewer used 23.0% less RAM than WinRust and 50.1% less than Windows Photos. Calculator and Notepad used 62.8% and 63.6% less launch time than their Windows counterparts.](docs/showcase/benchmarks/apps-v0825.svg)
-
-The [ElevenRust preview](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad) ran seven times per app after warmup. Launch timing ends when the window responds. All three photo viewers opened the same 4K image. We measured private RAM one second after the window responded.
-
-\\* The Windows Explorer figure comes from a different machine. Windows app figures are reference comparisons. [Measurement details and sources](docs/showcase/benchmarks/README.md#windows-apps)
-
-[Full desktop results and test method](docs/showcase/benchmarks/README.md) · [Search results and test method](docs/showcase/search/README.md)
-
 ## Setup and recovery
 
-1. **First install** — Download the [latest launcher](https://github.com/swapnesia/elevenrust/releases/latest) and compare its SHA-256 with the matching manifest. Choose **Standalone apps** to start small. Review each component before installing.
-2. **Update** — Open the installed ElevenRust launcher or press **F5**. Updates preserve settings and refresh managed components. Restart running apps and the taskbar to load new files. From 0.8.15 or 0.8.16, reopen the installed launcher after the first update.
-3. **Try the shell** — Keep a recoverable snapshot before testing. [Native desktop compatibility](docs/native-desktop.md) keeps Windows Explorer in charge of desktop icons and menus.
-4. **Switch back** — Choose **Restore Windows Desktop** in the launcher. Uninstall individual apps separately.
+1. **First install**. Download the [latest launcher](https://github.com/swapnesia/elevenrust/releases/latest) and compare its SHA-256 with the matching manifest. Choose **Standalone apps** to start small. Review each component before installing.
+2. **Update**. Open the installed ElevenRust launcher or press **F5**. Updates preserve settings and refresh managed components. Restart running apps and the taskbar to load new files. From 0.8.15 or 0.8.16, reopen the installed launcher after the first update.
+3. **Try the shell**. Keep a recoverable snapshot before testing. [Native desktop compatibility](docs/native-desktop.md) keeps Windows Explorer in charge of desktop icons and menus.
+4. **Switch back**. Choose **Restore Windows Desktop** in the launcher. Uninstall individual apps separately.
 
 The updater verifies a project-signed manifest. The executable has no Windows Authenticode signature. Keep SmartScreen and Defender enabled. [Release process](docs/release-process.md)
 

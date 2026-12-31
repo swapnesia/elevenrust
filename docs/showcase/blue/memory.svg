@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="506" viewBox="0 0 1080 506" role="img" aria-label="Private memory per process"><title>Private memory per process</title>
+<path fill="#080b10" d="M0 0h1080v506H0z"/>
+<rect x="0" y="0" width="1080" height="3" fill="#4999ff"/>
+<text x="36" y="54" fill="#edf3ff" font-family="Arial, Helvetica, sans-serif" font-size="34" font-weight="700" text-anchor="start">Private memory per process</text>
+<text x="1044" y="52" fill="#8bc8ff" font-family="'Liberation Mono', monospace" font-size="20" font-weight="400" text-anchor="end">LOWER IS BETTER</text>
+<defs><pattern id="ticks" width="7" height="14" patternUnits="userSpaceOnUse"><rect width="1.7" height="14" fill="#080b10"/></pattern></defs>
+<rect x="36" y="80" width="1008" height="1" fill="#2a3442"/>
+<text x="36" y="117" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="25" font-weight="700" text-anchor="start">Photo Viewer  /  4K PNG</text>
+<text x="1044" y="117" fill="#8bc8ff" font-family="'Liberation Mono', monospace" font-size="21" font-weight="400" text-anchor="end">50.1% less vs Windows</text>
+<text x="36" y="154" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="19" font-weight="400" text-anchor="start">01</text>
+<text x="87" y="154" fill="#8bc8ff" font-family="'Liberation Mono', monospace" font-size="23" font-weight="700" text-anchor="start">ElevenRust</text>
+<rect x="272" y="140" width="568" height="14" fill="#1b232e"/>
+<rect x="272" y="140" width="283.52" height="14" fill="#4999ff"/>
+<rect x="272" y="140" width="568" height="14" fill="url(#ticks)"/>
+<text x="1044" y="154" fill="#8bc8ff" font-family="'Liberation Mono', monospace" font-size="24" font-weight="700" text-anchor="end">30.04 MiB</text>
+<text x="36" y="191" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="19" font-weight="400" text-anchor="start">02</text>
+<text x="87" y="191" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="23" font-weight="400" text-anchor="start">WinRust</text>
+<rect x="272" y="177" width="568" height="14" fill="#1b232e"/>
+<rect x="272" y="177" width="368.07" height="14" fill="#a4c7e3"/>
+<rect x="272" y="177" width="568" height="14" fill="url(#ticks)"/>
+<text x="1044" y="191" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="24" font-weight="400" text-anchor="end">38.99 MiB</text>
+<text x="36" y="228" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="19" font-weight="400" text-anchor="start">03</text>
+<text x="87" y="228" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="23" font-weight="400" text-anchor="start">Windows</text>
+<rect x="272" y="214" width="568" height="14" fill="#1b232e"/>
+<rect x="272" y="214" width="568.0" height="14" fill="#778094"/>
+<rect x="272" y="214" width="568" height="14" fill="url(#ticks)"/>
+<text x="1044" y="228" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="24" font-weight="400" text-anchor="end">60.17 MiB</text>
+<rect x="36" y="267" width="1008" height="1" fill="#2a3442"/>
+<text x="36" y="304" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="25" font-weight="700" text-anchor="start">Open file  /  includes host</text>
+<text x="1044" y="304" fill="#8bc8ff" font-family="'Liberation Mono', monospace" font-size="21" font-weight="400" text-anchor="end">62.6% less vs Windows</text>
+<text x="36" y="341" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="19" font-weight="400" text-anchor="start">01</text>
+<text x="87" y="341" fill="#8bc8ff" font-family="'Liberation Mono', monospace" font-size="23" font-weight="700" text-anchor="start">ElevenRust</text>
+<rect x="272" y="327" width="568" height="14" fill="#1b232e"/>
+<rect x="272" y="327" width="212.29" height="14" fill="#4999ff"/>
+<rect x="272" y="327" width="568" height="14" fill="url(#ticks)"/>
+<text x="1044" y="341" fill="#8bc8ff" font-family="'Liberation Mono', monospace" font-size="24" font-weight="700" text-anchor="end">3.82 MiB</text>
+<text x="36" y="378" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="19" font-weight="400" text-anchor="start">02</text>
+<text x="87" y="378" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="23" font-weight="400" text-anchor="start">WinRust</text>
+<rect x="272" y="364" width="568" height="14" fill="#1b232e"/>
+<rect x="272" y="364" width="216.21" height="14" fill="#a4c7e3"/>
+<rect x="272" y="364" width="568" height="14" fill="url(#ticks)"/>
+<text x="1044" y="378" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="24" font-weight="400" text-anchor="end">3.89 MiB</text>
+<text x="36" y="415" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="19" font-weight="400" text-anchor="start">03</text>
+<text x="87" y="415" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="23" font-weight="400" text-anchor="start">Windows</text>
+<rect x="272" y="401" width="568" height="14" fill="#1b232e"/>
+<rect x="272" y="401" width="568.0" height="14" fill="#778094"/>
+<rect x="272" y="401" width="568" height="14" fill="url(#ticks)"/>
+<text x="1044" y="415" fill="#edf3ff" font-family="'Liberation Mono', monospace" font-size="24" font-weight="400" text-anchor="end">10.21 MiB</text>
+<text x="36" y="481" fill="#a2aec1" font-family="'Liberation Mono', monospace" font-size="19" font-weight="400" text-anchor="start">7 runs per entry   /   Median   /   Measured 1 s after the window responded.</text>
+</svg>

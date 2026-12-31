@@ -4,7 +4,7 @@
 
 ## All desktop results
 
-The project homepage selects median savings of at least 5% against WinRust before rounding. The charts below include all measured apps and both repaint tests.
+The [project homepage](../../../README.md#performance) ranks tasks with results for all three systems on the same PC. Windows app activation differs from launching the Rust programs. The separate File Explorer reference used different hardware and is not ranked. The charts below include all measured apps and both repaint tests.
 
 ![All launch times](launch.svg)
 ![All private memory measurements](memory.svg)
@@ -21,7 +21,7 @@ The project homepage selects median savings of at least 5% against WinRust befor
 
 ## Windows apps
 
-[Windows samples](windows.json) came from the original Microsoft packages on Windows 11 build 26300 with ElevenRust installed. Each series excludes one warmup and contains seven observations. These are reference measurements from an interactive desktop. The Rust process runs used a separate non-interactive desktop. The homepage shows the percentage reduction against each baseline separately, calculated as 100 × (1 − ElevenRust median / baseline median). Activation, scheduling and window hosting differ across desktops.
+[Windows samples](windows.json) came from the original Microsoft packages on Windows 11 build 26300 with ElevenRust installed. Each series excludes one warmup and contains seven observations. These are reference measurements from an interactive desktop. The Rust process runs used a separate non-interactive desktop. The homepage shows the percentage reduction against the indicated baseline, calculated as 100 × (1 − ElevenRust median / baseline median). Activation, scheduling and window hosting differ across desktops.
 
 | Application | Version | Measurement | Median |
 | --- | --- | --- | ---: |
@@ -63,4 +63,6 @@ Append [the fixture](start.rs) to plugins/topbar/src/fly.rs in the preview and p
 cargo test --locked --config profile.test.package.topbar.opt-level=3 --no-run --bin topbar -p topbar --message-format=json
 ~~~
 
-Run each resulting test executable with arguments measure_start_open --test-threads=1 on a separate non-interactive desktop like the process runner. Set START_SAMPLES to an absolute output path for each run and use temporary profile paths. Store the two arrays of results under WinRust and ElevenRust in start.json. Run [charts.py](charts.py) with Python 3.11 to regenerate the full charts and homepage highlights from the desktop and search JSON files.
+Run each resulting test executable with arguments measure_start_open --test-threads=1 on a separate non-interactive desktop like the process runner. Set START_SAMPLES to an absolute output path for each run and use temporary profile paths. Store the two arrays of results under WinRust and ElevenRust in start.json. Run [charts.py](charts.py) with Python 3.11 to regenerate the full charts and legacy highlights from the desktop and search JSON files.
+
+Run [the README chart renderer](../blue/render.py) with Python 3.11 or newer to rebuild the three blue charts from the archived JSON files. It needs only the standard library.
