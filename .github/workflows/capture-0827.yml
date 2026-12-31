@@ -2,9 +2,10 @@ name: Capture ElevenRust windows
 on:
   push:
     branches: [dot/capture-0827]
-    paths:
-      - '.github/workflows/capture-0827.yml'
-      - 'docs/showcase/capture-0827.ps1'
+
+concurrency:
+  group: gallery-0827
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
