@@ -1,27 +1,17 @@
-[![ElevenRust Desktop. Keep Windows. Choose your desktop. Start with one app or swap the shell.](docs/showcase/blue/elevenrust.svg)](https://github.com/swapnesia/elevenrust/releases/latest)
+<p><a href="https://github.com/swapnesia/elevenrust/releases/latest"><picture><source media="(max-width: 700px)" srcset="docs/showcase/ink/desktop-mobile.svg"><img width="100%" src="docs/showcase/ink/desktop.svg" alt="ElevenRust. Native Rust apps, taskbar and Start menu for Windows 11 x64. Open releases."></picture></a><br><a name="performance"></a><a name="elevenrust-vs-winrust"></a><a href="docs/showcase/benchmarks/README.md#head-to-head-ranking"><picture><source media="(max-width: 700px)" srcset="docs/showcase/ink/results-mobile.svg"><img width="100%" src="docs/showcase/ink/results.svg" alt="ElevenRust vs WinRust 0.8.9. Nine of 19 tasks used at least 5% less time or private memory. Archived results, not a 0.8.27 benchmark."></picture></a><br><a href="docs/showcase/benchmarks/README.md#windows-apps"><picture><source media="(max-width: 700px)" srcset="docs/showcase/ink/windows-mobile.svg"><img width="100%" src="docs/showcase/ink/windows.svg" alt="Notepad launch and 4K Photo Viewer private memory: ElevenRust, WinRust and Windows 11."></picture></a><br><a href="docs/showcase/desktop.png"><picture><source media="(max-width: 700px)" srcset="docs/showcase/ink/demo-mobile.svg"><img width="100%" src="docs/showcase/ink/demo.svg" alt="Illustrated examples: press Alt + Space and type *.pdf, or choose region capture in taskbar settings and annotate an area with PrtSc."></picture></a></p>
 
-**[Download ElevenRust.exe ↗](https://github.com/swapnesia/elevenrust/releases/latest/download/ElevenRust.exe)**　 [Tour](#desktop-tour)　 [Benchmarks](#performance)　 [What changes](#what-changes-in-windows)　 [Restore Windows](#setup-and-recovery)
+**[↓ Download for Windows x64](https://github.com/swapnesia/elevenrust/releases/latest/download/ElevenRust.exe)**　 [Changelog ↗](https://github.com/swapnesia/elevenrust/releases/latest)　 [Source ↗](https://github.com/swapnesia/elevenrust/tree/v0.8.27)　 [Benchmarks ↗](docs/showcase/benchmarks/README.md)　 [Recovery ↓](#setup-and-recovery)
 
-ElevenRust is a set of native Rust apps for Windows 11. Try the file manager alongside Explorer, or let ElevenRust handle Start, the taskbar and your desktop.
-
-**[0.8.27 release notes](https://github.com/swapnesia/elevenrust/releases/tag/v0.8.27)** · [Matching source](https://github.com/swapnesia/elevenrust/tree/v0.8.27) · [Changes from WinRust 0.9.1](https://github.com/swapnesia/elevenrust/blob/v0.8.27/docs/winrust-0.9.1-integration.md)
-
-> **First install?** Choose **Standalone apps**. Replacing the shell is experimental. Installing File search changes Windows indexing. [Review the changes before installing.](#what-changes-in-windows)
-
-## Performance
-
-[**5%+ vs WinRust**](#elevenrust-vs-winrust) · [Launch](#launch) · [Memory](#memory) · [Search](#search) · [Raw results](docs/showcase/benchmarks/README.md)
-
-These rankings use published samples, **not a new test of 0.8.27**. The app tests compare [ElevenRust revision 137349f](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad), WinRust 0.8.9 and Windows 11 Pro build 26300. The first chart ranks savings. The three-way charts below show time and memory, where shorter bars are better.
-
-### ElevenRust vs WinRust
-
-Across 19 comparisons, **9 results** used at least 5% less time or private memory than WinRust 0.8.9. File Explorer opened in **123 ms instead of 176 ms**. The Start menu took **28.1% less time to repaint** an open panel, not to open it.
-
-[![Nine wins over WinRust: repeat search 98.3%, new-client search 59.7%, File Explorer launch 30.4%, Start repaint 28.1%, Photo Viewer memory 23.0%, Calculator launch 22.8%, Shortcuts launch 11.9%, taskbar repaint 10.0%, Notepad launch 5.1%.](docs/showcase/blue/wins.svg)](docs/showcase/benchmarks/README.md#head-to-head-ranking)
+**First install?** Choose **Standalone apps** to keep Windows Explorer in charge. Shell replacement is experimental. Installing File search changes Windows indexing. [Check what changes first.](#what-changes-in-windows)
 
 <details>
-<summary>Read all nine results as text</summary>
+<summary><strong>Numbers behind the charts · all nine wins, Windows references and trade-offs</strong></summary>
+
+These rankings use published samples, **not a new test of 0.8.27**. The app tests compare [ElevenRust revision 137349f](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad), WinRust 0.8.9 and Windows 11 Pro build 26300. The blue bars at the top show savings. In the three-way charts, shorter bars mean less time or memory.
+
+**ElevenRust vs WinRust**
+
+In **9 of 19 comparisons**, ElevenRust used at least 5% less time or private memory than WinRust 0.8.9. File Explorer opened in **123 ms instead of 176 ms**. The Start menu took **28.1% less time to repaint** an open panel, not to open it.
 
 | Task | ElevenRust | WinRust | Saved |
 | :--- | ---: | ---: | ---: |
@@ -35,7 +25,6 @@ Across 19 comparisons, **9 results** used at least 5% less time or private memor
 | Taskbar repaint | 2.3554 ms | 2.6168 ms | **10.0%** |
 | Notepad launch | 81.448 ms | 85.838 ms | **5.1%** |
 
-</details>
 
 [Search](docs/showcase/search/README.md) used ElevenRust 0.8.24 with a warm index. Only the repeated query could reuse the previous result. [App](docs/showcase/benchmarks/README.md) and [repaint](docs/showcase/benchmarks/README.md#taskbar-and-start) tests used revision 137349f. Savings are based on unrounded medians, not overall PC speed.
 
@@ -90,7 +79,12 @@ Run the same `*.pdf` query twice. On the second request, ElevenRust can reuse th
 
 This test used ElevenRust **0.8.24** and WinRust **0.8.9** with warm indexes. A fresh client took **0.4495 ms** and **1.1154 ms** respectively. The Windows reference reads the directory directly. It does **not** measure indexed Windows Search, UI or startup. [Reproduce the test](docs/showcase/search/README.md#reproduce) · [Raw samples](docs/showcase/search/samples.json)
 
-## Desktop tour
+</details>
+
+<a name="desktop-tour"></a>
+
+<details>
+<summary><strong>Desktop tour · screenshots, shortcuts and examples</strong></summary>
 
 [![Task Manager and File Explorer over the Stillwater wallpaper](docs/showcase/desktop.png)](docs/showcase/desktop.png)
 
@@ -138,7 +132,12 @@ Edit multiple files in **Notepad** tabs. Open a video in **Media Player**, load 
 
 </details>
 
-## What changes in Windows
+</details>
+
+<a name="what-changes-in-windows"></a>
+
+<details>
+<summary><strong>What changes in Windows · component by component</strong></summary>
 
 Choose components in the installer. The desktop replacement is experimental. Some individual components also change Windows defaults.
 
@@ -159,7 +158,11 @@ Choose components in the installer. The desktop replacement is experimental. Som
 
 **Optional cleanup tools** are separate from the desktop. **Turn off the junk** changes policies and services. **Remove apps** can permanently remove bundled apps for all users and from the Windows image. Restoring the desktop does not reverse that removal.
 
-## Setup and recovery
+</details>
+
+<a name="setup-and-recovery"></a>
+
+**Setup and recovery**
 
 1. **First install**. Download the [latest launcher](https://github.com/swapnesia/elevenrust/releases/latest) and compare its SHA-256 with the matching manifest. Choose **Standalone apps** to start small. Review each component before installing.
 2. **Update**. Open the installed ElevenRust launcher or press **F5**. Updates preserve settings and refresh managed components. Restart running apps and the taskbar to load new files. From 0.8.15 or 0.8.16, reopen the installed launcher after the first update.
@@ -168,8 +171,8 @@ Choose components in the installer. The desktop replacement is experimental. Som
 
 The updater verifies a project-signed manifest. The executable has no Windows Authenticode signature. Keep SmartScreen and Defender enabled. [Release process](docs/release-process.md)
 
-## Development and support
+**Development and support**
 
-[Build and test](docs/agents/build-and-test.md) · [Report an issue](https://github.com/swapnesia/elevenrust/issues/new/choose) · [Contributors](CONTRIBUTORS.md)
+[0.8.27 integration notes](https://github.com/swapnesia/elevenrust/blob/v0.8.27/docs/winrust-0.9.1-integration.md) · [Build and test](docs/agents/build-and-test.md) · [Report an issue](https://github.com/swapnesia/elevenrust/issues/new/choose) · [Contributors](CONTRIBUTORS.md)
 
 ElevenRust is an independent project based on [HuhDept/WinRust](https://github.com/HuhDept/WinRust). Neither Microsoft nor upstream WinRust publishes this build. [MIT](LICENSE-MIT) / [Apache-2.0](LICENSE-APACHE)

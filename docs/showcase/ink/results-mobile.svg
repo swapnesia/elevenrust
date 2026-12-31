@@ -1,0 +1,184 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 1025" width="620" height="1025" font-family="'SFMono-Regular','Liberation Mono','Courier New',monospace" role="img" aria-label="ElevenRust vs WinRust 0.8.9. Nine of nineteen measurements saved at least five percent."><title>ElevenRust vs WinRust 0.8.9. Nine of nineteen measurements saved at least five percent.</title>
+<defs>
+<filter id="rough" x="-8%" width="116%" y="-30%" height="160%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency=".048 .082" numOctaves="3" seed="6" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="1.55" xChannelSelector="R" yChannelSelector="G"/></filter>
+<pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 0h1v1H0z" fill="#ddd" opacity=".045"/></pattern>
+</defs>
+<style>
+@media (prefers-reduced-motion:no-preference) {
+.grow {transform-box:fill-box;transform-origin:left;animation:extend 1.1s cubic-bezier(.2,.75,.3,1) both}
+@keyframes extend {from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.drift {transform-origin: center;animation: float 14s ease-in-out infinite alternate}
+@keyframes float {0%{transform:translate(0,0)}100%{transform:translate(-23px,12px) rotate(-3deg)}}
+.caret {animation:blink 1.2s step-end infinite}
+@keyframes blink {50%{opacity:0}}
+}
+</style>
+<rect x="0" y="0" width="620" height="1025" rx="0" fill="#090909" />
+<text x="32" y="58" font-size="22" fill="#efefed" font-weight="700" text-anchor="start" letter-spacing="1.1">PERFORMANCE</text>
+<text x="32" y="105" font-size="21" fill="#efefed" font-weight="400" text-anchor="start" ></text>
+<rect x="27" y="85" width="98" height="27" rx="1" fill="#3688ff" filter="url(#rough)"/>
+<text x="32" y="105" font-size="21" fill="#090909" font-weight="700" text-anchor="start" >9 OF 19</text>
+<text x="133" y="105" font-size="21" fill="#efefed" font-weight="400" text-anchor="start" >measurements saved at least</text>
+<text x="32" y="138" font-size="21" fill="#adadad" font-weight="400" text-anchor="start" >5% vs WinRust 0.8.9.</text>
+<text x="32" y="209" font-size="19" fill="#efefed" font-weight="700" text-anchor="start" >LAUNCH</text>
+<path d="M32 221L100.4 221" stroke="#3688ff" stroke-width="3" fill="none" />
+<text x="131" y="209" font-size="18" fill="#adadad" font-weight="400" text-anchor="start" >ms</text>
+<text x="344" y="209" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >saved</text>
+<text x="468" y="209" font-size="17" fill="#66acff" font-weight="400" text-anchor="end" >ElevenRust</text>
+<text x="588" y="209" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >WinRust</text>
+<text x="32" y="260" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >Explorer</text>
+<path d="M205 246L205 260" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M211 246L211 260" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M217 246L217 260" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M223 246L223 260" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M229 246L229 260" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M235 246L235 260" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M241 246L241 260" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M247 246L247 260" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M253 246L253 260" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M259 246L259 260" stroke="#393939" stroke-width="2" fill="none" />
+<rect x="205" y="246" width="17.02" height="14" rx="0" fill="#3688ff" class="grow"/>
+<text x="344" y="260" font-size="20" fill="#66acff" font-weight="700" text-anchor="end" >30.4%</text>
+<text x="468" y="260" font-size="20" fill="#efefed" font-weight="400" text-anchor="end" >122.71</text>
+<text x="588" y="260" font-size="20" fill="#adadad" font-weight="400" text-anchor="end" >176.36</text>
+<text x="32" y="311" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >Calculator</text>
+<path d="M205 297L205 311" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M211 297L211 311" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M217 297L217 311" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M223 297L223 311" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M229 297L229 311" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M235 297L235 311" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M241 297L241 311" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M247 297L247 311" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M253 297L253 311" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M259 297L259 311" stroke="#393939" stroke-width="2" fill="none" />
+<rect x="205" y="297" width="12.77" height="14" rx="0" fill="#3688ff" class="grow"/>
+<text x="344" y="311" font-size="20" fill="#66acff" font-weight="700" text-anchor="end" >22.8%</text>
+<text x="468" y="311" font-size="20" fill="#efefed" font-weight="400" text-anchor="end" >112.03</text>
+<text x="588" y="311" font-size="20" fill="#adadad" font-weight="400" text-anchor="end" >145.07</text>
+<text x="32" y="362" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >Shortcuts</text>
+<path d="M205 348L205 362" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M211 348L211 362" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M217 348L217 362" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M223 348L223 362" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M229 348L229 362" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M235 348L235 362" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M241 348L241 362" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M247 348L247 362" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M253 348L253 362" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M259 348L259 362" stroke="#393939" stroke-width="2" fill="none" />
+<rect x="205" y="348" width="6.66" height="14" rx="0" fill="#3688ff" class="grow"/>
+<text x="344" y="362" font-size="20" fill="#66acff" font-weight="700" text-anchor="end" >11.9%</text>
+<text x="468" y="362" font-size="20" fill="#efefed" font-weight="400" text-anchor="end" >25.93</text>
+<text x="588" y="362" font-size="20" fill="#adadad" font-weight="400" text-anchor="end" >29.42</text>
+<text x="32" y="413" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >Notepad</text>
+<path d="M205 399L205 413" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M211 399L211 413" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M217 399L217 413" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M223 399L223 413" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M229 399L229 413" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M235 399L235 413" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M241 399L241 413" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M247 399L247 413" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M253 399L253 413" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M259 399L259 413" stroke="#393939" stroke-width="2" fill="none" />
+<rect x="205" y="399" width="2.86" height="14" rx="0" fill="#3688ff" class="grow"/>
+<text x="344" y="413" font-size="20" fill="#66acff" font-weight="700" text-anchor="end" >5.1%</text>
+<text x="468" y="413" font-size="20" fill="#efefed" font-weight="400" text-anchor="end" >81.45</text>
+<text x="588" y="413" font-size="20" fill="#adadad" font-weight="400" text-anchor="end" >85.84</text>
+<text x="32" y="491" font-size="19" fill="#efefed" font-weight="700" text-anchor="start" >REPAINT</text>
+<path d="M32 503L111.8 503" stroke="#3688ff" stroke-width="3" fill="none" />
+<text x="131" y="491" font-size="18" fill="#adadad" font-weight="400" text-anchor="start" >ms</text>
+<text x="344" y="491" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >saved</text>
+<text x="468" y="491" font-size="17" fill="#66acff" font-weight="400" text-anchor="end" >ElevenRust</text>
+<text x="588" y="491" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >WinRust</text>
+<text x="32" y="542" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >Start menu</text>
+<path d="M205 528L205 542" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M211 528L211 542" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M217 528L217 542" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M223 528L223 542" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M229 528L229 542" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M235 528L235 542" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M241 528L241 542" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M247 528L247 542" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M253 528L253 542" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M259 528L259 542" stroke="#393939" stroke-width="2" fill="none" />
+<rect x="205" y="528" width="15.74" height="14" rx="0" fill="#3688ff" class="grow"/>
+<text x="344" y="542" font-size="20" fill="#66acff" font-weight="700" text-anchor="end" >28.1%</text>
+<text x="468" y="542" font-size="20" fill="#efefed" font-weight="400" text-anchor="end" >4.6345</text>
+<text x="588" y="542" font-size="20" fill="#adadad" font-weight="400" text-anchor="end" >6.4452</text>
+<text x="32" y="593" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >Taskbar</text>
+<path d="M205 579L205 593" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M211 579L211 593" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M217 579L217 593" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M223 579L223 593" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M229 579L229 593" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M235 579L235 593" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M241 579L241 593" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M247 579L247 593" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M253 579L253 593" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M259 579L259 593" stroke="#393939" stroke-width="2" fill="none" />
+<rect x="205" y="579" width="5.6" height="14" rx="0" fill="#3688ff" class="grow"/>
+<text x="344" y="593" font-size="20" fill="#66acff" font-weight="700" text-anchor="end" >10.0%</text>
+<text x="468" y="593" font-size="20" fill="#efefed" font-weight="400" text-anchor="end" >2.3554</text>
+<text x="588" y="593" font-size="20" fill="#adadad" font-weight="400" text-anchor="end" >2.6168</text>
+<text x="32" y="671" font-size="19" fill="#efefed" font-weight="700" text-anchor="start" >MEMORY</text>
+<path d="M32 683L100.4 683" stroke="#3688ff" stroke-width="3" fill="none" />
+<text x="131" y="671" font-size="18" fill="#adadad" font-weight="400" text-anchor="start" >MiB</text>
+<text x="344" y="671" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >saved</text>
+<text x="468" y="671" font-size="17" fill="#66acff" font-weight="400" text-anchor="end" >ElevenRust</text>
+<text x="588" y="671" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >WinRust</text>
+<text x="32" y="722" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >Photo Viewer</text>
+<path d="M205 708L205 722" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M211 708L211 722" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M217 708L217 722" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M223 708L223 722" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M229 708L229 722" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M235 708L235 722" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M241 708L241 722" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M247 708L247 722" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M253 708L253 722" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M259 708L259 722" stroke="#393939" stroke-width="2" fill="none" />
+<rect x="205" y="708" width="12.88" height="14" rx="0" fill="#3688ff" class="grow"/>
+<text x="344" y="722" font-size="20" fill="#66acff" font-weight="700" text-anchor="end" >23.0%</text>
+<text x="468" y="722" font-size="20" fill="#efefed" font-weight="400" text-anchor="end" >30.04</text>
+<text x="588" y="722" font-size="20" fill="#adadad" font-weight="400" text-anchor="end" >38.99</text>
+<text x="32" y="800" font-size="19" fill="#efefed" font-weight="700" text-anchor="start" >SEARCH</text>
+<path d="M32 812L100.4 812" stroke="#3688ff" stroke-width="3" fill="none" />
+<text x="131" y="800" font-size="18" fill="#adadad" font-weight="400" text-anchor="start" >µs</text>
+<text x="344" y="800" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >saved</text>
+<text x="468" y="800" font-size="17" fill="#66acff" font-weight="400" text-anchor="end" >ElevenRust</text>
+<text x="588" y="800" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >WinRust</text>
+<text x="32" y="851" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >Repeat</text>
+<path d="M205 837L205 851" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M211 837L211 851" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M217 837L217 851" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M223 837L223 851" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M229 837L229 851" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M235 837L235 851" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M241 837L241 851" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M247 837L247 851" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M253 837L253 851" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M259 837L259 851" stroke="#393939" stroke-width="2" fill="none" />
+<rect x="205" y="837" width="55.05" height="14" rx="0" fill="#3688ff" class="grow"/>
+<text x="344" y="851" font-size="20" fill="#66acff" font-weight="700" text-anchor="end" >98.3%</text>
+<text x="468" y="851" font-size="20" fill="#efefed" font-weight="400" text-anchor="end" >11.7</text>
+<text x="588" y="851" font-size="20" fill="#adadad" font-weight="400" text-anchor="end" >677.8</text>
+<text x="32" y="902" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >New client</text>
+<path d="M205 888L205 902" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M211 888L211 902" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M217 888L217 902" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M223 888L223 902" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M229 888L229 902" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M235 888L235 902" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M241 888L241 902" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M247 888L247 902" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M253 888L253 902" stroke="#393939" stroke-width="2" fill="none" />
+<path d="M259 888L259 902" stroke="#393939" stroke-width="2" fill="none" />
+<rect x="205" y="888" width="33.43" height="14" rx="0" fill="#3688ff" class="grow"/>
+<text x="344" y="902" font-size="20" fill="#66acff" font-weight="700" text-anchor="end" >59.7%</text>
+<text x="468" y="902" font-size="20" fill="#efefed" font-weight="400" text-anchor="end" >449.5</text>
+<text x="588" y="902" font-size="20" fill="#adadad" font-weight="400" text-anchor="end" >1115.4</text>
+<text x="32" y="965" font-size="17" fill="#adadad" font-weight="400" text-anchor="start" >app + repaint: 137349f   /   search: 0.8.24</text>
+<text x="32" y="996" font-size="17" fill="#adadad" font-weight="400" text-anchor="start" >archived medians. not a 0.8.27 benchmark.</text>
+</svg>
