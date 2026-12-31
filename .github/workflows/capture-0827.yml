@@ -1,0 +1,27 @@
+name: Capture ElevenRust windows
+on:
+  push:
+    branches: [dot/capture-0827]
+    paths:
+      - '.github/workflows/capture-0827.yml'
+      - 'docs/showcase/capture-0827.ps1'
+permissions:
+  contents: read
+jobs:
+  screenshots:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Capture ordinary release windows with a temporary profile
+        shell: pwsh
+        run: ./docs/showcase/capture-0827.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ElevenRust-0827-captures
+          path: captures/*.png
+          retention-days: 2
+          if-no-files-found: error
