@@ -70,13 +70,11 @@ Edit multiple files in **Notepad** tabs. Open a video in **Media Player**, load 
 <details>
 <summary><strong>Numbers behind the charts · all nine wins, Windows references and trade-offs</strong></summary>
 
-These rankings use published samples, **not a new test of 0.8.27**. The app tests compare [ElevenRust revision 137349f](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad), WinRust 0.8.9 and Windows 11 Pro build 26300. The blue bars at the top show savings. In the three-way charts, shorter bars mean less time or memory.
+**Baseline: WinRust 0.8.9.** These are archived medians, not new measurements of 0.8.27. The desktop runs used [revision 137349f](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad). The search runs used ElevenRust 0.8.24.
 
-**ElevenRust vs WinRust**
+**Nine of 19 comparisons** showed at least 5% less time or private memory before rounding. Repaint measures one frame of an already open panel. Both search indexes were warm, but only the repeat query could reuse a result.
 
-In **9 of 19 comparisons**, ElevenRust used at least 5% less time or private memory than WinRust 0.8.9. File Explorer opened in **123 ms instead of 176 ms**. The Start menu took **28.1% less time to repaint** an open panel, not to open it.
-
-| Task | ElevenRust | WinRust | Saved |
+| Task | ElevenRust | Baseline | Saved |
 | :--- | ---: | ---: | ---: |
 | Repeat search | 11.7 µs | 677.8 µs | **98.3%** |
 | Search, new client | 449.5 µs | 1,115.4 µs | **59.7%** |
@@ -88,27 +86,9 @@ In **9 of 19 comparisons**, ElevenRust used at least 5% less time or private mem
 | Taskbar repaint | 2.3554 ms | 2.6168 ms | **10.0%** |
 | Notepad launch | 81.448 ms | 85.838 ms | **5.1%** |
 
+**Windows 11 references**
 
-[Search](docs/showcase/search/README.md) used ElevenRust 0.8.24 with a warm index. Only the repeated query could reuse the previous result. [App](docs/showcase/benchmarks/README.md) and [repaint](docs/showcase/benchmarks/README.md#taskbar-and-start) tests used revision 137349f. Savings are based on unrounded medians, not overall PC speed.
-
-### Launch
-
-Opening the same text file in Notepad took **81.45 ms** in ElevenRust, **85.84 ms** in WinRust and **223.55 ms** in Windows. The timer stopped at the first responsive window.
-
-[![Launch medians in milliseconds, ElevenRust / WinRust / Windows: Calculator 112.03 / 145.07 / 300.81, Notepad 81.45 / 85.84 / 223.55, Open file 43.44 / 45.62 / 400.07.](docs/showcase/blue/launch.svg)](docs/showcase/benchmarks/README.md#windows-apps)
-
-The Windows Calculator and Notepad figures are references: packaged apps launched on an interactive desktop, while the Rust apps ran on a separate test desktop. **Open file** measures the file picker, not File Explorer.
-
-### Memory
-
-With the same 4K PNG open, ElevenRust Photo Viewer used **23.0% less private memory than WinRust** and **50.1% less than Microsoft Photos**. The measurement covers the window process, not total desktop or GPU memory.
-
-[![Private memory in MiB, ElevenRust / WinRust / Windows: Photo Viewer 30.04 / 38.99 / 60.17, Open file 3.82 / 3.89 / 10.21.](docs/showcase/blue/memory.svg)](docs/showcase/benchmarks/README.md#what-the-numbers-mean)
-
-<details>
-<summary><strong>All three systems in numbers</strong> · smaller is better</summary>
-
-| Median | ElevenRust | WinRust | Windows 11 |
+| Median | ElevenRust | Baseline | Windows 11 |
 | :--- | ---: | ---: | ---: |
 | Calculator · ms | **112.03** | 145.07 | 300.81 |
 | Notepad · ms | **81.45** | 85.84 | 223.55 |
@@ -116,31 +96,22 @@ With the same 4K PNG open, ElevenRust Photo Viewer used **23.0% less private mem
 | Photo Viewer · MiB | **30.04** | 38.99 | 60.17 |
 | Open file · MiB | **3.82** | 3.89 | 10.21 |
 
-</details>
+**Launch time and memory trade-offs**
 
-<details>
-<summary><strong>Where WinRust won</strong> · launch time and memory trade-offs</summary>
+Photo Viewer used less memory in ElevenRust, but its window opened sooner in the baseline build. These four tasks have no matching Windows sample.
 
-Photo Viewer used less memory in ElevenRust, but WinRust opened its window sooner. These rows have no matching Windows sample.
-
-| Task | ElevenRust | WinRust 0.8.9 |
+| Task | ElevenRust | Baseline |
 | :--- | ---: | ---: |
 | Photo Viewer launch | 34.87 ms | **28.62 ms** |
 | Media Player launch | 51.50 ms | **48.91 ms** |
 | Calculator private memory | 5.15 MiB | **4.98 MiB** |
 | File Explorer private memory | 5.93 MiB | **5.90 MiB** |
 
-Small differences can reverse between runs. [Every app and repaint test](docs/showcase/benchmarks/README.md#all-desktop-results) · [Process samples](docs/showcase/benchmarks/timings.json) · [Windows samples](docs/showcase/benchmarks/windows.json)
+Small differences can reverse between runs. The Microsoft apps ran in a separate interactive session. The file picker includes its host. Private memory covers one process, one second after its window responded.
 
-</details>
+**Search** · All three methods returned 64 PDFs from 8,192 files. The Windows reference measured directory enumeration, not indexed Windows Search.
 
-### Search
-
-Run the same `*.pdf` query twice. On the second request, ElevenRust can reuse the result. In this test, all three paths returned the same 64 files.
-
-[![Repeated PDF filename match: ElevenRust 0.0117 ms, WinRust 0.6778 ms, Windows directory enumeration 3.3343 ms.](docs/showcase/blue/search.svg)](docs/showcase/search/README.md)
-
-This test used ElevenRust **0.8.24** and WinRust **0.8.9** with warm indexes. A fresh client took **0.4495 ms** and **1.1154 ms** respectively. The Windows reference reads the directory directly. It does **not** measure indexed Windows Search, UI or startup. [Reproduce the test](docs/showcase/search/README.md#reproduce) · [Raw samples](docs/showcase/search/samples.json)
+[App measurements](docs/showcase/benchmarks/README.md) · [Launch](docs/showcase/blue/launch.svg) · [Memory](docs/showcase/blue/memory.svg) · [Search](docs/showcase/search/README.md) · [Repaint](docs/showcase/benchmarks/README.md#taskbar-and-start)
 
 </details>
 
@@ -183,6 +154,12 @@ The updater verifies a project-signed manifest. The executable has no Windows Au
 
 **Development and support**
 
-[0.8.27 integration notes](https://github.com/swapnesia/elevenrust/blob/v0.8.27/docs/winrust-0.9.1-integration.md) · [Build and test](docs/agents/build-and-test.md) · [Report an issue](https://github.com/swapnesia/elevenrust/issues/new/choose) · [Contributors](CONTRIBUTORS.md)
+[0.8.27 integration notes](https://github.com/swapnesia/elevenrust/blob/v0.8.27/docs/winrust-0.9.1-integration.md) · [Build and test](docs/agents/build-and-test.md) · [Report an issue](https://github.com/swapnesia/elevenrust/issues/new/choose)
 
-ElevenRust is an independent project based on [HuhDept/WinRust](https://github.com/HuhDept/WinRust). Neither Microsoft nor upstream WinRust publishes this build. [MIT](LICENSE-MIT) / [Apache-2.0](LICENSE-APACHE)
+---
+
+### Credits and license
+
+ElevenRust is an independently maintained fork of [HuhDept/WinRust](https://github.com/HuhDept/WinRust). Original work © 2026 Lemxy. Thanks to the [contributors](CONTRIBUTORS.md).
+
+This README was rewritten for ElevenRust. The project is available under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.

@@ -20,7 +20,7 @@
 <text x="57" y="152" font-size="19" fill="#adadad" font-weight="400" text-anchor="start" >measurements used</text>
 <text x="57" y="182" font-size="19" fill="#adadad" font-weight="400" text-anchor="start" >at least 5% less</text>
 <text x="57" y="212" font-size="19" fill="#adadad" font-weight="400" text-anchor="start" >time or private RAM</text>
-<text x="57" y="242" font-size="19" fill="#adadad" font-weight="400" text-anchor="start" >than WinRust 0.8.9.</text>
+<text x="57" y="242" font-size="19" fill="#adadad" font-weight="400" text-anchor="start" >than the baseline.</text>
 <text x="57" y="336" font-size="19" fill="#66acff" font-weight="400" text-anchor="start" >30.4% less time</text>
 <text x="57" y="366" font-size="19" fill="#efefed" font-weight="400" text-anchor="start" >to open Explorer.</text>
 <text x="57" y="436" font-size="19" fill="#66acff" font-weight="400" text-anchor="start" >23.0% less RAM</text>
@@ -30,7 +30,7 @@
 <text x="428" y="58" font-size="18" fill="#adadad" font-weight="400" text-anchor="start" >ms</text>
 <text x="787" y="58" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >saved</text>
 <text x="923" y="58" font-size="17" fill="#66acff" font-weight="400" text-anchor="end" >ElevenRust</text>
-<text x="1043" y="58" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >WinRust</text>
+<text x="1043" y="58" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >Baseline</text>
 <text x="329" y="106" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >Explorer</text>
 <path d="M512 92L512 106" stroke="#393939" stroke-width="2" fill="none" />
 <path d="M518 92L518 106" stroke="#393939" stroke-width="2" fill="none" />
@@ -184,7 +184,7 @@
 <text x="428" y="326" font-size="18" fill="#adadad" font-weight="400" text-anchor="start" >ms</text>
 <text x="787" y="326" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >saved</text>
 <text x="923" y="326" font-size="17" fill="#66acff" font-weight="400" text-anchor="end" >ElevenRust</text>
-<text x="1043" y="326" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >WinRust</text>
+<text x="1043" y="326" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >Baseline</text>
 <text x="329" y="374" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >Start menu</text>
 <path d="M512 360L512 374" stroke="#393939" stroke-width="2" fill="none" />
 <path d="M518 360L518 374" stroke="#393939" stroke-width="2" fill="none" />
@@ -264,7 +264,7 @@
 <text x="428" y="498" font-size="18" fill="#adadad" font-weight="400" text-anchor="start" >MiB</text>
 <text x="787" y="498" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >saved</text>
 <text x="923" y="498" font-size="17" fill="#66acff" font-weight="400" text-anchor="end" >ElevenRust</text>
-<text x="1043" y="498" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >WinRust</text>
+<text x="1043" y="498" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >Baseline</text>
 <text x="329" y="546" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >Photo Viewer</text>
 <path d="M512 532L512 546" stroke="#393939" stroke-width="2" fill="none" />
 <path d="M518 532L518 546" stroke="#393939" stroke-width="2" fill="none" />
@@ -307,7 +307,7 @@
 <text x="428" y="622" font-size="18" fill="#adadad" font-weight="400" text-anchor="start" >µs</text>
 <text x="787" y="622" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >saved</text>
 <text x="923" y="622" font-size="17" fill="#66acff" font-weight="400" text-anchor="end" >ElevenRust</text>
-<text x="1043" y="622" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >WinRust</text>
+<text x="1043" y="622" font-size="17" fill="#adadad" font-weight="400" text-anchor="end" >Baseline</text>
 <text x="329" y="670" font-size="20" fill="#efefed" font-weight="400" text-anchor="start" >Repeat</text>
 <path d="M512 656L512 670" stroke="#393939" stroke-width="2" fill="none" />
 <path d="M518 656L518 670" stroke="#393939" stroke-width="2" fill="none" />
@@ -382,6 +382,6 @@
 <text x="787" y="718" font-size="20" fill="#66acff" font-weight="700" text-anchor="end" >59.7%</text>
 <text x="923" y="718" font-size="20" fill="#efefed" font-weight="400" text-anchor="end" >449.5</text>
 <text x="1043" y="718" font-size="20" fill="#adadad" font-weight="400" text-anchor="end" >1115.4</text>
-<text x="57" y="755" font-size="17" fill="#adadad" font-weight="400" text-anchor="start" >app + repaint: 137349f   /   search: 0.8.24</text>
-<text x="57" y="786" font-size="17" fill="#adadad" font-weight="400" text-anchor="start" >archived medians. not a 0.8.27 benchmark.</text>
+<text x="57" y="755" font-size="17" fill="#adadad" font-weight="400" text-anchor="start" >baseline: WinRust 0.8.9   /   archived medians</text>
+<text x="57" y="786" font-size="17" fill="#adadad" font-weight="400" text-anchor="start" >apps: 137349f   /   search: 0.8.24</text>
 </svg>
