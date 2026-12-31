@@ -1,6 +1,8 @@
-# English gallery · 0.8.24
+# Archived English gallery · 0.8.24
 
-The [source revision](https://github.com/swapnesia/elevenrust/tree/3ec2b00daae401574c01291fc083c9d3bf41da96) matches the release tag. Each application view in the README was rendered again from this revision on Windows 11. The gallery uses isolated settings and English labels.
+For the current README, see the [0.8.27 window captures](studio/frames/README.md).
+
+The [source revision](https://github.com/swapnesia/elevenrust/tree/3ec2b00daae401574c01291fc083c9d3bf41da96) matches the release tag. Each application view in the 0.8.24 gallery was rendered again from this revision on Windows 11. The gallery uses isolated settings and English labels.
 
 - **Desktop** combines two native windows captured on a private desktop with the Stillwater artwork, a title and an illustrative taskbar. The local capture build substitutes sample process rows, resource counters and a Studio folder path. The figures inside Task Manager are illustrative.
 - **Start, Search and Settings** use the native offscreen painters with a sample app catalog, stock fixture icons and English search examples. The panels show cropped views at 144 DPI.

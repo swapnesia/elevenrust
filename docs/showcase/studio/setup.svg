@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 344" width="1100" height="344" font-family="SFMono-Regular, Liberation Mono, Courier New, monospace" role="img" aria-label="First steps · install, refresh or restore"><title>First steps · install, refresh or restore</title>
+<defs>
+<filter id="rough" x="-8%" width="116%" y="-30%" height="160%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency=".048 .082" numOctaves="3" seed="6" result="n"/><feDisplacementMap in="SourceGraphic" in2="n" scale="1.55" xChannelSelector="R" yChannelSelector="G"/></filter>
+<pattern id="shade" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 0h1v1H0z" fill="#ddd" opacity=".045"/></pattern>
+</defs>
+<style>
+@media (prefers-reduced-motion:no-preference) {
+.grow {transform-box:fill-box;transform-origin:left;animation:extend 1.1s cubic-bezier(.2,.75,.3,1) both}
+@keyframes extend {from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.drift {transform-origin: center;animation: float 14s ease-in-out infinite alternate}
+@keyframes float {0%{transform:translate(0,0)}100%{transform:translate(-23px,12px) rotate(-3deg)}}
+.caret {animation:blink 1.2s step-end infinite}
+@keyframes blink {50%{opacity:0}}
+}
+</style>
+<defs><pattern id="hash" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 0v6" stroke="#090909" stroke-width="2.5"/></pattern></defs>
+<rect x="0" y="0" width="1100" height="344" fill="#090909" />
+<rect x="56" y="39" width="37" height="26" fill="#3c8bff" filter="url(#rough)"/>
+<text x="63" y="57" font-size="19" fill="#090909" font-weight="700" text-anchor="start">06</text>
+<text x="116" y="57" font-size="21" fill="#f1f1f1" font-weight="700" text-anchor="start">GET STARTED</text>
+<text x="1044" y="57" font-size="17" fill="#ababab" font-weight="400" text-anchor="end">WINDOWS 11  /  X64</text>
+<rect x="56" y="85" width="988" height="1" fill="#303030" />
+<rect x="56" y="125" width="90" height="25" fill="#3c8bff" filter="url(#rough)"/>
+<text x="63" y="142" font-size="18" fill="#090909" font-weight="700" text-anchor="start">INSTALL</text>
+<text x="333" y="142" font-size="20" fill="#f1f1f1" font-weight="400" text-anchor="start">Choose Standalone apps first.</text>
+<text x="333" y="171" font-size="20" fill="#ababab" font-weight="400" text-anchor="start">File search changes Windows indexing.</text>
+<rect x="56" y="202" width="79" height="25" fill="#3c8bff" filter="url(#rough)"/>
+<text x="63" y="219" font-size="18" fill="#090909" font-weight="700" text-anchor="start">UPDATE</text>
+<text x="333" y="219" font-size="20" fill="#f1f1f1" font-weight="400" text-anchor="start">Press F5 in the launcher.</text>
+<text x="333" y="248" font-size="20" fill="#ababab" font-weight="400" text-anchor="start">Restart open apps to load the update.</text>
+<rect x="56" y="279" width="90" height="25" fill="#3c8bff" filter="url(#rough)"/>
+<text x="63" y="296" font-size="18" fill="#090909" font-weight="700" text-anchor="start">RESTORE</text>
+<text x="333" y="296" font-size="20" fill="#f1f1f1" font-weight="400" text-anchor="start">Choose Restore Windows Desktop.</text>
+<text x="333" y="325" font-size="20" fill="#ababab" font-weight="400" text-anchor="start">Uninstall individual apps separately.</text>
+</svg>
