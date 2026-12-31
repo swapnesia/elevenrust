@@ -4,11 +4,17 @@
 
 ## All desktop results
 
-The [project homepage](../../../README.md#performance) ranks tasks with results for all three systems on the same PC. Windows app activation differs from launching the Rust programs. The separate File Explorer reference used different hardware and is not ranked. The charts below include all measured apps and both repaint tests.
+The [three-way charts](../../../README.md#launch) compare tasks with results for all three systems on the same PC. Windows app activation differs from launching the Rust programs. The separate File Explorer reference used different hardware and is not ranked. The charts below include all measured apps and both repaint tests.
 
 ![All launch times](launch.svg)
 ![All private memory measurements](memory.svg)
 ![Full repaint comparison](shell.svg)
+
+## Head-to-head ranking
+
+The [WinRust rankings](../../../README.md#elevenrust-vs-winrust) include every archived pair with at least 5% savings. The 19 comparisons are seven launch times, seven private memory measurements, Start opening, two repaints and two [filename searches](../search/README.md). Each metric counts once. Windows reference values do not enter this ranking.
+
+For each pair, compute `100 × (WinRust median − ElevenRust median) / WinRust median` in the original units. Filter and sort before rounding. For example, the Open file dialog saves 4.78% on launch and misses the cutoff. Notepad saves 5.11% and qualifies. The cutoff is descriptive, not a statistical significance test.
 
 ## What the numbers mean
 
@@ -65,4 +71,4 @@ cargo test --locked --config profile.test.package.topbar.opt-level=3 --no-run --
 
 Run each resulting test executable with arguments measure_start_open --test-threads=1 on a separate non-interactive desktop like the process runner. Set START_SAMPLES to an absolute output path for each run and use temporary profile paths. Store the two arrays of results under WinRust and ElevenRust in start.json. Run [charts.py](charts.py) with Python 3.11 to regenerate the full charts and legacy highlights from the desktop and search JSON files.
 
-Run [the README chart renderer](../blue/render.py) with Python 3.11 or newer to rebuild the three blue charts from the archived JSON files. It needs only the standard library.
+Run [the README chart renderer](../blue/render.py) with Python 3.11 or newer to rebuild the four blue charts from the archived JSON files. It needs only the standard library.

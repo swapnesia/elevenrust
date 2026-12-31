@@ -10,9 +10,34 @@ ElevenRust is a set of native Rust apps for Windows 11. Try the file manager alo
 
 ## Performance
 
-**ElevenRust vs WinRust vs Windows 11** · [Launch](#launch) · [Memory](#memory) · [Search](#search) · [Raw results](docs/showcase/benchmarks/README.md)
+[**5%+ vs WinRust**](#elevenrust-vs-winrust) · [Launch](#launch) · [Memory](#memory) · [Search](#search) · [Raw results](docs/showcase/benchmarks/README.md)
 
-These rankings use published samples, **not a new test of 0.8.27**. The app tests compare [ElevenRust revision 137349f](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad), WinRust 0.8.9 and Windows 11 Pro build 26300. Each row ranks one task. Shorter bars are better.
+These rankings use published samples, **not a new test of 0.8.27**. The app tests compare [ElevenRust revision 137349f](https://github.com/swapnesia/elevenrust/tree/137349f933e5254360f016fc91053fa8e62e8bad), WinRust 0.8.9 and Windows 11 Pro build 26300. The first chart ranks savings. The three-way charts below show time and memory, where shorter bars are better.
+
+### ElevenRust vs WinRust
+
+Across 19 comparisons, **9 results** used at least 5% less time or private memory than WinRust 0.8.9. File Explorer opened in **123 ms instead of 176 ms**. The Start menu took **28.1% less time to repaint** an open panel, not to open it.
+
+[![Nine wins over WinRust: repeat search 98.3%, new-client search 59.7%, File Explorer launch 30.4%, Start repaint 28.1%, Photo Viewer memory 23.0%, Calculator launch 22.8%, Shortcuts launch 11.9%, taskbar repaint 10.0%, Notepad launch 5.1%.](docs/showcase/blue/wins.svg)](docs/showcase/benchmarks/README.md#head-to-head-ranking)
+
+<details>
+<summary>Read all nine results as text</summary>
+
+| Task | ElevenRust | WinRust | Saved |
+| :--- | ---: | ---: | ---: |
+| Repeat search | 11.7 µs | 677.8 µs | **98.3%** |
+| Search, new client | 449.5 µs | 1,115.4 µs | **59.7%** |
+| File Explorer launch | 122.705 ms | 176.361 ms | **30.4%** |
+| Start menu repaint | 4.6345 ms | 6.4452 ms | **28.1%** |
+| Photo Viewer private RAM | 30.04 MiB | 38.99 MiB | **23.0%** |
+| Calculator launch | 112.034 ms | 145.073 ms | **22.8%** |
+| Shortcuts launch | 25.927 ms | 29.421 ms | **11.9%** |
+| Taskbar repaint | 2.3554 ms | 2.6168 ms | **10.0%** |
+| Notepad launch | 81.448 ms | 85.838 ms | **5.1%** |
+
+</details>
+
+[Search](docs/showcase/search/README.md) used ElevenRust 0.8.24 with a warm index. Only the repeated query could reuse the previous result. [App](docs/showcase/benchmarks/README.md) and [repaint](docs/showcase/benchmarks/README.md#taskbar-and-start) tests used revision 137349f. Savings are based on unrounded medians, not overall PC speed.
 
 ### Launch
 

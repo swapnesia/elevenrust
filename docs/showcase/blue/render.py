@@ -1,4 +1,4 @@
-"""Regenerate the three README charts from the archived samples (Python 3.11+)."""
+"""Regenerate the README charts from the archived samples (Python 3.11+)."""
 from pathlib import Path
 from statistics import median
 import html
@@ -84,3 +84,56 @@ for i, (name, value) in enumerate(sorted(v.items(), key=lambda a: a[1])):
 box(36, 286, 1008, 1, '#2a3442')
 txt(40, 325, 'Windows: directory enumeration, not the indexed Windows Search service.', 20, muted)
 end('search')
+
+# Rank every matching pair in the archived fixtures, including results below
+# the display threshold in the denominator. Use native units until formatting.
+shell = json.loads((bench / 'start.json').read_text())
+comparisons = []
+
+def compare(label, series, count, unit, scale, places):
+    medians = []
+    for system in ('ElevenRust', 'WinRust'):
+        samples = series[system]
+        if len(samples) != count or min(samples) < 0:
+            raise ValueError(f'Check the sample set: {system} / {label}')
+        medians.append(Decimal(str(median(samples))))
+    er, wr = medians
+    if wr <= 0:
+        raise ValueError(f'Zero baseline: {label}')
+    saving = 100 * (wr - er) / wr
+    fmt = lambda value: f'{value / scale:.{places}f} {unit}'
+    comparisons.append((saving, label, fmt(er), fmt(wr)))
+
+for name, series in data.items():
+    compare(name + ' launch', {k: [r[0] for r in v] for k, v in series.items()},
+            7, 'ms', 1, 3)
+    compare(name + ' RAM', {k: [r[1] for r in v] for k, v in series.items()},
+            7, 'MiB', 2**20, 2)
+for idx, label in enumerate(('Start open', 'Taskbar repaint', 'Start menu repaint')):
+    compare(label, {k: v[idx] for k, v in shell.items()}, (7, 51, 51)[idx], 'ms', 10**6, 4)
+for key, label in [('repeat', 'Search / repeat'), ('fresh', 'Search / new client')]:
+    compare(label, {k: v[key] for k, v in search.items()}, 31, 'µs', 1000, 1)
+
+wins = sorted((row for row in comparisons if row[0] >= 5), reverse=True)
+height = 194 + 57 * len(wins)
+start(height, 'ElevenRust vs WinRust 0.8.9: at least 5% less time or private memory')
+box(0, 0, 1080, 3, blue)
+txt(36, 54, 'ElevenRust vs WinRust', 35, white, 700, mono=False)
+txt(1044, 52, f'{len(wins)} OF {len(comparisons)}   /   ≥ 5% LESS', 22, sky, 700, 'end')
+txt(36, 106, 'RANK   WORKLOAD', 20, muted)
+txt(642, 106, 'SAVED', 20, muted, 400, 'end')
+txt(843, 106, 'ELEVENRUST', 20, sky, 700, 'end')
+txt(1044, 106, 'WINRUST', 20, muted, 400, 'end')
+for rank, (saving, label, er, wr) in enumerate(wins, start=1):
+    y = 124 + (rank - 1) * 57
+    box(36, y, 1008, 1, '#243042')
+    txt(36, y + 37, f'{rank:02}', 21, sky)
+    txt(100, y + 37, label, 22, white, 700)
+    box(383, y + 22, 159, 13, '#202f43')
+    box(383, y + 22, round(float(saving) * 1.59, 2), 13, blue)
+    txt(642, y + 37, f'{saving:.1f}%', 24, sky, 700, 'end')
+    txt(843, y + 37, er, 22, white, 400, 'end')
+    txt(1044, y + 37, wr, 22, muted, 400, 'end')
+box(36, height - 70, 1008, 1, '#243042')
+txt(36, height - 26, 'Median reduction vs WinRust 0.8.9   /   Longer blue bars mean larger savings.', 19, muted)
+end('wins')
