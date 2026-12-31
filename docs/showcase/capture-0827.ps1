@@ -51,23 +51,28 @@ function Capture([string]$app,[string]$label,[string[]]$arguments,[int]$width,[i
     if ($arguments.Count) { $opt.ArgumentList=$arguments }
     $proc=Start-Process @opt
     try {
-        for ($j=0; $j -lt 80 -and !$proc.MainWindowHandle; $j++) {
+        for ($j=0; $j -lt 80 -and ($proc.MainWindowHandle -eq [IntPtr]::Zero); $j++) {
             Start-Sleep -Milliseconds 100
             $proc.Refresh()
             if ($proc.HasExited) { throw "Window not available for $label" }
         }
         $hw=$proc.MainWindowHandle
-        if (!$hw) { throw 'No visible window' }
+        if ($hw -eq [IntPtr]::Zero) { throw "No visible window: $label" }
+        Start-Sleep -Milliseconds 300
+        $proc.Refresh()
+        $hw=$proc.MainWindowHandle
+        Write-Host "$label handle $hw"
         [void][CaptureER]::SetWindowPos($hw,[IntPtr]::Zero,18,18,$width,$height,0x14)
         Start-Sleep -Milliseconds 1500
         $r=New-Object CaptureER+RECT
-        if (![CaptureER]::GetWindowRect($hw,[ref]$r)) { throw 'No dimensions' }
+        if (![CaptureER]::GetWindowRect($hw,[ref]$r)) { throw "No dimensions for $label" }
         $bitmap=[Drawing.Bitmap]::new(($r.R-$r.L),($r.B-$r.T),[Drawing.Imaging.PixelFormat]::Format24bppRgb)
         $g=[Drawing.Graphics]::FromImage($bitmap)
         try {
             $dc=$g.GetHdc()
             try { if (![CaptureER]::PrintWindow($hw,$dc,2)) { throw 'PrintWindow failed' } }
             finally { $g.ReleaseHdc($dc) }
+            Write-Host "$label $($bitmap.Width) by $($bitmap.Height)"
             $bitmap.Save((Join-Path $dest "$label.png"),[Drawing.Imaging.ImageFormat]::Png)
         } finally { $g.Dispose(); $bitmap.Dispose() }
     } finally { if (!$proc.HasExited) { Stop-Process -Id $proc.Id } }
