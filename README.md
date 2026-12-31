@@ -1,8 +1,16 @@
 <p><a href="https://github.com/swapnesia/elevenrust/releases/latest"><picture><source media="(max-width: 700px)" srcset="docs/showcase/ink/desktop-mobile.svg"><img width="100%" src="docs/showcase/ink/desktop.svg" alt="ElevenRust. Native Rust apps, taskbar and Start menu for Windows 11 x64. Open releases."></picture></a></p>
 
-**[↓ Download for Windows x64](https://github.com/swapnesia/elevenrust/releases/latest/download/ElevenRust.exe)**　 [Changelog ↗](https://github.com/swapnesia/elevenrust/releases/latest)　 [Source ↗](https://github.com/swapnesia/elevenrust/tree/v0.8.27)　 [Gallery ↓](#desktop-tour)　 [Benchmarks ↓](#performance)　 [Recovery ↓](#setup-and-recovery)
+**[↓ Download for Windows x64](https://github.com/swapnesia/elevenrust/releases/latest/download/ElevenRust.exe)**　 [Changelog ↗](https://github.com/swapnesia/elevenrust/releases/latest)　 [Source ↗](https://github.com/swapnesia/elevenrust/tree/v0.8.27)　 [Filename search ↓](#filename-search)　 [Gallery ↓](#desktop-tour)　 [Benchmarks ↓](#performance)　 [Recovery ↓](#setup-and-recovery)
 
 **First install?** Choose **Standalone apps** to keep Windows Explorer in charge. Shell replacement is experimental. Installing File search changes Windows indexing. [Check what changes first.](#what-changes-in-windows)
+
+## Filename search
+
+A repeated `*.pdf` query took **98.27% less time than WinRust** and **99.65% less time than Windows directory enumeration**. All three returned the same 64 matches from 8,192 files.
+
+[![Repeated filename search: ElevenRust 0.0117 ms, WinRust 0.6778 ms, Windows directory enumeration 3.3343 ms.](docs/showcase/benchmarks/search-v0825.svg)](docs/showcase/search/README.md)
+
+ElevenRust 0.8.24 reused a cached result. Both Rust indexes were warm. The Windows reference used Win32 file enumeration, **not indexed Windows Search**. [Method](docs/showcase/search/README.md) · [Raw samples](docs/showcase/search/samples.json) · [More benchmarks ↓](#performance)
 
 ## Desktop tour
 
@@ -109,7 +117,7 @@ Photo Viewer used less memory in ElevenRust, but its window opened sooner in the
 
 Small differences can reverse between runs. The Microsoft apps ran in a separate interactive session. The file picker includes its host. Private memory covers one process, one second after its window responded.
 
-**Search** · All three methods returned 64 PDFs from 8,192 files. The Windows reference measured directory enumeration, not indexed Windows Search.
+[Filename search](#filename-search) shows the repeated request. A new client could not reuse the cached result.
 
 [App measurements](docs/showcase/benchmarks/README.md) · [Launch](docs/showcase/blue/launch.svg) · [Memory](docs/showcase/blue/memory.svg) · [Search](docs/showcase/search/README.md) · [Repaint](docs/showcase/benchmarks/README.md#taskbar-and-start)
 
